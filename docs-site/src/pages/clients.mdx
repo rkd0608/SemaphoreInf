@@ -1,0 +1,135 @@
+---
+layout: ../layouts/Doc.astro
+title: Connecting clients
+heading: Bring the grant, <em>speak</em> your protocol
+lead: Try a deployed app once with sema-app connect, then connect your own clients over WebSocket, HTTP streaming or WebRTC with a session grant.
+description: How to connect to a Semafore app with sema-app connect, from a server or a browser over WebSocket, over HTTP streaming, and over WebRTC.
+sources: ["cmd/sema-app/connect.go", "pkg/gateway/app_handshake.go", "pkg/gateway/app_proxy.go", "pkg/gateway/app_stream.go", "pkg/gateway/app_webrtc.go", "pkg/sessionclient/websocket.go", "pkg/sessionclient/upgrade_retry.go", "apps/clients/README.md", "apps/clients/websocket/main.go", "sdk/typescript/client/README.md"]
+---
+import Callout from "../components/Callout.astro";
+import CodeFile from "../components/CodeFile.astro";
+
+## Try it once with connect
+
+```bash
+sema-app connect --message "hello"
+```
+
+`connect` opens one real session to your deployed app, sends one message or request, prints the reply, and shows how long admission and the first reply took. Inside a project directory it reads the app's name, protocol and path from `app.json`.
+
+| Flag | What it does |
+| --- | --- |
+| `--message` | WebSocket apps: the text message to send. |
+| `--body` | HTTP streaming apps: the request body. `@FILE` reads it from a file. With a body the request is a POST; without one it is a GET. |
+| `--path` | HTTP streaming apps: the app's path. Defaults to `path` in `app.json`. |
+| `--content-type` | HTTP streaming apps: the body's content type. Defaults to `application/json`. |
+| `--app` | App name, when you are not in its project directory. |
+| `--timeout` | How long to wait for admission and the full reply. Defaults to 2 minutes. |
+| `--output json` | Print a JSON result with `session_id`, `bytes`, `chunks` and the measured times. |
+
+For a WebSocket app, `connect` prints the first message your app sends back. For an HTTP streaming app, it prints the response body as it arrives. WebRTC needs a browser for media; open the app in the console with `sema-app console` to try it.
+
+`connect` gets its grant for you. With a `sessions:mint` key in `SEMA_API_KEY` it mints with that key. Otherwise it creates a five-minute key for the app, which needs the owner, admin or developer role, and revokes it when it finishes. If the gateway refuses the upgrade before any session exists (HTTP 502 or 503 with no session ID and no capacity code), it retries a few times with a fresh grant.
+
+## Where to connect
+
+For hosted Semafore, the session routes are on your API origin, the same host `sema-app` signs in to. `connect` uses the `SEMA_GATEWAY_URL` environment variable instead when it is set, and `deploy` prints the session URL with it.
+
+| Protocol | Route |
+| --- | --- |
+| `websocket` | `wss://<gateway>/v1/apps/<app>/sessions` |
+| `http_stream` | `https://<gateway>/v1/apps/<app>/stream/<your path>` |
+| `webrtc` | `POST https://<gateway>/v1/apps/<app>/webrtc-sessions`, then a signaling WebSocket |
+
+Every route needs exactly one credential: a [session grant](/sessions) from your backend.
+
+## WebSocket from a server
+
+Send the grant as a bearer token on the upgrade request:
+
+```text
+GET /v1/apps/my-app/sessions HTTP/1.1
+Upgrade: websocket
+Authorization: Bearer sg_…
+Sec-WebSocket-Protocol: your-protocol.v1
+```
+
+The upgrade response carries `X-Semaphore-Session-ID`. After that, every frame you send reaches your server unchanged, and every frame it sends reaches you unchanged.
+
+The reference Go client does exactly this with a grant from `SEMA_SESSION_GRANT`:
+
+<CodeFile path="apps/clients/websocket/main.go" lines="53-96" />
+
+## WebSocket from a browser
+
+A browser cannot set headers on a WebSocket, so the grant travels as one reserved subprotocol element, `sema-grant.<grant>`, next to your own:
+
+```js
+const ws = new WebSocket(
+  "wss://GATEWAY/v1/apps/my-app/sessions",
+  ["sema-grant." + grant, "your-protocol.v1"],
+);
+```
+
+- Your server sees only `your-protocol.v1`. The whole `sema-` subprotocol namespace is reserved and never offered to your app.
+- If your server selects a subprotocol, the browser gets that one. If it selects none, the gateway answers with the `sema-grant.` element so the browser's handshake succeeds. The grant is already spent at that point.
+- The page's origin must be the gateway's own origin or one the gateway allows. Otherwise the upgrade is refused with HTTP 403 `origin not allowed`.
+
+The [browser client](/sdk/client) (`@semafore-inc/client`) does this for you when you pass `grant` to `connectAgent`. It refuses to send a grant over anything but `wss://`, except to a loopback address.
+
+### Subprotocol and query rules
+
+- At most 16 subprotocols of your own, each at most 128 bytes and a valid HTTP token.
+- No subprotocol of your own may start with `sema-`, and none may contain the grant.
+- The query string is forwarded to your server, except the platform's own `sema_max_wait_ms`. A grant in the query is refused.
+
+## HTTP streaming
+
+Send your request to the stream route with the grant as a bearer token. Everything after `/stream` is your app's own path:
+
+```bash
+curl -N -X POST "https://GATEWAY/v1/apps/my-llm/stream/v1/completions" \
+  -H "Authorization: Bearer $GRANT" \
+  -H "Content-Type: application/json" \
+  --data @request.json
+```
+
+- Methods `GET`, `POST`, `PUT`, `PATCH` and `DELETE` are accepted.
+- Your server receives the request on its own path with your headers. The gateway removes `Authorization`, `Cookie`, hop-by-hop headers, `Host`, `Content-Length`, `Sema-Max-Wait-Ms` and any `X-Semaphore-` header before it reaches your server.
+- The response streams back as your server writes it, with `X-Semaphore-Session-ID` added. Semafore never parses the body or the response.
+
+The LLM starter's `request.sh` streams one completion through `connect`:
+
+<CodeFile path="apps/starters/llm/request.sh" />
+
+## WebRTC
+
+A WebRTC session starts with an HTTP request, not a WebSocket:
+
+1. `POST https://GATEWAY/v1/apps/<app>/webrtc-sessions` with `Authorization: Bearer <grant>`. The grant must come in the header here.
+2. The JSON reply holds `session_id`, `signaling_url`, `attach_ticket`, `attach_expires_at`, `ice_configuration` and `max_duration_s`. It is sent with `Cache-Control: no-store`.
+3. Open the signaling WebSocket at `signaling_url`, presenting the attach ticket as a bearer token or, from a browser, as the subprotocol `sema-attach.<ticket>`.
+
+The browser reference client in `apps/clients/webrtc/session.mjs` and `connectHostedWebRtc` in the [browser client](/sdk/client) implement this. See [WebSocket, WebRTC, HTTP](/protocols) for what your server must provide.
+
+## When the gateway refuses
+
+These are refusals before a session exists. A refusal never puts you in a session, so retry with a **fresh grant**.
+
+| Status | Message | Why |
+| --- | --- | --- |
+| 400 | `WebSocket upgrade required`, `invalid Sec-WebSocket-Key` | The request is not a valid WebSocket upgrade. |
+| 400 | `credential in query`, `credential in subprotocol offer` | The grant appeared somewhere it would reach your app. |
+| 400 | `mixed credential carriers`, `invalid reserved subprotocol` | More than one credential, or a malformed `sema-` element. |
+| 400 | `admission wait must be 1 ms to 24 h`, `one admission wait allowed` | A bad `Sema-Max-Wait-Ms` or `sema_max_wait_ms`. |
+| 401 | `credential required`, `bearer credential required` | No credential, or a malformed `Authorization` header. |
+| 401 | `invalid or unavailable session grant` | The grant is used, expired, for another app, or its key was revoked. |
+| 403 | `origin required`, `origin not allowed` | A browser request without an allowed `Origin`. |
+| 404 | `unknown app` | No active app by that name. |
+| 409 | `app transport does not match this session endpoint` | For example, a WebSocket upgrade to a WebRTC app. |
+| 429 | `app admission queue full`, `session quota reached` | An organization or app limit was reached. Wait, then retry. |
+| 503 | JSON with `code` | No slot or the gateway is overloaded. See [Capacity & 503s](/capacity). |
+| 503 | `app admissions paused`, `app suspended` | The app is paused or suspended. See [Pause, drain, replace](/lifecycle). |
+| 503 | `gateway draining`, `gateway closed` | This gateway is shutting down. Retry. |
+
+Every 503 and 429 carries `Retry-After`. Once a session is open, how it ends is reported in its close frame: see [Close codes](/close-codes).

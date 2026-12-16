@@ -24,13 +24,21 @@ var artifactPath = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
 // ArtifactManifest declares the exact files mounted from a prepared local bundle.
 type ArtifactManifest struct {
-	MountPath string         `json:"mount_path"`
-	Files     []ArtifactFile `json:"files"`
+	// MountPath is where the files appear in the container: /semaphore/artifacts or a
+	// directory under it.
+	MountPath string `json:"mount_path"`
+	// Files lists 1-256 files, 32 GiB in total at most.
+	Files []ArtifactFile `json:"files"`
 }
 
+// ArtifactFile is one declared file; the platform mounts it only if size and digest match.
 type ArtifactFile struct {
-	Path   string `json:"path"`
-	Size   int64  `json:"size"`
+	// Path is relative to mount_path: letters, digits, '.', '_', '-' and '/', at most 240
+	// characters.
+	Path string `json:"path"`
+	// Size is the file's size in bytes.
+	Size int64 `json:"size"`
+	// SHA256 is the file's digest as 64 lowercase hex digits.
 	SHA256 string `json:"sha256"`
 }
 

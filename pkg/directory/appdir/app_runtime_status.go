@@ -40,6 +40,9 @@ type AppReplicaRuntime struct {
 	CapacitySlots  int    `json:"capacity_slots"`
 	HeldSlots      int    `json:"held_slots"`
 	AvailableSlots int    `json:"available_slots"`
+	// LaunchedAt is when the replica's worker allocation was created, as the console's worker
+	// list reports it. Replicas on a local agent have no allocation and no launch time.
+	LaunchedAt *time.Time `json:"launched_at,omitempty"`
 }
 
 type AppAllocationRuntime struct {
@@ -100,7 +103,8 @@ SELECT r.replica_id,v.revision_id,COALESCE(a.allocation_id,''),r.generation,
   CASE WHEN v.revision_id=s.active_revision_id AND r.spec_sha256=g.spec_sha256
        AND r.state='ready' AND m.expires_at>statement_timestamp()
        AND `+replicaIngressReady+` AND s.admission_mode='open' AND g.state='active'
-       THEN r.capacity-r.held ELSE 0 END
+       THEN r.capacity-r.held ELSE 0 END,
+  a.created_at
 FROM app_org_revision_state s
 JOIN app_org_revisions v ON v.org_id=s.org_id AND v.app=s.app
 JOIN app_registry g ON g.tenant_id=s.org_id AND g.app=s.app

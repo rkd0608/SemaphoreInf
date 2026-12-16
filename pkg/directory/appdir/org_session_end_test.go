@@ -47,8 +47,9 @@ func TestPgOrgEndUnattachedWebRTC(t *testing.T) {
 	if err := f.b.reconcileRelays(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if receipt := end("ended"); receipt.EndReason != appcontrol.EndedByOrg {
-		t.Fatalf("terminal reason: %+v", receipt)
+	// An unattached session records no usage, so its receipt has no settled minutes.
+	if receipt := end("ended"); receipt.EndReason != appcontrol.EndedByOrg || receipt.SessionMinutes != nil {
+		t.Fatalf("terminal receipt: %+v", receipt)
 	}
 	if got := f.settlement(t, ctx, session.SessionID); got.held != 0 || got.started || got.usage != 0 {
 		t.Fatalf("unattached session settlement: %+v", got)
@@ -80,5 +81,14 @@ func TestPgOrgEndRetriesAfterTransportClosed(t *testing.T) {
 	f.a.retryReleases(ctx)
 	if got := f.settlement(t, ctx, lease.SessionID); got.held != 0 || got.usage != 1 || got.reason != appcontrol.EndedByOrg {
 		t.Fatalf("release did not settle exactly once: %+v", got)
+	}
+	// Once settled, the end receipt carries the recorded minutes.
+	var recorded float64
+	if err := f.s.pool.QueryRow(ctx, "SELECT session_minutes FROM app_usage WHERE session_id=$1", lease.SessionID).Scan(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := f.s.RequestOrgSessionEnd(ctx, f.owner, f.org, f.app, lease.SessionID)
+	if err != nil || receipt.SessionMinutes == nil || *receipt.SessionMinutes != recorded {
+		t.Fatalf("settled receipt %+v, want %v minutes (%v)", receipt, recorded, err)
 	}
 }

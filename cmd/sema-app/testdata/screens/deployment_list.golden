@@ -1,0 +1,24 @@
+== nocolor
+■ Deployments my-app · 2 operations
+
+  OPERATION       STATE              REVISION   IMAGE                  CREATED
+  op_51c0aa77e2   ● staged · ready   rev_14b2   sha256:77ae1c2b3d4e…   2 min ago
+  op_19ff         ● promoted         rev_13a9   sha256:77ae1c2b3d4e…   yesterday
+
+  › sema-app deployment promote --app my-app --operation op_51c0aa77e2
+== ascii
+# Deployments my-app - 2 operations
+
+  OPERATION       STATE              REVISION   IMAGE                    CREATED
+  op_51c0aa77e2   * staged - ready   rev_14b2   sha256:77ae1c2b3d4e...   2 mi...
+  op_19ff         * promoted         rev_13a9   sha256:77ae1c2b3d4e...   yest...
+
+  > sema-app deployment promote --app my-app --operation op_51c0aa77e2
+== color
+[38;5;215m■[0m [1mDeployments[0m [38;5;248mmy-app · 2 operations[0m
+
+  [38;5;245mOPERATION[0m       [38;5;245mSTATE[0m              [38;5;245mREVISION[0m   [38;5;245mIMAGE[0m                  [38;5;245mCREATED[0m
+  [38;5;255mop_51c0aa77e2[0m   [38;5;215m● staged · ready[0m   [38;5;255mrev_14b2[0m   [38;5;255msha256:77ae1c2b3d4e…[0m   [38;5;248m2 min ago[0m
+  [38;5;255mop_19ff[0m         [38;5;72m● promoted[0m         [38;5;255mrev_13a9[0m   [38;5;255msha256:77ae1c2b3d4e…[0m   [38;5;248myesterday[0m
+
+  [38;5;245m›[0m [38;5;255msema-app deployment promote --app my-app --operation op_51c0aa77e2[0m

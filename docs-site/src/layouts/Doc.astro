@@ -1,0 +1,100 @@
+---
+// Every docs page renders through this layout: header, sidebar, article, "On this page".
+// Pages written in MDX pass their frontmatter here; `slug` is derived from the URL.
+import "../styles/docs.css";
+import { nav, href, locate, neighbours } from "../nav";
+
+const props = Astro.props;
+const fm = props.frontmatter ?? props;
+const headings = (props.headings ?? []).filter((h) => h.depth === 2 || h.depth === 3);
+const slug = Astro.url.pathname.replace(/^\/+|\.html$|\/+$/g, "").replace(/^index$/, "");
+const place = locate(slug);
+const { prev, next } = neighbours(slug);
+const title = fm.title ? `${fm.title} · Semafore Docs` : "Semafore Docs";
+const top = [
+  ["Guides", "quickstart"],
+  ["Reference", "cli"],
+  ["Runtime SDK", "sdk"],
+  ["Model APIs", "model-apis"],
+  ["Changelog", "changelog"],
+];
+const section = place?.group.title;
+const topActive = (label) =>
+  (label === "Guides" && ["Get started", "Build an app", "Deploy & operate", "Sessions", "Platform"].includes(section) && slug !== "changelog") ||
+  (label === "Reference" && section === "Reference") ||
+  (label === "Runtime SDK" && section === "Runtime SDK") ||
+  (label === "Model APIs" && section === "Model APIs") ||
+  (label === "Changelog" && slug === "changelog");
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title}</title>
+  {fm.description && <meta name="description" content={fm.description} />}
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/pagefind/pagefind-ui.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="top-in">
+      <a class="brand" href="/">
+        <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#f2b544"/><path d="M0 32 32 0v24a8 8 0 0 1-8 8Z" fill="#e5533d"/></svg>
+        <span class="brand-name">Semafore</span>
+        <span class="label brand-tag">Docs</span>
+      </a>
+      <button class="search" type="button" data-open-search aria-label="Search the docs">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span>Search docs, CLI, API…</span>
+        <kbd>⌘K</kbd>
+      </button>
+      <nav aria-label="Sections">
+        {top.map(([label, target]) => <a href={href(target)} aria-current={topActive(label) ? "page" : undefined}>{label}</a>)}
+      </nav>
+      <a class="console-link" href="https://console.semafore.app">Console</a>
+      <button class="menu" type="button" data-toggle-nav aria-expanded="false" aria-controls="docs-nav">Menu</button>
+    </div>
+  </header>
+  <div class="frame">
+    <aside class="side" id="docs-nav" aria-label="Docs">
+      {nav.map((group) => (
+        <>
+          <h2 class="label">{group.title}</h2>
+          {group.items.map((item) => (
+            <a href={href(item.slug)} aria-current={item.slug === slug ? "page" : undefined}>{item.label}</a>
+          ))}
+        </>
+      ))}
+    </aside>
+    <div class="main">
+      <article class="art" data-pagefind-body>
+        {place && <div class="crumb">{place.group.title} <span>/</span> {place.item.label}</div>}
+        <h1 set:html={fm.heading ?? fm.title} />
+        {fm.lead && <p class="lead">{fm.lead}</p>}
+        <slot />
+        {fm.sources && (
+          <p class="source" data-pagefind-ignore>
+            Built from {fm.sources.map((s, i) => <>{i > 0 && ", "}<code>{s}</code></>)}.
+          </p>
+        )}
+        <div class="pager" data-pagefind-ignore>
+          {prev && <a href={href(prev.slug)}><span class="label">Previous</span><strong>{prev.label}</strong></a>}
+          {next && <a class="next" href={href(next.slug)}><span class="label">Next</span><strong>{next.label}</strong></a>}
+        </div>
+      </article>
+      {headings.length > 1 && (
+        <nav class="toc" aria-label="On this page" data-pagefind-ignore>
+          <div class="label" style="margin-bottom:10px">On this page</div>
+          {headings.map((h) => <a class={h.depth === 3 ? "sub" : undefined} href={`#${h.slug}`}>{h.text}</a>)}
+        </nav>
+      )}
+    </div>
+  </div>
+  <dialog class="search-dialog" aria-label="Search">
+    <div id="search"></div>
+  </dialog>
+  <script is:inline src="/pagefind/pagefind-ui.js"></script>
+  <script is:inline src="/site.js"></script>
+</body>
+</html>

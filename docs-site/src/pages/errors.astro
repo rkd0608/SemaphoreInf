@@ -1,0 +1,74 @@
+---
+import Doc from "../layouts/Doc.astro";
+import errors from "../generated/errors.json";
+
+const headings = [
+  { depth: 2, slug: "body", text: "Error body" },
+  { depth: 2, slug: "codes", text: "API error codes" },
+  { depth: 2, slug: "exit-codes", text: "CLI exit codes" },
+  { depth: 2, slug: "sessions", text: "Session errors" },
+];
+---
+<Doc
+  title="Errors"
+  heading="Errors"
+  lead="Every error code the HTTP API returns and every exit status of sema-app, generated from the code. Branch on the code, never on the message text."
+  description="API error codes, CLI exit codes and where session errors are documented."
+  sources={["pkg/appapi/error_codes.go", "pkg/appapi/server.go", "cmd/sema-app/exit_codes.go", "cmd/sema-app/automation.go"]}
+  headings={headings}
+>
+  <h2 id="body">Error body</h2>
+  <p>
+    Every API reply is a JSON envelope. On an error, <code>ok</code> is <code>false</code>, <code>error</code> is a message for
+    people, <code>code</code> is the stable machine code from the table below, and <code>docs</code> is this page's anchor
+    for that code. Every reply also carries an <code>X-Request-ID</code> header; include it when you contact support.
+  </p>
+  <pre><code>{`{
+  "ok": false,
+  "data": null,
+  "error": "artifact not found",
+  "code": "not_found",
+  "docs": "errors#not_found"
+}`}</code></pre>
+  <p>
+    Some errors carry details in <code>data</code>. When a status has no more specific code, the API uses the generic code for
+    that status. Where the table gives no fix, the message says what was wrong.
+  </p>
+
+  <h2 id="codes">API error codes</h2>
+  <table>
+    <thead><tr><th>Code</th><th>HTTP</th><th>Meaning</th><th>What to do</th></tr></thead>
+    <tbody>
+      {errors.api.map((e) => (
+        <tr id={e.anchor}>
+          <td><a href={`#${e.anchor}`}><code>{e.code}</code></a></td>
+          <td><code>{e.status}</code></td>
+          <td>{e.meaning}</td>
+          <td>{e.fix}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+
+  <h2 id="exit-codes">CLI exit codes</h2>
+  <p>Scripts and CI can branch on <code>sema-app</code>'s exit status:</p>
+  <table>
+    <thead><tr><th>Exit</th><th>Meaning</th><th>What to do</th></tr></thead>
+    <tbody>
+      {errors.exit_codes.map((e) => (
+        <tr id={`exit-${e.code}`}>
+          <td><code>{e.code}</code></td>
+          <td>{e.meaning}</td>
+          <td>{e.action}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+
+  <h2 id="sessions">Session errors</h2>
+  <p>
+    Errors on a live connection are not API envelopes. WebSocket close codes and their reasons are listed under
+    <a href="/close-codes">Close codes</a>; refusals when no replica has room are explained under
+    <a href="/capacity">Capacity &amp; 503s</a>.
+  </p>
+</Doc>

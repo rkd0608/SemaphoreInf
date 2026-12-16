@@ -5,9 +5,12 @@ import "errors"
 // Resources is an optional total per-replica reservation, independent of provider
 // VM size. Omission preserves old spec digests and operator profile defaults.
 type Resources struct {
-	CPUMilli    int64 `json:"cpu_milli"`
+	// CPUMilli is CPU in thousandths of a core; at least 1.
+	CPUMilli int64 `json:"cpu_milli"`
+	// MemoryBytes is memory in bytes; at least 1 MiB.
 	MemoryBytes int64 `json:"memory_bytes"`
-	DiskBytes   int64 `json:"disk_bytes"`
+	// DiskBytes is local disk in bytes; at least 1 MiB.
+	DiskBytes int64 `json:"disk_bytes"`
 }
 
 func (r Resources) Validate() error {

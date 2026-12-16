@@ -10,8 +10,10 @@ import (
 // Placement lists the providers and GPU types a revision accepts (ADR-104). Empty lists mean
 // any. GPU.Type stays the preferred type; when GPUTypes is set it must be one of them.
 type Placement struct {
+	// Providers are distinct lowercase provider names, at most 8; empty means any.
 	Providers []string `json:"providers,omitempty"`
-	GPUTypes  []string `json:"gpu_types,omitempty"`
+	// GPUTypes are distinct GPU type names, at most 8; gpu.type must be one of them.
+	GPUTypes []string `json:"gpu_types,omitempty"`
 }
 
 var providerName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)

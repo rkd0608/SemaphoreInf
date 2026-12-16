@@ -1,0 +1,27 @@
+== nocolor
+■ Service keys 3 keys
+
+  NAME             ID         SCOPES                   EXPIRES       LAST USED
+  backend          key_5b1e   apps:read deploy:write   in 23 hours   2 min ago
+  ender · my-app   key_77aa   sessions:end             in 29 days    never
+  old              key_0001   apps:read                revoked       never
+
+  › sema-app org-key revoke --key ID
+== ascii
+# Service keys 3 keys
+
+  NAME             ID         SCOPES                   EXPIRES       LAST USED
+  backend          key_5b1e   apps:read deploy:write   in 23 hours   2 min ago
+  ender - my-app   key_77aa   sessions:end             in 29 days    never
+  old              key_0001   apps:read                revoked       never
+
+  > sema-app org-key revoke --key ID
+== color
+[38;5;215m■[0m [1mService keys[0m [38;5;248m3 keys[0m
+
+  [38;5;245mNAME[0m             [38;5;245mID[0m         [38;5;245mSCOPES[0m                   [38;5;245mEXPIRES[0m       [38;5;245mLAST USED[0m
+  [38;5;255mbackend[0m          [38;5;248mkey_5b1e[0m   [38;5;255mapps:read deploy:write[0m   [38;5;215min 23 hours[0m   [38;5;248m2 min ago[0m
+  [38;5;255mender · my-app[0m   [38;5;248mkey_77aa[0m   [38;5;255msessions:end[0m             [38;5;255min 29 days[0m    [38;5;248mnever[0m
+  [38;5;255mold[0m              [38;5;248mkey_0001[0m   [38;5;255mapps:read[0m                [38;5;245mrevoked[0m       [38;5;248mnever[0m
+
+  [38;5;245m›[0m [38;5;255msema-app org-key revoke --key ID[0m

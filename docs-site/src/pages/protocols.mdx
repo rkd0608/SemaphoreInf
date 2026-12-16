@@ -1,0 +1,139 @@
+---
+layout: ../layouts/Doc.astro
+title: WebSocket, WebRTC, HTTP
+heading: WebSocket, WebRTC and <em>streaming HTTP</em>
+lead: The protocol field says how clients talk to your server. The gateway admits each session, strips platform credentials and passes your bytes through without reading them.
+description: What the protocol field accepts and how the Semafore gateway proxies WebSocket sessions, WebRTC signaling and media, and streaming HTTP requests.
+sources: ["pkg/appspec/appspec.go", "pkg/appspec/webrtc.go", "pkg/gateway/app_handshake.go", "pkg/gateway/app_stream.go", "pkg/gateway/app_webrtc.go", "pkg/appcontrol/webrtc.go", "cmd/sema-app/connect.go", "sdk/templates/agent-starter/README.md"]
+---
+import Callout from "../components/Callout.astro";
+
+`protocol` in `app.json` takes one of three values:
+
+| `protocol` | One session is | Client route on the gateway |
+|---|---|---|
+| `websocket` | One WebSocket connection | `/v1/apps/APP/sessions` |
+| `webrtc` | One WebRTC peer connection, with app-owned signaling over a WebSocket | `/v1/apps/APP/webrtc-sessions` |
+| `http_stream` | One HTTP request and its streamed response | `/v1/apps/APP/stream/YOUR_PATH` |
+
+Every route needs a one-use [session grant](/sessions). Each admitted session is pinned to one
+slot on one replica for its whole life. The response header `X-Semaphore-Session-ID` names the
+session.
+
+## WebSocket
+
+Open `wss://GATEWAY/v1/apps/APP/sessions` with the grant. The gateway admits the session, picks a
+slot and connects to your server on its `port` at its `path`. Messages flow both ways unchanged.
+
+A server client sends the grant as a header:
+
+```http
+Authorization: Bearer GRANT
+```
+
+A browser cannot set headers on a WebSocket, so it passes the grant as one subprotocol element
+instead:
+
+```js
+new WebSocket(url, ["sema-grant." + grant, "your-protocol.v1"]);
+```
+
+Your server sees only `your-protocol.v1`. The whole `sema-` subprotocol namespace is reserved and
+never offered to your app. Query parameters that would carry a credential (`session_grant`,
+`sema_grant`, `access_token`, `resume_grant`) are refused.
+
+Close codes and reasons sent by either side reach the other side unchanged. When the platform
+ends a session it sends its own codes; see [Close codes](/close-codes).
+
+Try a deployed WebSocket app with one message:
+
+```bash
+sema-app connect --message "hello"
+```
+
+## Streaming HTTP
+
+Send your request to `https://GATEWAY/v1/apps/APP/stream/YOUR_PATH` with
+`Authorization: Bearer GRANT`. Everything after `/stream` is your app's own path; with nothing
+after it, your server receives `/`. The method (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`), the
+path, the query and the body pass through. Your response status, headers and bytes stream back
+unchanged. Semafore never parses SSE, JSON or tokens.
+
+Before the request reaches your server the gateway removes the platform credential, browser
+credentials (`Cookie`), hop-by-hop headers, `Host`, `Content-Length` and every `X-Semaphore-*`
+header.
+
+- Usage runs from the first response byte to the end of the stream.
+- A client that disconnects ends the session and frees the slot.
+- A request that fails before your app answers is not retried on another replica: its body has
+  already left the client.
+
+In `app.json`, `path` is the default path that `sema-app connect` uses. Try a deployed app:
+
+```bash
+sema-app connect --body @request.json
+```
+
+The [llm starter](/templates) is a streaming HTTP app: vLLM's OpenAI-compatible API on
+`/v1/completions`.
+
+## WebRTC
+
+Media never passes through the gateway; only your app's signaling does. A WebRTC app needs a
+`webrtc` section:
+
+```json
+"protocol": "webrtc",
+"path": "/signal",
+"webrtc": {"ice_udp_port": 8766}
+```
+
+Hosted WebRTC apps require `webrtc.ice_udp_port` (`1` to `65535`). The section is accepted only
+with `"protocol": "webrtc"`.
+
+### What your server does
+
+- Serve signaling as a WebSocket on `path` and `port`. The signaling messages are yours; Semafore
+  does not read them.
+- Bind your ICE UDP socket on the port in `SEMA_WEBRTC_ICE_UDP_PORT`.
+- Advertise exactly `SEMA_WEBRTC_ADVERTISED_ADDRESS` and `SEMA_WEBRTC_ADVERTISED_PORT` as your
+  host candidate. The platform publishes the UDP port and supplies these values at launch.
+
+Environment names starting with `SEMA_WEBRTC_` are reserved for the platform; `env` in
+`app.json` cannot set them.
+
+### How a client connects
+
+1. `POST https://GATEWAY/v1/apps/APP/webrtc-sessions` with `Authorization: Bearer GRANT` and an
+   empty body or `{}`. On success the gateway answers `201` with JSON:
+
+   | Field | Meaning |
+   |---|---|
+   | `session_id` | The session's ID. |
+   | `signaling_url` | `/v1/apps/APP/webrtc-sessions/SESSION_ID/signaling` |
+   | `attach_ticket` | One-use credential for the signaling WebSocket. |
+   | `attach_expires_at` | Claim the ticket before this time, or the slot is released. |
+   | `ice_configuration` | `iceServers` (and optionally `iceTransportPolicy`) for your peer connection. |
+   | `max_duration_s` | The session's maximum duration. |
+   | `resume_grant` | Present when `session.resident_reconnect` is on; used to resume after a lost network. |
+
+2. Open the signaling WebSocket at `signaling_url` with the attach ticket, either as
+   `Authorization: Bearer TICKET` or as the subprotocol element `sema-attach.TICKET`. The gateway
+   proxies it to your server's `path`.
+3. Exchange offer, answer and candidates with your server over that WebSocket, using the ICE
+   servers from step 1. Media then flows between the client and your container.
+
+In a browser, the [Browser client](/sdk/client) does these steps for you with
+`connectHostedWebRtc`. `sema-app connect` does not support WebRTC, because it needs a browser
+for media; use `sema-app console` to open the app in the console instead.
+
+## Waiting for capacity
+
+When no slot is free, the gateway waits briefly, then refuses with HTTP 503 and `Retry-After`. A
+client can bound its own wait with the `Sema-Max-Wait-Ms` request header (or the
+`sema_max_wait_ms` query parameter, which is not forwarded to your app). See
+[Capacity & 503s](/capacity).
+
+<Callout kind="note" title="Browser origins">
+Browser requests are checked against the allowed origins before any grant is redeemed.
+</Callout>

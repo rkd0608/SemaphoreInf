@@ -1,0 +1,99 @@
+---
+layout: ../layouts/Doc.astro
+title: Scaling & warm replicas
+heading: Slots, replicas and <em>warm</em> capacity
+lead: Three fields in app.json decide how many sessions your app runs at once and how many replicas stay loaded while nobody is connected.
+description: How sessions_per_replica, scaling.min_warm and scaling.max_replicas size an app, and how Semafore scales replicas up and down from session demand.
+sources: ["pkg/appspec/appspec.go", "pkg/directory/appdir/scaler_prepared.go", "pkg/directory/appdir/scaler.go", "docs/adr/0061-session-demand-scaling.md", "docs/adr/0090-capacity-aware-admission.md", "pkg/directory/appdir/app_runtime_status.go"]
+---
+import Callout from "../components/Callout.astro";
+import CodeFile from "../components/CodeFile.astro";
+
+## The three fields
+
+<CodeFile path="apps/examples/echo.json" lines="21-30" title="apps/examples/echo.json" />
+
+| Field | Allowed values | Default | Meaning |
+| --- | --- | --- | --- |
+| `sessions_per_replica` | 1 to 256 | 1 | How many sessions one replica serves at the same time. Each session gets its own slot. |
+| `scaling.min_warm` | 0 up to `max_replicas` | 0 | Replicas kept loaded and ready even when no session is waiting. |
+| `scaling.max_replicas` | 1 to 64 | none: required | The most replicas Semafore starts for this app. |
+
+A **replica** is one running copy of your container. Each replica gets the GPUs declared in `gpu` (`gpu.count`, 0 to 8, of `gpu.type`). With `sessions_per_replica: 1`, the default, a replica serves one session at a time.
+
+So the app's slots are:
+
+- **Warm slots:** `min_warm × sessions_per_replica`. These are loaded and waiting.
+- **Most slots at once:** `max_replicas × sessions_per_replica`.
+
+The gateway never puts two sessions into one slot. When every slot is taken, see [Capacity & 503s](/capacity).
+
+<Callout kind="note">
+`app.json` is rejected if `min_warm` is greater than `max_replicas`, if `max_replicas` is outside 1 to 64, or if `sessions_per_replica` is outside 1 to 256. Check a file offline with `sema-app validate --spec app.json`.
+</Callout>
+
+## How Semafore decides how many replicas to run
+
+A controller loop looks at each app's demand and its running replicas, again and again. For each app it computes:
+
+```text
+needed   = sessions held now + sessions waiting for a slot
+replicas = ceil(needed / sessions_per_replica)
+desired  = min(max(min_warm, replicas), max_replicas)
+```
+
+- **Scale up.** When `desired` is more than the replicas the app has, it starts the difference. Replicas still loading count as capacity, so a slow start is never doubled up, and the app never goes past `max_replicas`.
+- **Scale down.** When the app has more replicas than `desired` **and no session is waiting**, it retires a replica that has been ready and empty for an idle period. The check that the replica is empty and the change to retiring happen together, so a new session can never land on a replica being removed. A running session is never ended to scale down.
+
+Sessions that are waiting count as demand. A session waiting at the gateway for a slot is recorded, so the controller starts capacity for it.
+
+### Starts can also wait on the platform
+
+Your `max_replicas` is the ceiling for your app. A start can still wait when there is no room for it:
+
+- the platform has its own limit on how many workers run at once, shared fairly between organizations;
+- a GPU type or placement may have no capacity free right now;
+- a revision whose weights are not prepared yet, or whose pinned secrets are unavailable, is not started until it can be.
+
+When no worker can start for the active or desired revision, `sema-app app status --output json` reports why in `runtime.placement_blocked`. `sema-app deploy` stops waiting and prints that reason.
+
+## Choosing min_warm
+
+`min_warm` trades idle cost for start time.
+
+- **`min_warm: 0`** keeps nothing running while the app is idle. The first session after a quiet period waits while a replica starts: the container starts, weights load, health and warmup pass. How long that takes depends on your image, your weights and available capacity.
+- **`min_warm: 1` or more** keeps that many replicas loaded. Sessions that fit in the warm slots start without waiting for a replica to boot.
+
+A warm replica is a running worker whether or not anyone is connected. See [Billing & usage](/billing) for how your organization is charged.
+
+<Callout kind="note">
+With `recycle: restart_after_session`, a slot is unavailable while its replica restarts after a session. Allow for that when you size `min_warm`. See [Recycle & isolation](/recycle).
+</Callout>
+
+## Choosing sessions_per_replica
+
+Set it to the number of sessions your server can serve at once without hurting any of them. Semafore admits up to that number and never more.
+
+- One session per replica gives each user a whole replica, including its GPUs.
+- More than one shares a replica. Your server must keep sessions apart itself.
+- With `restart_after_session` and more than one session per replica, a replica stops taking new sessions after a session ends and restarts once its other sessions have ended too.
+
+## Watching capacity
+
+```bash
+sema-app app status
+```
+
+`app status` shows the live and desired revisions, ready and starting replicas, open sessions and free slots. With `--output json` you get the full runtime view:
+
+| Field | Meaning |
+| --- | --- |
+| `ready_replicas`, `starting_replicas` | Replicas serving, and replicas still starting. |
+| `open_sessions` | Sessions not yet ended. |
+| `available_slots` | Free slots on ready replicas of the active revision. Zero while the app is paused or suspended. |
+| `spec_summary` | The serving revision's `sessions_per_replica`, `min_warm`, `max_replicas`, `recycle`, `gpu` and protocol. |
+| `runtime.replicas[]` | Each replica's `phase`, `startup_phase`, `capacity_slots`, `held_slots` and `available_slots`. |
+| `runtime.allocations[]` | Each worker, by `allocation_id`, with its `phase`. |
+| `runtime.placement_blocked` | Why no worker starts, when one cannot. |
+
+To change these fields on a live app, edit `app.json` and stage the change. See [Deploy](/deploy#deploying-a-change).

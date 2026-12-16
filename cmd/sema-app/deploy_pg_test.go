@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/appspec"
@@ -177,9 +179,36 @@ func TestPgDeployUploadsWeightsAndDeploysFromTheProject(t *testing.T) {
 	if cliExitCode(err) != 2 || !strings.Contains(fmt.Sprint(err), "sema-app deployment stage --spec app.json") {
 		t.Fatalf("deploying a changed spec: %v\n%s", err, out.String())
 	}
+	// Every screen draws the server's real replies for this app (the golden tests use fixtures).
+	root := server.URL + "/v1/orgs/" + org.ID
+	for screen, path := range map[string]string{
+		"app list":            root + "/apps",
+		"app status":          root + "/apps/" + spec.Name + "?view=runtime",
+		"deployment list":     root + "/apps/" + spec.Name + "/deployments",
+		"deployment revision": root + "/apps/" + spec.Name + "/revisions/" + app.DesiredRevision,
+		"app diagnostics":     root + "/apps/" + spec.Name + "/diagnostics",
+		"app logs":            root + "/apps/" + spec.Name + "/logs",
+		"app usage":           root + "/usage",
+		"org list":            server.URL + "/v1/orgs",
+		"org members":         root + "/members",
+		"org audit":           root + "/audit",
+		"org-key list":        root + "/keys",
+	} {
+		reply, err := requestCLIAPI(ctx, server.Client(), http.MethodGet, path, owner, nil, "", true)
+		if err != nil {
+			t.Fatalf("%s: %v", screen, err)
+		}
+		drawn, ok := renderScreen(screen, term.Mode{Interactive: true, Unicode: true}, reply, time.Now())
+		// deploy writes no deployment operation, no worker ran and no session settled, so
+		// those screens are honestly empty; the rest name the app.
+		named := screen == "app list" || screen == "app status" || screen == "deployment revision" || screen == "app diagnostics"
+		if !ok || (named && !strings.Contains(drawn, spec.Name)) {
+			t.Fatalf("%s did not draw the real reply:\n%s\n%s", screen, reply, drawn)
+		}
+	}
 	// Plan 26 J3c: `sema-app app delete` with no flags deletes the project's app. No worker ran,
 	// so retirement is confirmed by the request itself.
-	if err := runClient("app", []string{"delete", "--wait", "5s"}); err != nil {
+	if err := runClient("app", []string{"delete", "--wait", "5s", "--yes"}); err != nil {
 		t.Fatalf("app delete: %v", err)
 	}
 	deleted, err := store.OrgAppDeletionStatus(ctx, owner, org.ID, spec.Name)

@@ -1,0 +1,38 @@
+---
+layout: ../../layouts/Doc.astro
+title: World models
+heading: World <em>models</em>
+lead: World models have their own category in the Model APIs catalog. This page says what exists for them today.
+description: The world_model category in the Semafore Model APIs catalog.
+sources: ["pkg/modelapi/catalog.go", "pkg/appapi/model_apis.go", "console/src/lib/modelapi.ts"]
+---
+import Soon from "../../components/Soon.astro";
+
+<Soon />
+
+## In the catalog
+
+Catalog entries with `"category": "world_model"` are world models. The console groups them under "World models". They have the same fields as every other entry: `id`, `name`, `status`, `tagline`, `provider`, `price` and the rest. See [catalog fields](/model-apis#catalog-fields).
+
+List them with the public catalog:
+
+```bash
+curl -s https://api.semafore.app/v1/models | jq '.data[] | select(.category == "world_model")'
+```
+
+## Sending requests
+
+The Model APIs have one request endpoint today: [`POST /v1/audio/speech`](/model-apis/voice), which turns text into streamed audio. There is no world-model request endpoint yet, and a world-model entry's status tells you whether it is `preview` or `coming_soon`.
+
+## Pricing
+
+Model API requests are priced per million input characters today. That is the only unit a request can be charged in. See [Pricing per use](/model-apis/pricing).
+
+## Run your own world model now
+
+You can deploy your own world model as a realtime app today. It runs in your organization, on the replicas you configure, and your clients connect to it over WebSocket, WebRTC or HTTP streaming.
+
+<div class="cards">
+  <a class="card" href="/quickstart"><strong>Quickstart</strong><span>From nothing to a live realtime app.</span></a>
+  <a class="card" href="/protocols"><strong>WebSocket, WebRTC, HTTP</strong><span>Pick how clients connect.</span></a>
+</div>

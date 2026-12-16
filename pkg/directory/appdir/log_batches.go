@@ -159,11 +159,19 @@ ON CONFLICT (replica_id, incarnation, seq) DO NOTHING`,
 
 // LogBatchView is one stored batch as a follower sees it.
 type LogBatchView struct {
-	Replica     string    `json:"replica"`
-	Revision    string    `json:"revision,omitempty"`
-	Incarnation string    `json:"incarnation"`
-	Lines       []LogLine `json:"lines"`
-	Dropped     int       `json:"dropped,omitempty"`
+	Replica     string        `json:"replica"`
+	Revision    string        `json:"revision,omitempty"`
+	Incarnation string        `json:"incarnation"`
+	Lines       []LogLineView `json:"lines"`
+	Dropped     int           `json:"dropped,omitempty"`
+}
+
+// LogLineView is a stored line as a reader sees it. SessionID is the session the replica
+// was serving when the line was written: set only when exactly one session was connected
+// to that replica at that moment. The agent never supplies it.
+type LogLineView struct {
+	LogLine
+	SessionID string `json:"session_id,omitempty"`
 }
 
 // LogStreamScope authorizes following an app's output (logs:read).
@@ -202,12 +210,78 @@ ORDER BY xid, batch_id LIMIT $3`,
 				if err := rows.Scan(&xid, &id, &v.Replica, &v.Revision, &v.Incarnation, &raw, &v.Dropped); err != nil {
 					return v, 0, 0, err
 				}
-				if err := json.Unmarshal(raw, &v.Lines); err != nil {
+				var lines []LogLine
+				if err := json.Unmarshal(raw, &lines); err != nil {
 					return v, 0, 0, fmt.Errorf("log batch %d: %w", id, err)
+				}
+				v.Lines = make([]LogLineView, len(lines))
+				for i, line := range lines {
+					v.Lines[i] = LogLineView{LogLine: line}
 				}
 				return v, xid, id, nil
 			}, org, app)
-		return err
+		if err != nil {
+			return err
+		}
+		for i := range page.Rows {
+			if err := attributeLogSessions(ctx, tx, org, app, &page.Rows[i].Row); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	return page, err
+}
+
+type sessionSpan struct {
+	id         string
+	start, end time.Time
+}
+
+// attributeLogSessions marks each line with the session its replica was serving when the
+// line was written, when exactly one connected session spans that moment.
+func attributeLogSessions(ctx context.Context, tx pgx.Tx, org, app string, batch *LogBatchView) error {
+	if batch.Replica == "" || len(batch.Lines) == 0 {
+		return nil
+	}
+	first, last := batch.Lines[0].At, batch.Lines[0].At
+	for _, line := range batch.Lines {
+		if line.At.Before(first) {
+			first = line.At
+		}
+		if line.At.After(last) {
+			last = line.At
+		}
+	}
+	rows, err := tx.Query(ctx, `
+SELECT session_id, started_at, COALESCE(ended_at, 'infinity'::timestamptz)
+FROM app_sessions
+WHERE tenant_id=$1 AND app=$2 AND replica_id=$3 AND started_at IS NOT NULL
+  AND started_at<=$5 AND (ended_at IS NULL OR ended_at>=$4)
+ORDER BY started_at LIMIT 64`, org, app, batch.Replica, first, last)
+	if err != nil {
+		return err
+	}
+	spans, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (sessionSpan, error) {
+		var s sessionSpan
+		err := row.Scan(&s.id, &s.start, &s.end)
+		return s, err
+	})
+	if err != nil || len(spans) == 0 {
+		return err
+	}
+	for i := range batch.Lines {
+		at, match := batch.Lines[i].At, ""
+		for _, span := range spans {
+			if !at.Before(span.start) && at.Before(span.end) {
+				if match != "" {
+					match = "" // two sessions on one replica: the line's session is unknown
+					break
+				}
+				match = span.id
+			}
+		}
+		batch.Lines[i].SessionID = match
+	}
+	return nil
 }

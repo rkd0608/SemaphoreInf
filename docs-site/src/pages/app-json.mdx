@@ -1,0 +1,158 @@
+---
+layout: ../layouts/Doc.astro
+title: The app.json file
+heading: The <em>app.json</em> file
+lead: app.json tells Semafore how to run your container. This guide walks through the echo example field by field and covers the rules every spec must follow.
+description: "A guided tour of app.json, the app spec: image, command, port, path, protocol, health, GPU, sessions, recycle, scaling, env and the optional sections."
+sources: ["pkg/appspec/appspec.go", "pkg/appspec/artifacts.go", "pkg/appspec/process.go", "pkg/appspec/placement.go", "pkg/appspec/resources.go", "pkg/appspec/webrtc.go", "apps/examples/echo.json", "apps/examples/README.md", "cmd/sema-app/validate_view.go"]
+---
+import Callout from "../components/Callout.astro";
+import CodeFile from "../components/CodeFile.astro";
+
+## The echo example
+
+`apps/examples/echo.json` runs a small WebSocket echo server on CPU. Its first three fields are:
+
+- `"name": "echo"`
+- `"image": "python@sha256:cce1…4ff8"`, a Python base image pinned by digest
+- `"command": ["python", "-u", "-c", "…"]`, which runs the echo server's source inline
+
+The rest of the file:
+
+<CodeFile path="apps/examples/echo.json" lines="10-34" title="apps/examples/echo.json" />
+
+The [echo starter](/templates) that `sema-app init` writes uses the same values, with a
+`Dockerfile` and `"command": ["python", "-u", "/app/server.py"]` instead of the inline script.
+
+## General rules
+
+- The file is one JSON object of at most 64 KiB.
+- Unknown fields are refused, and so is `null` anywhere.
+- Defaults apply only to fields you omit: `path` defaults to `/`, `sessions_per_replica` to `1`
+  and `recycle` to `reuse`. Every other required field must be written out.
+- Check a spec offline before you deploy:
+
+```bash
+sema-app validate --spec app.json
+```
+
+## What runs
+
+### name
+
+The app's name: 1 to 63 lower-case letters, digits or internal hyphens. It becomes part of your
+session URL, so it must be unique.
+
+### image
+
+Your container, pinned by digest: it must end in `@sha256:` followed by 64 lower-case hex digits,
+so exactly what you tested runs. When your project has a `Dockerfile`, `sema-app deploy` builds
+it, pushes the image and writes the digest here for you.
+
+### command
+
+What starts your server inside the container, as an argument array. The first element must be a
+non-empty executable. There is no shell interpolation; to use a shell, make it the command
+(`["sh", "-c", "…"]`).
+
+### port
+
+Where your server listens inside the container: `1` to `65535`. Listen on all interfaces
+(`0.0.0.0`), not only on `127.0.0.1`, so the platform can reach it.
+
+### env
+
+Optional `KEY=value` strings passed to your server, for example `"PORT=8765"`. Keys must be
+unique valid names. Keys that look like credentials (containing `TOKEN`, `SECRET`, `PASSWORD`,
+`API_KEY`, `APIKEY`, `CREDENTIAL`, `PRIVATE_KEY` or `ACCESS_KEY`) are refused: use
+[org secrets](/secrets) for those.
+
+## How clients reach it
+
+### protocol and path
+
+`protocol` is `websocket`, `webrtc` or `http_stream`. `path` is the WebSocket path (or WebRTC
+signaling path), or the default HTTP path for a streaming app. It must be an absolute path with no
+query, fragment or `..` segments. See [WebSocket, WebRTC, HTTP](/protocols).
+
+## When it is ready
+
+### health
+
+`health.path` must return HTTP 200 once your model is loaded. `health.startup_timeout_s`
+(`1` to `3600`) is how long the process may take to get there. Allow for weight loading: large
+models take minutes.
+
+### warmup (optional)
+
+`warmup.path` is called once with an empty `POST` after health passes and before the replica
+takes sessions. `warmup.timeout_s` must fit inside `health.startup_timeout_s`. See
+[Health checks & warmup](/health).
+
+## What it runs on
+
+### gpu
+
+The GPU type and count per replica. Use `"type": "", "count": 0` for CPU only. `count` is `0` to
+`8`, and `type` is required exactly when `count` is positive:
+
+```json
+"gpu": {"type": "L40S", "count": 1}
+```
+
+### resources (optional)
+
+A total per-replica reservation: `cpu_milli` (CPU in thousandths of a core), `memory_bytes` and
+`disk_bytes`. Memory and disk must each be at least 1 MiB. Omit it to use the defaults for the
+machine.
+
+### placement (optional)
+
+Limits where a revision may run. `providers` lists accepted providers and `gpu_types` lists
+accepted GPU types (up to 8 each; empty means any). When `gpu_types` is set, `gpu.type` must be
+one of them and stays the preferred type.
+
+## Sessions and capacity
+
+### sessions_per_replica
+
+How many concurrent sessions one replica can serve: `1` to `256`, default `1`. Semafore never
+exceeds it.
+
+### session
+
+`session.idle_timeout_s` (`5` to `3600`): a session with no traffic either way ends after this.
+`session.max_duration_s` (`60` to `86400`): a session ends after this however active it is.
+
+Two optional flags are for apps that support reattaching a client to the same process:
+`resident_reconnect` (requires `"recycle": "restart_after_session"`) and `playback_accounting`
+(requires `resident_reconnect` and `websocket`). See [Recycle & isolation](/recycle).
+
+### recycle
+
+`reuse` (the default) keeps your server running between sessions. `restart_after_session`
+restarts it after each session so no state leaks between users; on a GPU, the GPU is checked
+back at its idle baseline before reuse.
+
+### scaling
+
+`scaling.min_warm` replicas are kept loaded and waiting; `scaling.max_replicas` (`1` to `64`) is
+the most Semafore starts. `min_warm` must be between `0` and `max_replicas`. See
+[Scaling & warm replicas](/scaling).
+
+## Optional sections
+
+| Section | Use |
+|---|---|
+| `artifacts` | Weights mounted read-only under `/semaphore/artifacts`. `deploy` fills `files` from `./weights`. See [Weights & artifacts](/weights). |
+| `probe` | One WebSocket message (`send`) and the reply it must start with (`expect`). A replica takes sessions only after this exchange succeeds. WebSocket apps only. See [Health checks & warmup](/health). |
+| `webrtc` | The ICE UDP port your WebRTC app binds. Required for hosted WebRTC apps. See [WebSocket, WebRTC, HTTP](/protocols). |
+| `process` | `"pid1": true` if your image must be PID 1 itself (for example s6-overlay); otherwise your server runs under a small init process. `user` sets a numeric `UID` or `UID:GID`. `"strict": true` runs as a non-root user with a read-only root filesystem, a size-bounded `/tmp` and every Linux capability dropped. |
+
+<Callout kind="note" title="Engines that download their own weights">
+Point your engine at an exact, pinned local path in your image or in `./weights`. Do not give it a
+model name to resolve at start: an engine can resolve a different version than the one you
+tested.
+</Callout>
+
+The [app.json schema](/app-json/reference) lists every field with its type and default.

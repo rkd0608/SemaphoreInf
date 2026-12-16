@@ -1,0 +1,64 @@
+---
+layout: ../layouts/Doc.astro
+title: Close codes
+heading: How a session <em>ends</em>
+lead: Close codes and reasons sent by your client or your server pass through unchanged. When the platform ends a WebSocket session, it says why in the close frame.
+description: The WebSocket close codes and reasons the Semafore gateway sends, what each means, and what a client should do.
+sources: ["pkg/gateway/app_proxy.go", "pkg/appcontrol/session_end.go", "pkg/appcontrol/resident.go", "pkg/directory/appdir/sessions.go", "pkg/directory/appdir/settle.go", "pkg/sessionclient/websocket.go", "docs/quickstart.md"]
+---
+import Callout from "../components/Callout.astro";
+
+## Pass-through first
+
+When either side closes with a close frame, the gateway forwards that frame's code and reason to the other side unchanged. Your protocol's own close codes reach your client exactly as your server sent them, and the other way round.
+
+The gateway writes its own close frame only when the platform ends the session, or when one side disappears without a close frame. Close reasons are cut to 123 bytes.
+
+## Codes the client receives
+
+| Code | Reason | Meaning | What the client should do |
+| --- | --- | --- | --- |
+| 1000 | `ended_by_org` | Your organization ended this session, for example with `sema-app session end`. | Do not reconnect automatically. |
+| 1008 | `idle_timeout` | No traffic in either direction for `session.idle_timeout_s`. | Open a new session with a fresh grant if the user is still there. |
+| 1008 | `max_duration` | The session reached its maximum duration: the app's `session.max_duration_s`, or the grant's `max_duration_s` if lower. | Open a new session with a fresh grant if needed. |
+| 1001 | `gateway_shutdown` | The gateway serving this session is restarting. | Reconnect with a fresh grant. |
+| 1014 | `upstream_disconnected` | Your server's connection was lost without a close frame. | Reconnect with a fresh grant. The new session may land on another replica. |
+| 1011 | `authority_lost` | The gateway lost its standing to vouch for the session. | Treat the session's state as lost and open a new session. |
+| 1011 | `replica_lost` | The replica serving the session was lost. | Treat the session's state as lost and open a new session. |
+| 1011 | `gateway_lost` | The gateway that served the session was lost. | Treat the session's state as lost and open a new session. |
+| 1011 | `session authority unavailable` | The session could not be recorded as connected right after the upgrade. | Open a new session with a fresh grant. |
+| 1011 | another reason | The platform ended the session for the reason given. | Open a new session with a fresh grant. |
+
+`1014` is the WebSocket "bad gateway" code. `1008` is "policy violation", used here for a session limit, not for anything your client did wrong.
+
+<Callout kind="note" title="Billing">
+A session is metered from the moment both sides are connected until it ends. When the platform fails mid-session, the session ends explicitly and is billed only up to the last moment the platform could vouch for it. See [Billing & usage](/billing).
+</Callout>
+
+## Codes your server receives
+
+Your server gets the client's own close frame when the client sends one. Otherwise:
+
+| Code | Reason | Meaning |
+| --- | --- | --- |
+| 1001 | `client_disconnected` | The client went away without a close frame. |
+| 1001 | the platform's reason | The platform ended the session, for example `idle_timeout`, `max_duration`, `ended_by_org` or `gateway_shutdown`. |
+
+## How the end affects your replica
+
+With `recycle: reuse`, the end reason decides whether your server keeps running. These ends are normal and the replica keeps serving: the client closed (with any code) or disconnected, your server closed with code 1000 or 1001, `idle_timeout`, `max_duration`, `gateway_shutdown` and `ended_by_org`. Any other end restarts the replica, including your server closing with any other code or dropping the connection. See [Recycle & isolation](/recycle).
+
+## Resident reconnect sessions
+
+Apps that opt into `session.resident_reconnect` can see these reasons as well:
+
+| Code | Reason | Meaning |
+| --- | --- | --- |
+| 1011 | `resident_reattach_unconfirmed` | A reconnecting client could not be reattached to its session. Its state is lost. |
+| 1014 | `resident_playback_invalid` | With `session.playback_accounting`, a playback accounting message in the session was invalid. |
+
+`reconnect_timeout` is the end reason recorded when a detached session's reconnect window passes before the client returns.
+
+## Before the session exists
+
+A refused upgrade is an HTTP status, not a close code: 401 for a bad grant, 429 for a limit, 503 for no capacity, and so on. See [Connecting clients](/clients#when-the-gateway-refuses) and [Capacity & 503s](/capacity).

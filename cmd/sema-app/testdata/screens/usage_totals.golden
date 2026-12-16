@@ -1,0 +1,27 @@
+== nocolor
+■ Usage settled sessions
+
+  APP           SESSIONS   SESSION-MINUTES
+  my-app        702        3,204 min
+  voice-agent   3          2.5 min
+
+  total   3,207 min · 705 sessions
+  › sema-app app usage --from DATE --to DATE --csv  settled export for billing
+== ascii
+# Usage settled sessions
+
+  APP           SESSIONS   SESSION-MINUTES
+  my-app        702        3,204 min
+  voice-agent   3          2.5 min
+
+  total   3,207 min - 705 sessions
+  > sema-app app usage --from DATE --to DATE --csv  settled export for billing
+== color
+[38;5;215m■[0m [1mUsage[0m [38;5;248msettled sessions[0m
+
+  [38;5;245mAPP[0m           [38;5;245mSESSIONS[0m   [38;5;245mSESSION-MINUTES[0m
+  [38;5;255mmy-app[0m        [38;5;255m702[0m        [38;5;255m3,204 min[0m
+  [38;5;255mvoice-agent[0m   [38;5;255m3[0m          [38;5;255m2.5 min[0m
+
+  [38;5;245mtotal[0m   [1m[38;5;255m3,207 min[0m[0m[38;5;245m · [0m[38;5;255m705 sessions[0m
+  [38;5;245m›[0m [38;5;255msema-app app usage --from DATE --to DATE --csv[0m  [38;5;245msettled export for billing[0m

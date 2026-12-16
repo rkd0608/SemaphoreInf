@@ -1,0 +1,139 @@
+---
+layout: ../layouts/Doc.astro
+title: Logs & diagnostics
+heading: See what your app is <em>doing</em>
+lead: Follow your server's output live, read why a replica is not taking sessions, check usage, and recover a remote deployment, all from the CLI.
+description: sema-app app logs, app status, app diagnostics, app usage, doctor and deploy-operation commands for watching and debugging an app.
+sources: ["cmd/sema-app/client.go", "cmd/sema-app/log_follow.go", "pkg/directory/appdir/log_batches.go", "pkg/directory/appdir/operations.go", "pkg/directory/appdir/app_runtime_status.go", "cmd/sema-app/doctor.go", "cmd/sema-app/remote_deploy.go", "docs/adr/0103-live-streams-in-commit-order.md"]
+---
+import Callout from "../components/Callout.astro";
+
+Inside a project directory, these commands take the app name from `app.json` and the organization you chose at sign-in. Elsewhere, pass `--name APP` and `--org ORG_ID`.
+
+## Follow your app's output
+
+```bash
+sema-app app logs --follow
+```
+
+This streams what your server writes to stdout and stderr, plus platform lines, from every replica, until you press Ctrl-C. Each line shows its time, its stream (`stdout`, `stderr` or `platform`), the replica, and the text.
+
+| Flag | What it does |
+| --- | --- |
+| `--follow` | Stream live instead of printing recent output once. |
+| `--since SECONDS` | With `--follow`, first show the last this many seconds, 0 to 3600. Defaults to 3600. |
+| `--output json` | One JSON object per line, with `t`, `stream`, `replica`, `text` and, when known, `session_id`. |
+
+`session_id` is set on a line when exactly one session was connected to that replica at the moment the line was written. Semafore adds it; your server never supplies it.
+
+The stream survives network trouble. If the connection drops or goes silent, the CLI reconnects with backoff and resumes after the last line it printed, so nothing is shown twice. It stops for good only if your access to the app's logs is removed.
+
+You can also start following right after a deploy: `sema-app app deploy --org ORG_ID --spec app.json --follow` streams the new revision's start-up output.
+
+### Messages you may see
+
+| Message | Meaning |
+| --- | --- |
+| `[N lines dropped: the app wrote faster than its output limit]` | Each replica stores a bounded amount of output per minute. Lines past that are counted, not kept. |
+| `[some output was removed by its retention before it could be shown]` | You asked for output older than what is still retained. |
+| `log stream interrupted (...); reconnecting in ...` | The CLI lost the stream and is resuming it. |
+
+A single line longer than 8 KiB is cut and marked ` [cut]`.
+
+### Recent output without following
+
+```bash
+sema-app app logs
+```
+
+Without `--follow`, the command prints the most recent output once: the latest tail of each replica and the most recent output batches, newest first, from the last 30 days of the current app.
+
+## Status
+
+```bash
+sema-app app status
+```
+
+`app status` shows the app's state, its active and desired revisions, ready and starting replicas, open sessions and free slots, and the serving revision's settings. With `--output json` it includes the runtime view: each revision's preparation and readiness, each replica's phase and slots, each worker (`allocation_id`) and its phase, recent startup failures, and `placement_blocked` when no worker can start.
+
+The app's `traffic_phase` is one of:
+
+| Phase | Meaning |
+| --- | --- |
+| `warming` | Open for sessions, but no replica is ready yet. |
+| `serving` | Open for sessions with at least one ready replica. |
+| `paused` | New sessions are refused; workers keep running. |
+| `draining` | Suspended or being deleted; sessions are still finishing. |
+| `cleanup_pending` | No sessions left; workers are still stopping. |
+| `suspended` | No sessions and no workers. |
+| `deleted` | The app has been retired. |
+
+See [Pause, drain, replace](/lifecycle) for the commands that move an app between these phases.
+
+## Diagnostics
+
+```bash
+sema-app app diagnostics --text
+```
+
+`app diagnostics` reports platform events and startup failure reports for the app: which revision and replica failed, in which phase, the reason, and when. `--text` prints plain text; `--output json` prints JSON. Any output from your app included in a report is marked as untrusted app output.
+
+Use it when `app status` shows replicas failing or the app stays in `warming`.
+
+## Usage
+
+```bash
+sema-app app usage
+```
+
+`app usage` shows, for each app, the number of settled sessions and the session-minutes they used. Pass `--name` for one app. Without `--name`, the API returns apps in pages; `--after` takes a `next_after` cursor to read from a later page.
+
+For a settled export over a time window:
+
+```bash
+sema-app app usage --from 2026-12-01T00:00:00Z --to 2026-12-08T00:00:00Z --csv
+```
+
+`--from` and `--to` are RFC 3339 UTC times ending in `Z`; `--to` is exclusive. Whole sessions are counted by their end time. `--csv` prints CSV; without it the export is JSON. See [Billing & usage](/billing) for how session-minutes are measured.
+
+## Check your setup with doctor
+
+```bash
+sema-app doctor
+```
+
+`doctor` checks, and prints PASS, WARN, FAIL or SKIP for each:
+
+| Check | What it looks at |
+| --- | --- |
+| `binary` | The CLI binary runs on a supported platform: macOS or Linux, amd64 or arm64. |
+| `docker` | The Docker daemon is reachable and reports `linux/amd64` or `linux/arm64`. On arm64, running `linux/amd64` images needs emulation. |
+| `port` | Loopback ports 8080 and 8097 are free (or the ports you pass with `--port`). A busy default port is only a warning, because `sema-app run` picks a free one. |
+| `gpu` | With `--gpu`, that `nvidia-smi` sees NVIDIA devices. |
+| `hosted-api` | The hosted HTTPS API answers its session endpoint as expected. |
+| `identity` | Your saved sign-in is still active, or `SEMA_API_KEY` has the shape of an organization service key. |
+
+`doctor` exits with an error if any check fails. `--output json` gives machine-readable checks.
+
+## Recover a remote deployment
+
+A [remote build](/deploy#remote-build) runs as a durable operation that continues after the CLI disconnects. These commands find it and replay its build logs:
+
+```bash
+sema-app deploy-operation status --app APP --operation OPERATION_ID
+```
+
+```bash
+sema-app deploy-operation logs --app APP --operation OPERATION_ID --after 0
+```
+
+- `status` shows the operation's state and reason, its build, image, revision, any weights preparation attempt, and its deadline while it runs.
+- `wait` follows it until it ends.
+- `logs` prints build log entries after the sequence you pass with `--after`. At a terminal it prints the command for the next page; otherwise it prints JSON.
+- `find --key KEY` locates an operation from the key saved in your local receipt under `.sema/remote-deployments/`, if you lost its ID.
+
+Operation IDs start with `mdp_`.
+
+<Callout kind="note">
+Commands that fail print a reason and exit with a status your scripts can check: 2 for usage errors, 3 for credentials, 4 for retryable failures, 5 when a wait timed out. The full table is on [Errors](/errors).
+</Callout>

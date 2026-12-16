@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"io"
 	"net/http"
 	"os"
@@ -136,7 +137,7 @@ func runImageBuildLog(args []string, out, buildLog io.Writer) error {
 
 func runImagePublish(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("sema-app image publish", flag.ContinueOnError)
-	jsonOutputFlag(flags)
+	asJSON := jsonOutputFlag(flags)
 	tagText := flags.String("tag", "", "explicit local registry tag to push using Docker credentials")
 	existing := flags.String("image", "", "existing OCI digest to verify without pushing")
 	proofPath := flags.String("proof-out", "image-proof.json", "path for the verified image proof (must not exist)")
@@ -159,6 +160,11 @@ func runImagePublish(args []string, out io.Writer) error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, time.Hour)
 	defer cancel()
+	m := writerMode(out)
+	if *asJSON {
+		m = term.Plain
+	}
+	started := time.Now()
 	var ref name.Digest
 	var configDigest string
 	if *existing != "" {
@@ -166,6 +172,9 @@ func runImagePublish(args []string, out io.Writer) error {
 		ref, err = name.NewDigest(*existing, name.StrictValidation)
 		if err != nil || !validImageRepository(ref.Context()) || !imageSHA256.MatchString(ref.DigestStr()) {
 			return errors.New("--image must be a registry reference pinned by a SHA-256 manifest digest")
+		}
+		if m.Interactive {
+			_ = term.Println(out, m.Header("image publish", ref.Context().Name())+"\n")
 		}
 	} else {
 		tag, err := parseImageTag(*tagText)
@@ -176,7 +185,19 @@ func runImagePublish(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		var spin *term.Spinner
+		if m.Interactive {
+			_ = term.Println(out, m.Header("image publish", tag.Name())+"\n")
+			spin = m.Spin(out, "Pushing "+tag.Name())
+		}
 		ref, configDigest, err = pushLocalImage(ctx, tag, configDigest, base, nil)
+		if spin != nil {
+			glyph := term.GlyphDone
+			if err != nil {
+				glyph = term.GlyphFail
+			}
+			spin.Stop(m.Render(term.Step{Glyph: glyph, Label: "Push", Detail: tag.Context().RegistryStr(), Elapsed: time.Since(started)}))
+		}
 		if err != nil {
 			return err
 		}
@@ -192,6 +213,19 @@ func runImagePublish(args []string, out io.Writer) error {
 	}
 	if err := writeImageProof(*proofPath, proof); err != nil {
 		return fmt.Errorf("save proof for %s: %w", ref.Name(), err)
+	}
+	if m.Interactive {
+		verified := "registry manifest is " + image.Platform
+		if configDigest != "" {
+			verified += " · matches the local image"
+		}
+		_, err := fmt.Fprintln(out, strings.Join([]string{
+			m.Render(term.Step{Glyph: term.GlyphDone, Label: "Verify", Detail: verified}),
+			m.Render(term.Step{Glyph: term.GlyphDone, Label: "Proof", Detail: *proofPath}),
+			"  " + m.Glyph(term.GlyphDone) + " " + m.Paint(term.ToneText, "Pinned   ") + m.Bold(inert(m, ref.Name())), "",
+			m.Next("sema-app deployment stage --spec app.json --image-proof "+*proofPath, ""),
+		}, "\n"))
+		return err
 	}
 	return json.NewEncoder(out).Encode(struct {
 		Image         string                `json:"image"`

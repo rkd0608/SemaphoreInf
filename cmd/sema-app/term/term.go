@@ -31,6 +31,9 @@ func Detect(f *os.File, getenv func(string) string) Mode {
 	return ForTerminal(getenv)
 }
 
+// IsTerminal reports whether f is a terminal, for input as well as output.
+func IsTerminal(f *os.File) bool { return f != nil && isTerminal(f.Fd()) }
+
 // ForTerminal is the mode of a terminal stream under the given environment.
 func ForTerminal(getenv func(string) string) Mode {
 	if getenv("TERM") == "dumb" {

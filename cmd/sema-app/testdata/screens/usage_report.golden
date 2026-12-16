@@ -1,0 +1,27 @@
+== nocolor
+■ Usage my-app · Dec 10 – Dec 17
+
+  Dec 10  ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇      20 min  2 sessions
+  Dec 12  ▇▇                               1.5 min  1 session
+  Dec 16  ▇▇▇▇▇▇▇▇▇▇▇▇▇▇                    10 min  1 session
+
+  total   32 min · 4 sessions
+  1 admission never connected · not billed
+== ascii
+# Usage my-app - Dec 10 - Dec 17
+
+  Dec 10  ############################      20 min  2 sessions
+  Dec 12  ##                               1.5 min  1 session
+  Dec 16  ##############                    10 min  1 session
+
+  total   32 min - 4 sessions
+  1 admission never connected - not billed
+== color
+[38;5;215m■[0m [1mUsage[0m [38;5;248mmy-app · Dec 10 – Dec 17[0m
+
+  [38;5;245mDec 10[0m  [38;5;215m▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇[0m  [38;5;255m20 min[0m  [38;5;248m2 sessions[0m
+  [38;5;245mDec 12[0m  [38;5;215m▇▇[0m                            [38;5;255m1.5 min[0m  [38;5;248m1 session[0m
+  [38;5;245mDec 16[0m  [38;5;215m▇▇▇▇▇▇▇▇▇▇▇▇▇▇[0m                [38;5;255m10 min[0m  [38;5;248m1 session[0m
+
+  [38;5;245mtotal[0m   [1m[38;5;255m32 min[0m[0m[38;5;245m · [0m[38;5;255m4 sessions[0m
+  [38;5;245m1 admission never connected · not billed[0m

@@ -1,0 +1,18 @@
+== nocolor
+■ end 7f3a00112233
+
+  ✓ Requested             just now
+  ✓ Ended                 ended by org · just now
+  ✓ Settled               4.2 min recorded
+== ascii
+# end 7f3a00112233
+
+  + Requested             just now
+  + Ended                 ended by org - just now
+  + Settled               4.2 min recorded
+== color
+[38;5;215m■[0m [1mend[0m [38;5;248m7f3a00112233[0m
+
+  [38;5;72m✓[0m [38;5;255mRequested[0m             [38;5;248mjust now[0m
+  [38;5;72m✓[0m [38;5;255mEnded[0m                 [38;5;248mended by org · just now[0m
+  [38;5;72m✓[0m [38;5;255mSettled[0m               [38;5;248m4.2 min recorded[0m

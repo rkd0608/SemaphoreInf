@@ -1,0 +1,116 @@
+---
+layout: ../layouts/Doc.astro
+title: Capacity & 503s
+heading: Never two sessions in <em>one</em> slot
+lead: Each session gets a slot of its own. When every slot is taken, the gateway waits only while capacity is on its way, or as long as your client asked, then refuses plainly with 503 and Retry-After.
+description: How the Semafore gateway admits sessions, waits for capacity, and refuses with HTTP 503 and Retry-After, and how clients should retry.
+sources: ["pkg/gateway/app_proxy.go", "pkg/gateway/app_handshake.go", "pkg/appcontrol/capacity.go", "pkg/appcontrol/control.go", "pkg/directory/appdir/admission_wait.go", "pkg/directory/appdir/admission_limit.go", "pkg/sessionclient/websocket.go", "pkg/sessionclient/upgrade_retry.go", "docs/adr/0090-capacity-aware-admission.md", "docs/adr/0061-session-demand-scaling.md"]
+---
+import Callout from "../components/Callout.astro";
+
+## Admission
+
+When a client presents a grant, the gateway looks for a free slot on a ready replica of the app's active revision. A replica has `sessions_per_replica` slots (see [Scaling & warm replicas](/scaling)). If a slot is free, the session takes it and connects. The gateway never puts two sessions into one slot and never degrades a running session to make room.
+
+If no slot is free, what happens next depends on whether capacity is on its way and whether the client set a deadline.
+
+## When no slot is free
+
+| Situation | What the gateway does |
+| --- | --- |
+| **Capacity is coming**: a replica is starting or restarting, or a new worker is booting. | The session waits for it. The wait has no fixed timeout of its own; each start ends on its own bounds. It stops at the client's deadline, if one was set. |
+| **Nothing is coming, no client deadline.** | The gateway records the demand, gives the scaler a short window to start capacity, then refuses with `capacity_busy` if nothing has started. |
+| **Nothing is coming, client set a deadline.** | The session waits in line for a slot to free up, until its deadline. Waiting sessions are admitted in arrival order. |
+
+Every waiting session is recorded as demand. The scaler counts it and starts replicas for it, up to `scaling.max_replicas`. A session that waits is not billed: metering starts only once both sides are connected.
+
+The platform operator may also set a ceiling on how long any session waits.
+
+<Callout kind="warn">
+A long wait holds the upgrade request open. Make sure your client's own timeouts, and any proxy between your client and the gateway, allow the wait you ask for.
+</Callout>
+
+## Setting a deadline
+
+Tell the gateway how long your client is willing to wait for admission with **one** of:
+
+- the request header `Sema-Max-Wait-Ms: <milliseconds>`;
+- the query parameter `sema_max_wait_ms=<milliseconds>`, for browsers, which cannot set WebSocket headers.
+
+The value is whole milliseconds from 1 to 86 400 000 (24 hours). A missing value means no deadline. A malformed value, or both carriers at once, is refused with HTTP 400. The query parameter is removed before the request reaches your app.
+
+```js
+const url = "wss://GATEWAY/v1/apps/my-app/sessions?sema_max_wait_ms=30000";
+const ws = new WebSocket(url, ["sema-grant." + grant, "your-protocol.v1"]);
+```
+
+A grant presented before its 60-second expiry keeps its place in line until this deadline, even after the 60 seconds pass.
+
+## What a 503 says
+
+A capacity refusal is HTTP 503 with a `Retry-After` header and a JSON body:
+
+```json
+{ "ok": false, "error": "app capacity unavailable", "code": "capacity_busy", "retry_after_seconds": 1 }
+```
+
+| `code` | Meaning |
+| --- | --- |
+| `capacity_busy` | Every slot is held and no capacity was starting at the last check. |
+| `capacity_starting` | Capacity was starting, but the client's deadline (or the operator's ceiling) came first. |
+| `overloaded` | The gateway itself is shedding new admissions, with `error` set to `gateway overloaded`. |
+
+For `capacity_busy` and `capacity_starting`, `retry_after_seconds` and `Retry-After` estimate when capacity is likely: the app's recent typical replica start time, at least 1 second. For `overloaded` they are 1 second.
+
+`overloaded` means too many sessions are being admitted through this gateway at that moment. Only new arrivals are shed; a session already waiting in line keeps its place.
+
+### Other 503s
+
+| Response | Meaning |
+| --- | --- |
+| `app admissions paused`, `app suspended` | The app is [paused or suspended](/lifecycle). |
+| `gateway draining`, `gateway closed` | This gateway is shutting down. |
+| JSON with `session_id` and an `X-Semaphore-Session-ID` header | A session was admitted but could not be set up. Retrying opens a new session, not this one. |
+| Your server could not be reached | If the dial to your server fails, the gateway moves the new session once to another replica. If that fails too, it refuses with the failure's message. |
+
+The first three carry `Retry-After`.
+
+### 429s
+
+`app admission queue full` and `session quota reached` are HTTP 429 with `Retry-After: 1`. They come from limits on your organization or app, not from a lack of workers. See [Session grants](/sessions#limits-that-can-refuse-a-session).
+
+## How to retry
+
+1. Read `Retry-After` (seconds) and wait at least that long.
+2. **Mint a fresh grant.** Never retry with the same one.
+3. Try again, within your own overall deadline.
+
+```js
+async function openSession(getGrant, url, protocols, deadlineMs) {
+  const until = Date.now() + deadlineMs;
+  for (;;) {
+    const grant = await getGrant(); // from your backend, one per attempt
+    const res = await tryUpgrade(url, grant, protocols, until - Date.now());
+    if (res.ok) return res.socket;
+    if (res.status !== 503 && res.status !== 429) throw res.error;
+    const wait = Number(res.retryAfter ?? 1) * 1000;
+    if (Date.now() + wait >= until) throw res.error;
+    await new Promise((r) => setTimeout(r, wait));
+  }
+}
+```
+
+`tryUpgrade` stands for your WebSocket or HTTP call. Browsers do not expose the status of a failed WebSocket upgrade; a browser client can treat any failed upgrade as retryable within its deadline, or ask for a longer `sema_max_wait_ms` so it waits in line instead.
+
+The platform's own Go client sends its remaining deadline as `Sema-Max-Wait-Ms`, so it waits in line rather than retrying. `sema-app connect` does the same with its `--timeout`.
+
+## CLI exit codes
+
+Scripts can tell capacity problems apart from other failures:
+
+| Exit code | Meaning |
+| --- | --- |
+| 4 | A retryable failure: rate limited (HTTP 429) or a temporary server error. Retry after a short wait. |
+| 5 | A deadline passed before the command finished. Server-side work may continue. |
+
+The full table is on [Errors](/errors).

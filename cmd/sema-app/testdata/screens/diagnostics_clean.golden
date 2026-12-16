@@ -1,0 +1,12 @@
+== nocolor
+■ Diagnostics my-app
+
+  ✓ No failed starts or recycles recorded.
+== ascii
+# Diagnostics my-app
+
+  + No failed starts or recycles recorded.
+== color
+[38;5;215m■[0m [1mDiagnostics[0m [38;5;248mmy-app[0m
+
+  [38;5;72m✓[0m [38;5;255mNo failed starts or recycles recorded.[0m

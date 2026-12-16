@@ -24,6 +24,38 @@
         "--webrtc"
       ],
       "port": 8770
+    },
+    {
+      "name": "docs-site",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "docs-site",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "4321",
+        "--host",
+        "127.0.0.1"
+      ],
+      "port": 4321
+    },
+    {
+      "name": "docs-site-built",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "docs-site",
+        "run",
+        "preview",
+        "--",
+        "--port",
+        "4322",
+        "--host",
+        "127.0.0.1"
+      ],
+      "port": 4322
     }
   ]
 }

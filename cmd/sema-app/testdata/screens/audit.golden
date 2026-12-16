@@ -1,0 +1,24 @@
+== nocolor
+■ Audit newest first · 4 events
+
+  WHEN     WHO               ACTION                     TARGET
+  16:40    you@example.com   app.deployed               my-app
+  15:00    ci (key)          registry.push_authorized   voice-agent
+  Dec 14   app-delete        app.deleted                old-backend
+  Dec 14   sam@example.com   key.revoked · denied       key_9
+== ascii
+# Audit newest first - 4 events
+
+  WHEN     WHO               ACTION                     TARGET
+  16:40    you@example.com   app.deployed               my-app
+  15:00    ci (key)          registry.push_authorized   voice-agent
+  Dec 14   app-delete        app.deleted                old-backend
+  Dec 14   sam@example.com   key.revoked - denied       key_9
+== color
+[38;5;215m■[0m [1mAudit[0m [38;5;248mnewest first · 4 events[0m
+
+  [38;5;245mWHEN[0m     [38;5;245mWHO[0m               [38;5;245mACTION[0m                     [38;5;245mTARGET[0m
+  [38;5;245m16:40[0m    [38;5;255myou@example.com[0m   [38;5;215mapp.deployed[0m               [38;5;248mmy-app[0m
+  [38;5;245m15:00[0m    [38;5;255mci (key)[0m          [38;5;75mregistry.push_authorized[0m   [38;5;248mvoice-agent[0m
+  [38;5;245mDec 14[0m   [38;5;255mapp-delete[0m        [38;5;167mapp.deleted[0m                [38;5;248mold-backend[0m
+  [38;5;245mDec 14[0m   [38;5;255msam@example.com[0m   [38;5;167mkey.revoked · denied[0m       [38;5;248mkey_9[0m

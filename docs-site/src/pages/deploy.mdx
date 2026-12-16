@@ -1,0 +1,164 @@
+---
+layout: ../layouts/Doc.astro
+title: Deploy
+heading: One command. <em>Nothing</em> unpinned.
+lead: "`sema-app deploy` takes the project in your folder to a live app. What runs is exactly what you built: the image by digest, and every weight file by checksum."
+description: How sema-app deploy builds, pins, uploads and rolls out an app, and how to stage, promote and roll back a changed release.
+sources: ["cmd/sema-app/deploy.go", "cmd/sema-app/remote_deploy.go", "cmd/sema-app/image.go", "cmd/sema-app/organizations.go", "pkg/directory/appdir/deployments.go", "pkg/appapi/error_codes.go", "docs/quickstart.md"]
+---
+import Callout from "../components/Callout.astro";
+
+## What deploy does
+
+Run it inside a project directory, the one that holds `app.json`:
+
+```bash
+sema-app deploy
+```
+
+The command works through these steps and prints each one:
+
+1. **Build.** If the project has a `Dockerfile`, it builds the image and pushes it to the platform registry. You do not need a registry of your own.
+2. **Pin.** It writes the pushed image's `@sha256:` digest into `app.json`, like a lockfile, and saves the registry's proof of that image in `image-proof.json` beside it.
+3. **Weights.** If `app.json` declares `artifacts`, the files in `./weights` (or `--weights DIR`) are the truth: `deploy` pins every file's size and SHA-256 into `app.json`, so changed weights are re-pinned on the next deploy. It then uploads them. Files already uploaded are reused, not sent again.
+4. **Submit.** It sends the pinned `app.json` to your organization.
+5. **Wait.** It polls the app until the new revision is active and has at least one free slot, printing replica phases and any startup failure as they appear.
+
+When the app is live, `deploy` prints the session path and the next commands to try: `sema-app connect`, `sema-app app logs --follow` and `sema-app session grant`.
+
+<Callout kind="note" title="Ctrl-C is safe">
+Pressing Ctrl-C, or reaching `--timeout`, only stops the waiting. The deployment keeps going on the platform. Check on it with `sema-app app status`.
+</Callout>
+
+### Flags
+
+| Flag | What it does |
+| --- | --- |
+| `--org` | Organization to deploy to. Defaults to the one chosen at sign-in. |
+| `--registry HOST/NAMESPACE` | Publish the image to your own registry instead of the platform registry. Defaults to `SEMA_REGISTRY` when set. |
+| `--no-build` | Skip the build and deploy the image already pinned in `app.json`. Cannot be combined with `--registry`. |
+| `--weights DIR` | Directory holding the files `app.json` declares. Defaults to `./weights`. |
+| `--timeout` | How long to wait for the app to go live. The deploy keeps running after it. |
+| `--report` | Where to write the deployment timing report. Defaults to `.sema/deployments/<attempt>.json`. |
+| `--remote-build` | Build on a remote worker instead of this machine. See [Remote build](#remote-build). |
+| `--new-build` | With `--remote-build`, start another build after the saved one has finished. |
+
+### What deploy refuses before it starts
+
+`deploy` checks the project before any build or upload, so it fails early instead of halfway:
+
+- no `app.json` in the current directory;
+- no organization chosen (sign in with `sema-app auth login`, or run `sema-app org use ORG_ID`);
+- weights declared in `app.json` but no weights directory, or a directory with no files;
+- `artifact-source.json` present but no artifact manifest pinned in `app.json`;
+- both `artifact-source.json` and `--weights` given. Choose one;
+- with `--no-build` or no `Dockerfile`, an `app.json` that is not valid as it stands.
+
+## Deploying a change
+
+The first `deploy` of an app makes it live directly. After that, `deploy` does not replace a running app with a different `app.json`. The API refuses with [`stage_required`](/errors#stage_required), and the CLI tells you what to run instead: stage the change, wait for it to be ready, then promote it.
+
+```bash
+sema-app deployment stage --spec app.json --idempotency-key release-2
+```
+
+```bash
+sema-app deployment status --operation OPERATION_ID
+```
+
+```bash
+sema-app deployment promote --operation OPERATION_ID
+```
+
+Inside the project directory, `--app` and `--org` default to the project's app and your chosen organization.
+
+### What staging does
+
+- `deployment stage` records a new revision as the app's **desired** revision. The **active** revision keeps serving every new session.
+- The platform starts a worker for the candidate revision. It loads, passes its health check and warmup, and is probed through the gateway.
+- `deployment status` shows `candidate_ready` once the candidate has a ready replica.
+- `deployment promote` makes the candidate the active revision. New sessions go to it from then on.
+- Promoting before the candidate is ready is refused with [`candidate_unready`](/errors#candidate_unready). Nothing changes for your users.
+
+Sessions already running stay on the replica they started on. Workers of the old revision take no new sessions and are released once their last session ends.
+
+`--idempotency-key` makes `stage` safe to retry: send the same key with the same request and you get the same operation back.
+
+### Other deployment commands
+
+| Command | What it does |
+| --- | --- |
+| `sema-app deployment list` | Lists the app's deployment operations. |
+| `sema-app deployment status --operation ID` | Shows one operation, including `candidate_ready` and any startup failure. |
+| `sema-app deployment cancel --operation ID` | Cancels a staged operation. The desired revision goes back to the active one. |
+| `sema-app deployment revision --revision ID` | Shows one revision. |
+| `sema-app deployment rollback --revision ID --idempotency-key KEY` | Stages a copy of an earlier revision as a new candidate. Promote it like any other. |
+
+`deployment stage` also takes `--image-proof`, `--artifact` (reuse a verified weights bundle) and `--secret-versions` (see [Org secrets](/secrets)).
+
+## Images
+
+Every `image` in `app.json` is pinned by digest: `repository@sha256:` followed by 64 lowercase hex digits. Images must be `linux/amd64`.
+
+When `deploy` builds for you, it handles the pin and the proof. To build and publish yourself, use the `image` commands:
+
+```bash
+sema-app image build --tag registry.example/team/my-app:v2
+```
+
+```bash
+sema-app image publish --tag registry.example/team/my-app:v2 --proof-out image-proof.json
+```
+
+`image publish` pushes the tag with your Docker credentials, then reads the manifest back from the registry and checks it describes the same local image. It writes the verified proof to `--proof-out` (the file must not exist yet) and prints the pinned digest reference. Put that reference in `app.json` as `image`, then stage with the proof:
+
+```bash
+sema-app deployment stage --spec app.json --image-proof image-proof.json --idempotency-key release-3
+```
+
+To verify an image that is already in a registry without pushing, pass `--image REPOSITORY@sha256:...` instead of `--tag`. Use `--ca-cert` for a registry with a private CA.
+
+<Callout kind="warn">
+An `app.json` that declares `artifacts` must be deployed with an image proof. `sema-app deploy` supplies it from `image-proof.json`.
+</Callout>
+
+`sema-app image build` also accepts `--secret ID=ENV_VAR` (repeatable) to pass BuildKit secrets from environment variables, and `--file` for a Dockerfile other than `./Dockerfile`. `sema-app image snapshot` previews exactly which source files a build would capture.
+
+## Weights
+
+For files on your machine, `deploy` uploads `./weights` as described above. An interrupted upload resumes when you run `sema-app deploy` again.
+
+For public files, add `artifact-source.json` beside `app.json` and `deploy` imports and verifies them near storage instead of uploading from your computer. Sizes and SHA-256 hashes must already be pinned in `app.json`. See [Weights & artifacts](/weights) for the file format and limits.
+
+## Remote build
+
+```bash
+sema-app deploy --remote-build
+```
+
+With `--remote-build`, the CLI uploads your source and the image is built on a disposable remote CPU worker. Docker is not needed on your machine. It requires a `Dockerfile` and the platform registry, so it cannot be combined with `--registry` or `--no-build`.
+
+The deployment is a durable operation on the platform. The CLI prints its ID and saves a receipt under `.sema/remote-deployments/`. If you press Ctrl-C, the operation continues. Running the same command again finds the saved operation instead of starting a second one. Pass `--new-build` to start a fresh build once the saved one has finished.
+
+| Command | What it does |
+| --- | --- |
+| `sema-app deploy-operation wait --app APP --operation ID` | Follows the operation until it ends. |
+| `sema-app deploy-operation status --app APP --operation ID` | Shows its state, build, image, revision and any weights preparation attempt. |
+| `sema-app deploy-operation logs --app APP --operation ID` | Prints build logs. Pass `--after SEQ` to read the next page. |
+| `sema-app deploy-operation find --app APP --key KEY` | Finds the operation from the key in your local receipt. |
+| `sema-app deploy-operation cancel --app APP --operation ID` | Cancels it. |
+| `sema-app deploy-operation service` | Shows the remote build service this origin offers. |
+
+Remote build is available only where the hosted origin has a build service configured. If it has none, the command says so.
+
+## Your own registry
+
+```bash
+sema-app deploy --registry registry.example/team
+```
+
+`deploy` builds and pushes to `HOST/NAMESPACE/APP:deploy-<timestamp>` with your Docker credentials, verifies the pushed image like `image publish` does, then pins the digest and saves the proof as usual.
+
+## The timing report
+
+Every `deploy` writes a JSON report of its phases (validation, build, upload, submit, wait) and outcome to `.sema/deployments/`. The path is printed at the end. Keep it when you report a slow or failed deploy.

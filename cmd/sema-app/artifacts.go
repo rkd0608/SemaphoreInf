@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"io"
 	"log/slog"
 	"net"
@@ -34,7 +35,7 @@ func runArtifact(action string, args []string, out io.Writer) (resultErr error) 
 		return runArtifactImport(action, args, out)
 	}
 	flags := flag.NewFlagSet("sema-app artifact "+action, flag.ContinueOnError)
-	jsonOutputFlag(flags)
+	asJSON := jsonOutputFlag(flags)
 	org := flags.String("org", "", "organization ID")
 	var specPath, source, app, id, reportPath string
 	var restart bool
@@ -104,13 +105,34 @@ func runArtifact(action string, args []string, out io.Writer) (resultErr error) 
 	// Each operation has its own deadline, including full-bundle completion.
 	client.Timeout = 0
 	api := artifactClient{client, base + "/v1/orgs/" + url.PathEscape(*org) + "/apps/" + url.PathEscape(app) + "/artifacts", token}
+	m := writerMode(out)
+	if *asJSON {
+		m = term.Plain
+	}
 	var status appartifact.UploadStatus
+	started := time.Now()
 	if action == "upload" {
+		var spin *term.Spinner
+		if m.Interactive {
+			_ = term.Println(out, m.Header("artifact upload", app+m.Text(" · "+source))+"\n")
+			spin = m.Spin(out, fmt.Sprintf("Uploading %s", plural(len(spec.Artifacts.Files), "file")))
+		}
 		status, err = api.upload(ctx, *spec.Artifacts, source, restart, report)
+		if spin != nil {
+			spin.Stop("")
+		}
 	} else {
 		err = api.request(ctx, http.MethodGet, "/"+url.PathEscape(id), nil, -1, &status)
 	}
 	if err != nil {
+		return err
+	}
+	if m.Interactive {
+		elapsed := time.Duration(0)
+		if action == "upload" {
+			elapsed = time.Since(started)
+		}
+		_, err := fmt.Fprintln(out, strings.Join(uploadStatusLines(m, status, elapsed), "\n"))
 		return err
 	}
 	return json.NewEncoder(out).Encode(status)
@@ -571,4 +593,30 @@ func readObjectGrants(input io.Reader) ([]appartifact.ObjectGrant, error) {
 		return nil, errors.New("read an artifact grant array of up to 32 MiB from stdin")
 	}
 	return grants, nil
+}
+
+// uploadStatusLines shows each file of an artifact bundle and how much of it is stored.
+func uploadStatusLines(m term.Mode, status appartifact.UploadStatus, elapsed time.Duration) []string {
+	var total, stored int64
+	table := term.Table{Headers: []string{"FILE", "SIZE", "STORED"}}
+	for _, f := range status.Files {
+		total += f.Size
+		stored += min(f.Offset, f.Size)
+		cell := term.Cell{Text: m.Meter(int(min(f.Offset, f.Size)*20/max(f.Size, 1)), 20, 10), Tone: term.ToneAmber}
+		if f.Offset >= f.Size {
+			cell = term.Cell{Text: m.Text("✓ all"), Tone: term.ToneGreen}
+		}
+		table.Rows = append(table.Rows, []term.Cell{term.TextCell(inert(m, f.Path)), {Text: byteSize(f.Size), Tone: term.ToneMuted}, cell})
+	}
+	glyph, word := term.GlyphActive, fmt.Sprintf("%s of %s stored", byteSize(stored), byteSize(total))
+	if status.Complete {
+		glyph, word = term.GlyphDone, "complete · "+byteSize(total)+" verified"
+	}
+	lines := []string{m.Render(term.Step{Glyph: glyph, Label: "Bundle", Detail: word, Elapsed: elapsed}),
+		"    " + m.Paint(term.ToneMuted, status.ID), ""}
+	lines = append(lines, m.RenderTable(table)...)
+	if !status.Complete {
+		lines = append(lines, "", m.Next("sema-app artifact upload --spec app.json --source DIR", "to resume"))
+	}
+	return lines
 }

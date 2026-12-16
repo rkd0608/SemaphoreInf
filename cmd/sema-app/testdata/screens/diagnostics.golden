@@ -1,0 +1,48 @@
+== nocolor
+■ Diagnostics my-app
+
+  rep_5d20aa  ○ startup failed  4 min ago
+    ✓ 8 phases passed: spec validation → mount verification
+    ✗ application startup   health returned 503 for 4m0s
+    ○ not reached: application warmup
+
+  rep_77  ○ recycle failed  1 hour ago
+    ✗ device baseline       GPU memory did not return to idle
+
+  Likely  the app exited or never passed its health check.
+  Try     sema-app app logs --follow
+
+  Recent platform events (1 of 1)
+  17:55:00  rep_5d20aa  state starting
+== ascii
+# Diagnostics my-app
+
+  rep_5d20aa  o startup failed  4 min ago
+    + 8 phases passed: spec validation -> mount verification
+    x application startup   health returned 503 for 4m0s
+    o not reached: application warmup
+
+  rep_77  o recycle failed  1 hour ago
+    x device baseline       GPU memory did not return to idle
+
+  Likely  the app exited or never passed its health check.
+  Try     sema-app app logs --follow
+
+  Recent platform events (1 of 1)
+  17:55:00  rep_5d20aa  state starting
+== color
+[38;5;215m■[0m [1mDiagnostics[0m [38;5;248mmy-app[0m
+
+  [38;5;75mrep_5d20aa[0m  [38;5;167m○ startup failed[0m  [38;5;245m4 min ago[0m
+    [38;5;72m✓[0m [38;5;248m8 phases passed: spec validation → mount verification[0m
+    [38;5;167m✗[0m [38;5;255mapplication startup   [0m[38;5;210mhealth returned 503 for 4m0s[0m
+    [38;5;245m○ not reached: application warmup[0m
+
+  [38;5;248mrep_77[0m  [38;5;167m○ recycle failed[0m  [38;5;245m1 hour ago[0m
+    [38;5;167m✗[0m [38;5;255mdevice baseline       [0m[38;5;248mGPU memory did not return to idle[0m
+
+  [38;5;215mLikely[0m  [38;5;255mthe app exited or never passed its health check.[0m
+  [38;5;215mTry   [0m  [38;5;255msema-app app logs --follow[0m
+
+  [38;5;245mRecent platform events (1 of 1)[0m
+  [38;5;245m17:55:00[0m  [38;5;75mrep_5d20aa[0m  [38;5;248mstate starting[0m

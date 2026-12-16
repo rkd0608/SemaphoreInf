@@ -1,0 +1,76 @@
+---
+layout: ../layouts/Doc.astro
+title: Overview
+heading: Run any realtime model from a container and <em>one JSON file</em>
+lead: Voice, video, world models, anything that serves sessions. Each client session gets its own slot on a worker, your server can restart cleanly between sessions, and you are metered in session-minutes.
+description: Semafore runs realtime model apps from a container image and an app.json file, with session admission, warm replicas and session-minute metering.
+sources: ["docs/quickstart.md", "docs/adr/0056-black-box-realtime-app-contract.md", "pkg/appspec/appspec.go", "cmd/sema-app/cli.go"]
+---
+import Callout from "../components/Callout.astro";
+
+Semafore never asks what engine or architecture is inside your container. If your server
+speaks WebSocket, WebRTC or streaming HTTP on a port, it can run here. You describe it in one
+file, `app.json`, and the `sema-app` CLI builds, deploys and operates it.
+
+<div class="pills"><span class="pill">macOS · Linux · WSL2</span><span class="pill">WebSocket · WebRTC · HTTP streaming</span><span class="pill">CPU or GPU</span></div>
+
+```bash
+curl -fsSL https://get.semafore.app/install | bash
+```
+
+## Five commands from nothing to live
+
+```bash
+sema-app auth login
+sema-app init my-app
+sema-app run
+sema-app deploy
+sema-app connect --message "hello"
+```
+
+`init` writes a small WebSocket echo app. `run` builds it and serves it behind a local gateway.
+`deploy` builds and pushes the image, pins its digest in `app.json`, uploads any weights and
+waits until the app is live. `connect` opens one real session and prints the reply.
+
+<div class="cards">
+<a class="card" href="/quickstart"><strong>Quickstart</strong><span>Install the CLI, scaffold the echo app, run it locally and deploy it.</span></a>
+<a class="card" href="/app-json"><strong>Bring your own container</strong><span>Describe your image, port, protocol, GPU and session limits in app.json.</span></a>
+<a class="card" href="/sdk"><strong>Build a realtime agent</strong><span>The Semafore Runtime SDK for Python and TypeScript.</span></a>
+<a class="card" href="/model-apis"><strong>Model APIs</strong><span>Semafore's own catalog of realtime models.</span></a>
+</div>
+
+## What Semafore does around your container
+
+- **Admits each session and pins it to one replica.** A replica serves at most
+  `sessions_per_replica` sessions at once. Two sessions never share one slot.
+- **Keeps replicas warm and scales on demand.** `scaling.min_warm` replicas stay loaded;
+  Semafore starts up to `scaling.max_replicas`.
+- **Passes bytes through untouched.** The gateway does not read or change your protocol.
+  Platform credentials are stripped before a request reaches your server.
+- **Recycles between sessions when you ask.** With `"recycle": "restart_after_session"` your
+  server restarts after each session so no state leaks between users. The default, `reuse`,
+  keeps it running.
+- **Meters session-minutes.** A session is metered from the moment both sides are connected
+  until it ends.
+
+## How a session flows
+
+1. Your backend mints a one-use **session grant** with an app-scoped `sessions:mint` service key.
+2. Your client opens one session at the gateway with that grant.
+3. The gateway picks a free slot on a ready replica of your app.
+4. Bytes flow both ways between your client and your container until either side closes or a
+   session limit is reached.
+
+Read [Session grants](/sessions) and [Connecting clients](/clients) for the details.
+
+<div class="cards">
+<a class="card" href="/install"><strong>Install the CLI</strong><span>The install script, doctor, upgrade and shell completion.</span></a>
+<a class="card" href="/concepts"><strong>Core concepts</strong><span>Organizations, apps, revisions, replicas, sessions and the gateway.</span></a>
+<a class="card" href="/deploy"><strong>Deploy &amp; operate</strong><span>Deploy, scale, read logs, pause, drain and replace.</span></a>
+<a class="card" href="/cli"><strong>CLI reference</strong><span>Every sema-app command and flag.</span></a>
+</div>
+
+<Callout kind="note" title="Pilot access">
+Hosted access is arranged per pilot. Installing the CLI does not by itself grant hosted access.
+Run `sema-app doctor` to check your machine, Docker and your sign-in.
+</Callout>

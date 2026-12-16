@@ -1,0 +1,75 @@
+---
+layout: ../../layouts/Doc.astro
+title: Model APIs authentication
+heading: Authenticate with a <em>service key</em>
+lead: Model API requests carry an organization service key with the models:invoke scope. The key names the organization whose credit pays.
+description: How to create a key for Semafore Model APIs and send it with requests.
+sources: ["pkg/appapi/model_apis.go", "pkg/appapi/organizations.go", "pkg/appapi/hosted_identity.go", "pkg/directory/appdir/model_credit.go", "pkg/directory/appdir/organizations.go", "cmd/sema-app/organizations.go"]
+---
+import Soon from "../../components/Soon.astro";
+import Callout from "../../components/Callout.astro";
+
+<Soon />
+
+## The key
+
+`POST /v1/audio/speech` accepts only an organization service key. Service keys start with `svc_`. The key must carry the `models:invoke` scope. Requests made with it are charged to the key's organization.
+
+A signed-in person's session token is refused on this route with `401`. People in the console call models through the organization's own route instead (see [below](#calling-from-the-console)).
+
+## Create a key
+
+An owner or admin of the organization creates the key, in the console or with the CLI:
+
+```bash
+sema-app org-key create --org ORG_ID --name speech-backend --scopes models:invoke
+```
+
+- `--scopes` takes a comma-separated list. A key may hold other scopes too.
+- `--ttl-seconds` sets the key's lifetime: from 1 second to 30 days. The default is one day.
+- The key's secret is shown once, when it is created. Store it in your backend's secret store.
+
+List and revoke keys with `sema-app org-key list` and `sema-app org-key revoke --key KEY_ID`. A key can also be rotated through `POST /v1/orgs/{org}/keys/{key}/rotate` (see the [HTTP API](/api#service-keys)).
+
+## Send the key
+
+Put the key in the `Authorization` header as a bearer token. Send exactly one `Authorization` header.
+
+```bash
+export SEMAFORE_API_KEY=svc_...
+curl https://api.semafore.app/v1/audio/speech \
+  -H "Authorization: Bearer $SEMAFORE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"MODEL_ID","input":"Hello from Semafore."}' \
+  --output speech.wav
+```
+
+<Callout kind="warn">
+A service key spends your organization's credit. Keep it on your server. Never ship it in a browser or mobile app.
+</Callout>
+
+## Who may call models
+
+| Caller | Allowed |
+| --- | --- |
+| Service key with `models:invoke` | Yes, on `POST /v1/audio/speech`. |
+| Service key without `models:invoke` | No: `403`. |
+| Owner, admin or developer (signed in) | Yes, on the console route `POST /v1/orgs/{org}/models/{model}/speech`. |
+| Viewer (signed in) | No: `403`. |
+
+Reading the catalog with `GET /v1/models` needs no credential.
+
+## Calling from the console
+
+The console's playground uses `POST /v1/orgs/{org}/models/{model}/speech`. The organization is in the path, the model is in the path, and the body is the same as the public route without `model`. If the body does name a model, it must match the path, or the request is refused with `400`.
+
+## Errors
+
+| Status | Code | When |
+| --- | --- | --- |
+| 401 | [`unauthenticated`](/errors#unauthenticated) | No key, a malformed header, an unknown or expired key, or a session token on the public route. |
+| 403 | [`forbidden`](/errors#forbidden) | The key or member lacks `models:invoke`. |
+| 402 | [`insufficient_credit`](/errors#insufficient_credit) | The organization's credit does not cover the request. |
+| 402 | [`spend_limit_reached`](/errors#spend_limit_reached) | The request would pass the monthly spending limit. |
+
+Every error is a JSON envelope with `ok: false`, `error`, `code` and `docs`, and a response header `X-Request-ID` to quote to support.

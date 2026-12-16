@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"io"
 	"net/url"
 	"os"
@@ -160,6 +161,14 @@ func runConsole(args []string, stdout io.Writer, open func(string) error) error 
 	}
 	if link == "" {
 		return usageError("set SEMA_API_URL to the hosted origin")
+	}
+	if m := writerMode(stdout); m.Interactive && !*printOnly {
+		// The whole link stays on one line so the terminal can open or copy it.
+		_, _ = fmt.Fprintln(stdout, m.Paint(term.ToneBlue, m.Text("↗"))+" "+m.Paint(term.ToneText, "Opening ")+m.Paint(term.ToneBlue, link))
+		if err := open(link); err != nil {
+			_, _ = fmt.Fprintln(stdout, "  "+m.Paint(term.ToneMuted, "No browser here: the link above works on any device where you are signed in."))
+		}
+		return nil
 	}
 	if _, err := fmt.Fprintln(stdout, link); err != nil {
 		return err

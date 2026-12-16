@@ -205,7 +205,7 @@ func cliPlatform() string { return runtime.GOOS + "/" + runtime.GOARCH }
 
 func printCLIVersion(args []string, out io.Writer) error {
 	if len(args) == 1 && helpFlag(args[0]) {
-		_, err := fmt.Fprintln(out, "Usage: sema-app version")
+		_, err := fmt.Fprint(out, "Usage: sema-app version [options]\n\nOptions:\n  -output value\n    \tmachine-readable result format (json)\n")
 		return err
 	}
 	jsonOut := len(args) == 2 && args[0] == "--output" && args[1] == "json" || len(args) == 1 && args[0] == "--output=json"
@@ -214,6 +214,10 @@ func printCLIVersion(args []string, out io.Writer) error {
 	}
 	if jsonOut {
 		return json.NewEncoder(out).Encode(map[string]string{"version": cliVersion, "platform": cliPlatform()})
+	}
+	if m := writerMode(out); m.Interactive {
+		_, err := fmt.Fprintln(out, m.Header("sema-app "+cliVersion, cliPlatform())+"\n"+m.Next("sema-app upgrade --check", "is there a newer one?"))
+		return err
 	}
 	_, err := fmt.Fprintf(out, "sema-app %s %s\n", cliVersion, cliPlatform())
 	return err

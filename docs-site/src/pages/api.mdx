@@ -1,0 +1,295 @@
+---
+layout: ../layouts/Doc.astro
+title: HTTP API
+heading: HTTP API <em>reference</em>
+lead: Every route the sema-app CLI, the console and your own backend call, grouped by resource, with the credential each needs and the errors to expect.
+description: "The Semafore HTTP API: base URL, authentication, response envelope and every customer route."
+sources: ["pkg/appapi/server.go", "pkg/appapi/organizations.go", "pkg/appapi/error_codes.go", "pkg/appapi/hosted_identity.go", "pkg/directory/appdir/organizations.go", "pkg/gateway/app_webrtc.go", "cmd/sema-app/cli_context.go", "cmd/sema-app/organizations.go", "console/src/lib/modelapi.ts"]
+---
+import Callout from "../components/Callout.astro";
+
+## Base URL
+
+```
+https://api.semafore.app
+```
+
+The CLI picks its origin in this order: the `SEMA_API_URL` environment variable, then the origin remembered by `sema-app auth login`, then the origin built into the release you installed. Session routes for your apps are served on the same origin.
+
+## Authentication
+
+Send one credential as a bearer token: `Authorization: Bearer TOKEN`. Send exactly one `Authorization` header.
+
+| Credential | Starts with | How you get it | Use it for |
+| --- | --- | --- | --- |
+| CLI session | `cli_` | `sema-app auth login`. The CLI keeps it for that origin and sends it for you. | Working as yourself, with your role in each organization. |
+| Service key | `svc_` | `sema-app org-key create`, by an owner or admin. Put it in `SEMA_API_KEY`. | CI, backends and scripts. Only the scopes it holds, in its one organization. |
+| Browser session | cookie | Signing in to the console. | The console. Writes must come from the same origin. |
+| Session grant | `sg_` | `POST /v1/orgs/{org}/apps/{app}/session-grants` | Opening one session to an app. See [Session grants](/sessions). |
+
+When `SEMA_API_KEY` is set against a hosted origin, it must be a service key; the CLI refuses anything else.
+
+### Roles and scopes
+
+Routes below name the permission they need. A person's role grants it, or a service key's scope does.
+
+| Permission | Roles that have it | Service key scope |
+| --- | --- | --- |
+| Read apps | owner, admin, developer, viewer | `apps:read` |
+| Read logs | owner, admin, developer, viewer | `logs:read` |
+| Read usage | owner, admin, developer, viewer | `usage:read` |
+| Deploy | owner, admin, developer | `deploy:write` |
+| Bind secrets | owner, admin | `secrets:bind` |
+| Call models | owner, admin, developer | `models:invoke` |
+| Mint sessions | owner, admin | `sessions:mint` (one app per key) |
+| End sessions | owner, admin | `sessions:end` (one app per key) |
+| Manage | owner, admin | none |
+| Owner only | owner | none |
+
+A service key used against another organization's routes gets `404`.
+
+## Responses
+
+JSON routes answer with one envelope:
+
+```json
+{ "ok": true, "data": {} }
+```
+
+An error sets `ok` to `false` and adds a message, a stable code and its docs slug:
+
+```json
+{ "ok": false, "data": null, "error": "organization action not permitted", "code": "forbidden", "docs": "errors#forbidden" }
+```
+
+Branch on `code`, never on `error`. Every code is listed in [Errors](/errors). Organization routes also return an `X-Request-ID` header; quote it to support.
+
+These errors can come from any organization route and are not repeated below: [`unauthenticated`](/errors#unauthenticated) (401), [`forbidden`](/errors#forbidden) (403), [`not_found`](/errors#not_found) (404), [`org_archiving`](/errors#org_archiving) (409, on writes) and [`unavailable`](/errors#unavailable) (503).
+
+<Callout kind="note">
+In the paths below, `{org}` is an organization ID, `{app}` is the app's `name` from app.json, and other `{…}` parts are IDs returned by earlier calls.
+</Callout>
+
+## Sign-in and your sessions
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/auth/providers` | none | Lists the sign-in options the console offers. | |
+| `GET /v1/auth/login` | none | Starts a browser sign-in with the chosen option. | [`invalid_request`](/errors#invalid_request) |
+| `POST /v1/auth/email/start` | none, same origin | Asks for a one-time sign-in code by email. | [`invalid_request`](/errors#invalid_request), [`rate_limited`](/errors#rate_limited) |
+| `POST /v1/auth/email/verify` | none, same origin | Trades the emailed code for a browser session. | [`invalid_request`](/errors#invalid_request) |
+| `GET /v1/auth/cli/login` | none | Starts `sema-app auth login` in a browser. | |
+| `POST /v1/auth/cli/exchange` | none | The CLI trades the browser's one-time code for a CLI session. | [`invalid_request`](/errors#invalid_request) |
+| `POST /v1/auth/cli/device` | none | Starts device sign-in: returns a short code to approve in the console. | |
+| `POST /v1/auth/cli/device/token` | none | The CLI polls until the code is approved or denied. | |
+| `GET /v1/auth/cli/device` | browser session | Shows a pending device sign-in to the person approving it. | |
+| `POST /v1/auth/cli/device/decide` | browser session | Approves or denies a device sign-in. | |
+| `GET /v1/auth/session` | CLI or browser session | Who you are signed in as. Used by `sema-app whoami`. | |
+| `POST /v1/auth/logout` | CLI or browser session | Ends the current session. Used by `sema-app auth logout`. | |
+| `GET /v1/auth/sessions` | CLI or browser session | Lists your sessions. Used by `sema-app auth sessions`. | |
+| `DELETE /v1/auth/sessions/{id}` | CLI or browser session | Ends one of your sessions. | |
+| `POST /v1/auth/sessions/revoke-others` | CLI or browser session | Ends all your sessions except this one. | |
+
+## Organizations
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/orgs` | signed in | Lists your organizations and your role in each. `sema-app org list`. | |
+| `POST /v1/orgs` | signed in | Creates an organization with you as owner. `sema-app org create`. | [`invalid_request`](/errors#invalid_request) |
+| `PATCH /v1/orgs/{org}` | owner only | Renames it. `sema-app org rename`. | [`invalid_request`](/errors#invalid_request) |
+| `GET /v1/orgs/{org}/capabilities` | read apps | Which optional features are on, such as `model_apis`. | |
+| `POST /v1/orgs/{org}/ownership-transfer` | owner only | Makes another member the owner. `sema-app org transfer-ownership`. | [`conflict`](/errors#conflict) |
+| `POST /v1/orgs/{org}/archive` | owner only | Starts archiving the organization. `sema-app org archive`. | [`conflict`](/errors#conflict) |
+| `GET /v1/orgs/{org}/archive` | owner only | Archive progress. `sema-app org archive-status`. | |
+| `GET /v1/orgs/{org}/audit` | manage | The organization's audit log. `sema-app org audit`. | |
+
+## Members and invitations
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/orgs/{org}/members` | manage | Lists members and roles. `sema-app org members`. | [`list_requires_paging`](/errors#list_requires_paging) |
+| `PUT /v1/orgs/{org}/members/{subject}/role` | manage | Changes a member's role. `sema-app org member-role`. | [`invalid_request`](/errors#invalid_request), [`conflict`](/errors#conflict) |
+| `DELETE /v1/orgs/{org}/members/{subject}` | manage | Removes a member. `sema-app org member-remove`. | [`conflict`](/errors#conflict) |
+| `POST /v1/orgs/{org}/invitations` | manage | Invites someone by email with a role. `sema-app invite create`. | [`invalid_request`](/errors#invalid_request) |
+| `GET /v1/orgs/{org}/invitations` | manage | Lists open invitations. | |
+| `DELETE /v1/orgs/{org}/invitations/{invite}` | manage | Cancels an invitation. | |
+| `POST /v1/orgs/{org}/invitations/{invite}/resend` | manage | Sends the invitation email again. | |
+| `POST /v1/orgs/{org}/invitations/redeem` | signed-in person | Joins with an invitation token. `sema-app invite redeem`. | [`invalid_request`](/errors#invalid_request) |
+
+## Service keys
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `POST /v1/orgs/{org}/keys` | manage | Creates a key with `name`, `scopes` and `ttl_seconds` (1 second to 30 days, default one day). Session keys also need `app`. The secret is returned once. `sema-app org-key create`. | [`invalid_request`](/errors#invalid_request) |
+| `GET /v1/orgs/{org}/keys` | manage | Lists keys without their secrets. `sema-app org-key list`. | |
+| `POST /v1/orgs/{org}/keys/{key}/rotate` | manage | Issues a replacement key; `overlap_seconds` keeps the old one valid for a while. | [`invalid_request`](/errors#invalid_request) |
+| `DELETE /v1/orgs/{org}/keys/{key}` | manage | Revokes a key. `sema-app org-key revoke`. | |
+
+## Secrets
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `POST /v1/orgs/{org}/secrets/{secret}/versions` | manage | Stores a new version of a secret for an app. `sema-app org-secret create`. | [`invalid_request`](/errors#invalid_request) |
+| `POST /v1/orgs/{org}/apps/{app}/secret-versions/{version}/disable` | manage | Disables a secret version. `sema-app org-secret disable`. | |
+
+See [Org secrets](/secrets).
+
+## Apps
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/orgs/{org}/apps` | read apps | Lists apps. `sema-app app list`. | [`list_requires_paging`](/errors#list_requires_paging) |
+| `PUT /v1/orgs/{org}/apps/{app}` | deploy | Deploys an app spec. `sema-app app deploy`. A changed spec on a deployed app must be staged instead. | [`invalid_request`](/errors#invalid_request), [`too_large`](/errors#too_large), [`stage_required`](/errors#stage_required), [`secret_unavailable`](/errors#secret_unavailable) |
+| `GET /v1/orgs/{org}/apps/{app}` | read apps | The app and its state; `?view=runtime` adds runtime status. `sema-app app status`. | |
+| `POST /v1/orgs/{org}/apps/{app}/pause` | deploy | Stops new sessions. `sema-app app pause`. | [`state_conflict`](/errors#state_conflict) |
+| `POST /v1/orgs/{org}/apps/{app}/resume` | deploy | Accepts sessions again. `sema-app app resume`. | [`suspension_pending`](/errors#suspension_pending) |
+| `POST /v1/orgs/{org}/apps/{app}/suspend` | deploy | Drains sessions and stops workers. `sema-app app suspend`. | [`state_conflict`](/errors#state_conflict) |
+| `DELETE /v1/orgs/{org}/apps/{app}` | manage | Deletes the app. Answers `202` until retirement is confirmed. `sema-app app delete`. | [`conflict`](/errors#conflict) |
+| `GET /v1/orgs/{org}/apps/{app}/deletion` | read apps | Progress of a delete. | |
+| `POST /v1/orgs/{org}/apps/{app}/registry-credentials` | deploy | Issues a short-lived push credential for the platform registry. The password is returned once. | [`registry_push_rate_limited`](/errors#registry_push_rate_limited) |
+
+Pause, resume and suspend answer `202` with a `Location` header while the change is still in progress. See [Pause, drain, replace](/lifecycle).
+
+## Staged deployments and revisions
+
+Writes here need one `Idempotency-Key` header of up to 80 bytes.
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `POST /v1/orgs/{org}/apps/{app}/deployments` | deploy | Stages a new revision beside the live one. `sema-app deployment stage`. | [`invalid_request`](/errors#invalid_request), [`staged_deployment_limit`](/errors#staged_deployment_limit), [`secret_unavailable`](/errors#secret_unavailable) |
+| `GET /v1/orgs/{org}/apps/{app}/deployments` | read apps | Lists deployments. `sema-app deployment list`. | |
+| `GET /v1/orgs/{org}/apps/{app}/deployments/{op}` | read apps | One deployment's state. `sema-app deployment status`. | |
+| `POST /v1/orgs/{org}/apps/{app}/deployments/{op}/promote` | deploy | Sends traffic to the staged revision. `sema-app deployment promote`. | [`candidate_unready`](/errors#candidate_unready), [`state_conflict`](/errors#state_conflict) |
+| `POST /v1/orgs/{org}/apps/{app}/deployments/{op}/cancel` | deploy | Cancels a staged deployment. `sema-app deployment cancel`. | [`state_conflict`](/errors#state_conflict) |
+| `GET /v1/orgs/{org}/apps/{app}/revisions/{revision}` | read apps | One revision. `sema-app deployment revision`. | |
+| `POST /v1/orgs/{org}/apps/{app}/revisions/{revision}/rollback` | deploy | Stages an earlier revision again. `sema-app deployment rollback`. | [`staged_deployment_limit`](/errors#staged_deployment_limit) |
+| `GET /v1/orgs/{org}/apps/{app}/revisions/{revision}/startup-log` | read logs | What happened while the revision's replicas started. | |
+
+## Deploy operations (remote builds)
+
+`sema-app deploy` builds your project on Semafore. These routes carry that build. Writes need an `Idempotency-Key` header.
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/orgs/{org}/build-service` | deploy | Whether automatic builds are available, and their settings. | [`unavailable`](/errors#unavailable) |
+| `POST /v1/orgs/{org}/apps/{app}/deploy-operations/source` | deploy | Registers a deploy that starts from source. | [`invalid_request`](/errors#invalid_request) |
+| `POST /v1/orgs/{org}/apps/{app}/deploy-operations` | deploy | Submits a deploy of a spec. Answers `202` with a `Location`. | [`invalid_request`](/errors#invalid_request), [`conflict`](/errors#conflict) |
+| `GET /v1/orgs/{org}/apps/{app}/deploy-operations` | read apps | Finds an operation by its idempotency key (`?key=`). `sema-app deploy-operation find`. | |
+| `GET /v1/orgs/{org}/apps/{app}/deploy-operations/{op}` | read apps | Operation state. `sema-app deploy-operation status`. | |
+| `POST /v1/orgs/{org}/apps/{app}/deploy-operations/{op}/cancel` | deploy | Cancels it. `sema-app deploy-operation cancel`. | [`state_conflict`](/errors#state_conflict) |
+| `GET /v1/orgs/{org}/apps/{app}/deploy-operations/{op}/logs` | read logs | Build log lines after `?after=`. `sema-app deploy-operation logs`. | |
+| `POST /v1/orgs/{org}/apps/{app}/deploy-operations/{op}/source-upload` | deploy | Reserves an upload for the source archive, by digest and size. | [`invalid_request`](/errors#invalid_request) |
+| `PUT /v1/build-source-uploads/{upload}` | the upload's own token | Uploads the source archive bytes. | [`invalid_request`](/errors#invalid_request) |
+
+## Artifacts (weights)
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `POST /v1/orgs/{org}/apps/{app}/artifacts` | deploy | Starts an artifact upload. `sema-app artifact upload`. | [`invalid_request`](/errors#invalid_request) |
+| `GET /v1/orgs/{org}/apps/{app}/artifacts/{artifact}` | read apps | Upload state. `sema-app artifact status`. | |
+| `PUT /v1/orgs/{org}/apps/{app}/artifacts/{artifact}/files/{index}` | deploy | Uploads one file chunk, on deployments that store artifacts locally. | [`too_large`](/errors#too_large) |
+| `POST /v1/orgs/{org}/apps/{app}/artifacts/{artifact}/files/{index}/grant` | deploy | Returns a signed upload address for one chunk, on deployments with an object store. | |
+| `POST /v1/orgs/{org}/apps/{app}/artifacts/{artifact}/complete` | deploy | Finishes and verifies the upload. | [`conflict`](/errors#conflict) |
+| `POST /v1/orgs/{org}/apps/{app}/artifact-imports` | deploy | Imports an artifact from a public source. `sema-app artifact import`. | [`invalid_request`](/errors#invalid_request) |
+| `GET /v1/orgs/{org}/apps/{app}/artifact-imports/{job}` | read apps | Import state. `sema-app artifact import-status`. | |
+| `DELETE /v1/orgs/{org}/apps/{app}/artifact-imports/{job}` | deploy | Cancels an import. `sema-app artifact import-cancel`. | |
+
+See [Weights & artifacts](/weights).
+
+## Logs and diagnostics
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/orgs/{org}/apps/{app}/logs` | read logs | Recent replica logs. `sema-app app logs`. | |
+| `GET /v1/orgs/{org}/apps/{app}/logs/stream` | read logs | Live log stream. `sema-app app logs --follow`. | |
+| `GET /v1/orgs/{org}/apps/{app}/diagnostics` | read logs | Platform events and failure reports, as JSON or `?format=text`. `sema-app app diagnostics`. | |
+
+## Workers
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/orgs/{org}/workers` | read apps | Lists workers. | |
+| `GET /v1/orgs/{org}/workers/{worker}` | read apps | One worker. | |
+| `POST /v1/orgs/{org}/workers/{worker}/drain` | deploy | Stops new sessions on a worker (`?app=`). `sema-app app drain`. | [`state_conflict`](/errors#state_conflict) |
+| `POST /v1/orgs/{org}/workers/{worker}/replace` | deploy | Replaces a worker (`?app=`). `sema-app app replace`. | [`state_conflict`](/errors#state_conflict) |
+| `GET /v1/orgs/{org}/workers/{worker}/replacement` | read apps | Progress of a replacement. | |
+
+## Sessions
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `POST /v1/orgs/{org}/apps/{app}/session-grants` | mint sessions | Mints a grant for one session. Optional body `{"max_duration_s": 1–86400}`. `sema-app session grant`. | [`invalid_request`](/errors#invalid_request) |
+| `POST /v1/orgs/{org}/apps/{app}/sessions/{session}/end` | end sessions | Ends a session. Answers `202` with `Retry-After` while it is ending. `sema-app session end`. | [`invalid_request`](/errors#invalid_request) |
+| `GET /v1/orgs/{org}/sessions` | read apps | Lists sessions. | |
+| `GET /v1/orgs/{org}/sessions/{session}` | read apps | One session. | |
+| `GET /v1/orgs/{org}/apps/{app}/telemetry/sessions/{session}` | read usage | Timing telemetry for one session. | |
+
+Clients open the session itself with the grant, on the same origin:
+
+| Route | Credential | What it does |
+| --- | --- | --- |
+| `GET /v1/apps/{app}/sessions` | session grant | Opens a WebSocket session. |
+| `GET /v1/apps/{app}/sessions/{session}/resume` | resume grant (`rs_`) | Resumes a WebSocket session. |
+| `POST /v1/apps/{app}/webrtc-sessions` | session grant | Creates a WebRTC session and returns its signaling URL, attach ticket and ICE configuration. |
+| `GET /v1/apps/{app}/webrtc-sessions/{session}/signaling` | attach ticket (`wa_`) | The WebRTC signaling WebSocket. |
+| `POST /v1/apps/{app}/webrtc-sessions/{session}/resume` | resume grant (`rs_`) | Resumes a WebRTC session. |
+| `GET`, `POST`, `PUT`, `PATCH`, `DELETE` `/v1/apps/{app}/stream/…` | session grant | HTTP streaming to your app; the rest of the path is your app's own. |
+
+When no replica is free, these answer `503` with `Retry-After`. See [Session grants](/sessions), [Connecting clients](/clients), [Close codes](/close-codes) and [Capacity & 503s](/capacity).
+
+## Console views
+
+These read models back the console. They accept the same credentials as everything else.
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/orgs/{org}/summary` | read apps | Overview of the organization or one app (`?app=`). | [`invalid_request`](/errors#invalid_request) |
+| `GET /v1/orgs/{org}/activity` | read apps | Recent activity. | |
+| `GET /v1/orgs/{org}/events/stream` | read apps | Live event stream (server-sent events), resumable with `Last-Event-ID`. | |
+| `GET /v1/orgs/{org}/cold-start` | read apps | Cold start broken down by step. | |
+| `GET /v1/orgs/{org}/series` | read apps | Time series for charts. | [`invalid_request`](/errors#invalid_request) |
+| `GET /v1/orgs/{org}/costs` | read apps | Attributed cost. | |
+| `GET /v1/orgs/{org}/costs/budget` | read apps | The period budget. | |
+| `PUT /v1/orgs/{org}/costs/budget` | deploy; people need owner or admin | Sets the budget limit and alert percentage. | [`invalid_request`](/errors#invalid_request) |
+
+## Usage
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/orgs/{org}/usage` | read usage | Usage totals, paged with `?after=`. `sema-app app usage`. | [`list_requires_paging`](/errors#list_requires_paging) |
+| `GET /v1/orgs/{org}/usage/report` | read usage | Settled usage for a window (`?from=` and `?to=`, RFC 3339 UTC). `sema-app app usage --from --to`. | [`invalid_request`](/errors#invalid_request) |
+| `GET /v1/orgs/{org}/usage/report.csv` | read usage | The same report as CSV. `sema-app app usage --csv`. | [`invalid_request`](/errors#invalid_request) |
+
+See [Billing & usage](/billing).
+
+## Model APIs and credit
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/models` | none | The public model catalog. | |
+| `POST /v1/audio/speech` | service key with `models:invoke` | Text to speech, streamed as WAV, charged to the key's organization. | [`invalid_request`](/errors#invalid_request), [`insufficient_credit`](/errors#insufficient_credit), [`spend_limit_reached`](/errors#spend_limit_reached), [`conflict`](/errors#conflict), [`rate_limited`](/errors#rate_limited) |
+| `GET /v1/orgs/{org}/models` | read usage | The catalog, for the console. | |
+| `GET /v1/orgs/{org}/models/{model}` | read usage | One catalog entry. | |
+| `POST /v1/orgs/{org}/models/{model}/speech` | call models | The console's speech route; the model is in the path. | [`invalid_request`](/errors#invalid_request), [`insufficient_credit`](/errors#insufficient_credit), [`spend_limit_reached`](/errors#spend_limit_reached) |
+| `GET /v1/orgs/{org}/billing` | read usage | Credit balance, holds, this month's spend and the limit. | |
+| `GET /v1/orgs/{org}/billing/charges` | read usage | The credit statement, 50 entries a page, with `?cursor=`. | |
+| `PUT /v1/orgs/{org}/billing/limit` | manage | Sets `monthly_limit_micros`, or `null` for no limit. | [`invalid_request`](/errors#invalid_request) |
+| `POST /v1/orgs/{org}/billing/checkout` | manage | Opens a card payment page for `amount_micros` ($5 to $1,000, whole cents). Accepts an `Idempotency-Key` header. | [`invalid_request`](/errors#invalid_request), [`unavailable`](/errors#unavailable) |
+
+Model APIs are not available yet. See [Model APIs](/model-apis).
+
+## Tenant routes
+
+Older routes authenticated with a tenant key in `SEMA_API_KEY`. The CLI uses them when you run `sema-app app` commands without `--org`.
+
+| Route | Auth | What it does | Errors |
+| --- | --- | --- | --- |
+| `GET /v1/apps` | tenant key | Lists the tenant's apps. | |
+| `PUT /v1/apps/{app}` | tenant key | Deploys a spec: body `{"spec": …, "registry_auth": …}`. | [`invalid_request`](/errors#invalid_request), [`conflict`](/errors#conflict), [`too_large`](/errors#too_large) |
+| `GET /v1/apps/{app}` | tenant key | The app and its status. | |
+| `DELETE /v1/apps/{app}` | tenant key | Deletes the app. | |
+| `GET /v1/apps/{app}/logs` | tenant key | Replica logs. | |
+| `GET /v1/usage` | tenant key | Usage totals. | |
+| `GET /v1/usage/sessions` | tenant key | Per-session usage, optionally for one app (`?app=`). | |
+
+Without a valid tenant key these answer `401` [`unauthenticated`](/errors#unauthenticated).

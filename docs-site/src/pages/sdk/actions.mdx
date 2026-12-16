@@ -1,0 +1,124 @@
+---
+layout: ../../layouts/Doc.astro
+title: Durable actions
+heading: Effects that run <em>at most once</em>
+lead: A durable action is something the model may propose but never run by itself, like booking a table. The runtime records the proposal, waits for authorization, and runs it at most once.
+description: Register durable actions in the Python SDK, sign decisions in your backend, and choose where proposals and outcomes are stored.
+sources: ["sdk/python/semafore/actions.py", "sdk/python/semafore/stores.py", "sdk/python/semafore/agent.py", "sdk/python/semafore/testing.py", "sdk/python/tests/test_actions.py", "sdk/typescript/runtime/src/agent.ts", "sdk/templates/agent-starter/README.md", "sdk/protocol/v1/server.schema.json", "sdk/protocol/v1/client.schema.json"]
+---
+import Callout from "../../components/Callout.astro";
+import CodeFile from "../../components/CodeFile.astro";
+
+## Tools read, actions act
+
+A tool only reads: the model can call it as often as it likes. Anything with an effect in the
+world is an action. In the Python SDK, `@agent.tool(effect="write")` is refused with a message
+to use `@agent.action` instead.
+
+<Callout kind="note" title="Python only for now">
+Durable actions are in the Python SDK. The TypeScript runtime does not have them yet and refuses
+tools that declare an effect. Browser clients relay decisions with `conn.decide(token)` from
+[`@semafore-inc/client`](/sdk/client) whichever SDK the agent uses.
+</Callout>
+
+## The lifecycle
+
+1. **Proposed.** The model calls the action. The runtime validates the arguments against the
+   schema (no extra fields allowed), writes an immutable proposal to the store, and sends
+   `action.proposed` to clients that negotiated `action.proposal`. Nothing runs yet.
+2. **Authorized.** Under the default policy `"confirm"`, the action waits for a decision your
+   backend signs and the client relays with `action.decide`. Under
+   `sf.actions.Permit("policy-v1")` it is authorized at once, under that named policy.
+3. **Claimed and executed.** The runtime claims the action atomically, then calls your executor
+   with a stable effect key.
+4. **Settled.** The outcome is recorded and sent as `action.status`.
+
+The states in `action.status` are `awaiting_confirmation`, `authorized`, `executing`,
+`succeeded`, `failed`, `unknown` and `cancelled`. If a newer version of any key in
+`depends_on` appears before the action is claimed, the action is cancelled.
+
+## Register an action
+
+This is the booking agent from the SDK's own tests. It registers one action and its readback:
+
+<CodeFile path="sdk/python/tests/test_actions.py" lines="37-68" />
+
+The executor is `async def (ctx: sf.actions.ActionContext, **arguments)`. Its other parameters
+become the argument schema. `ctx` carries `action_id`, `tenant`, `schema_version`, `attempt` and
+`effect_key`: pass `ctx.effect_key` to providers that deduplicate requests.
+
+`@agent.action` accepts:
+
+| Option | Meaning |
+|---|---|
+| `policy` | `"confirm"` (the default) or `sf.actions.Permit("policy-v1")`. A permit needs a policy version. |
+| `depends_on` | Context keys. A newer version of any of them before the claim cancels the action. |
+| `idempotency_window` | Seconds. Declares that the provider applies a repeated request with the same key at most once within that window, which allows retries after a lost reply. |
+| `schema_version` | The argument schema version, starting at 1. |
+| `name`, `description` | Default to the function name and docstring. |
+
+## Outcomes
+
+Return a value, or `sf.actions.Applied(result, provider_ref=...)`, when the effect definitely
+happened.
+
+| Raise | When |
+|---|---|
+| `ActionRejected` | The provider refused: the effect definitely did not happen. The action is `failed`. |
+| `OutcomeUnknown` | The effect may or may not have happened (lost reply, timeout). |
+| Any other exception | Treated as unknown, never as failure. |
+
+When an outcome is unknown, the runtime calls the action's readback. Register it with
+`@my_action.readback`: it reads the provider's record for `ctx.effect_key` and returns the result
+if the effect exists, `None` if the provider says authoritatively that it does not, or raises
+`OutcomeUnknown` if it cannot say. The runtime retries with the same key only if you declared an
+`idempotency_window`; otherwise it records `unknown` for reconciliation.
+
+## Sign decisions in your backend
+
+The runtime only ever holds public keys. Your backend holds the Ed25519 secret key and signs one
+decision per proposal. The helpers are in `sf.actions`:
+
+| Helper | Use |
+|---|---|
+| `generate_key()` | A new 32-byte secret key. Keep it in your backend's secret store. |
+| `public_key(secret_key)` | The base64url public key for `SEMAFORE_DECISION_KEYS`. |
+| `digest(arguments)` | The `sha256:<hex>` digest of canonical JSON, as `action.proposed` carries it. |
+| `sign_decision(...)` | Signs an approve or reject decision. |
+
+<CodeFile path="sdk/python/tests/test_actions.py" lines="71-84" title="Signing a decision for a proposal (from the SDK tests)" />
+
+Bind the decision to exactly what your user saw: the `proposal_id` and the `argument_digest`
+from `action.proposed`. Recompute the digest from the arguments before you sign. The runtime
+refuses a token for another digest, scope or session, an expired one, and any second use of the
+same decision. The client cannot make or change a decision; it only relays the token with
+`action.decide`.
+
+The agent's store reads the public keys from `decision_keys` (`kid=<base64url public key>`,
+comma-separated), or from the `SEMAFORE_DECISION_KEYS` environment variable. Without keys,
+`"confirm"` actions are proposed but never run.
+
+## Choose a store
+
+An agent with actions needs `Agent(..., action_store=sf.ActionStore(...))`. `tenant` and `app`
+are bound into every proposal and must match what the backend signs.
+
+| `path` | Store |
+|---|---|
+| A file path | SQLite, for a single runtime. It survives restarts. |
+| `postgres://...` | PostgreSQL, shared by every runtime of the app. TLS is required and verified unless the URL says `sslmode=disable`; `sslrootcert=<path>` adds a CA bundle. |
+| Any other SQLAlchemy URL, such as `mysql+pymysql://...` | `semafore.stores.SqlAlchemyBackend`. Install `semafore[sql]` and the database driver. |
+| `None` (`ActionStore.in_memory()`) | Memory only, for tests. |
+
+`ActionStore(backend=...)` takes your own storage class instead of a path. A backend stores one
+JSON document per session and a table of names through six calls (`load`, `save`, `reserve`,
+`lookup`, `expiring`, `unresolved`); the rules themselves run in the Rust runtime. If the
+database cannot answer, raise: the runtime then refuses to dispatch rather than guess.
+
+Check your own backend with `semafore.testing.check_store_backend(open_backend)` before you trust
+it with real effects. It returns one entry per check; every value must be `None`.
+
+<Callout kind="warn">
+Stores created before 2026-12-05 used other tables and are not migrated. Drain or reconcile
+their unresolved actions first.
+</Callout>

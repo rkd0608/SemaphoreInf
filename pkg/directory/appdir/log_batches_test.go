@@ -282,3 +282,35 @@ func TestPgFollowedOutputArrivesQuicklyAndFloodsAreAccounted(t *testing.T) {
 	}
 	t.Logf("flood: kept %d, counted as dropped %d", kept, dropped)
 }
+
+// A line written while one session is connected to the replica names that session; lines
+// before it connected and after it ended name none.
+func TestPgLogLinesNameTheServingSession(t *testing.T) {
+	f := newLogFixture(t)
+	start := f.follow(t, StreamCursor{}, 0)
+	f.put(t, f.batch(1, "before"))
+	lease, err := f.a.AcquireGrant(f.ctx, f.grant(t, f.ctx), f.app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.a.Connected(f.ctx, lease); err != nil {
+		t.Fatal(err)
+	}
+	f.put(t, f.batch(2, "during"))
+	if err := f.a.Release(f.ctx, lease, "client_closed", true); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	f.put(t, f.batch(3, "after"))
+	sessions := map[string]string{}
+	for _, row := range f.follow(t, start.Cursor, 0).Rows {
+		for _, line := range row.Row.Lines {
+			if line.Stream != "platform" {
+				sessions[line.Text] = line.SessionID
+			}
+		}
+	}
+	if sessions["before"] != "" || sessions["during"] != lease.SessionID || sessions["after"] != "" {
+		t.Fatalf("line sessions %v, want only during = %s", sessions, lease.SessionID)
+	}
+}

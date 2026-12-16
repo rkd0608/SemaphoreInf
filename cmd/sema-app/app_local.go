@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
+
 	appstarter "github.com/semaphoreinf/platform/apps"
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appartifact"
@@ -38,6 +40,14 @@ func runAppInit(args []string, out io.Writer) error {
 	if !appspec.ValidName(name) {
 		return errors.New("app names use lower-case letters, digits and hyphens (for example my-app)")
 	}
+	m := writerMode(out)
+	if !flagSet(flags, "template") && m.Interactive && term.IsTerminal(os.Stdin) {
+		picked, err := askStarter(m, os.Stdin, out)
+		if err != nil {
+			return err
+		}
+		*template = picked
+	}
 	if *dir == "" {
 		*dir = name
 	}
@@ -56,6 +66,10 @@ func runAppInit(args []string, out io.Writer) error {
 		return err
 	}
 	if err := writeStarter(*dir, files); err != nil {
+		return err
+	}
+	if m.Interactive {
+		_, err = fmt.Fprintln(out, strings.Join(initScreen(m, *dir, *template, files), "\n"))
 		return err
 	}
 	next := "sema-app run        # try it on this machine\n  sema-app deploy     # ship it"

@@ -1,0 +1,33 @@
+---
+// Shows a file from the repository, read at build time, so samples are the tested files
+// themselves and never pasted copies. `path` is relative to the repository root; `lines`
+// ("12-30") picks a range; `lang` overrides the language guessed from the extension.
+import { Code } from "astro:components";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const { path: rel, lines, lang, title } = Astro.props;
+// The repository root is the nearest folder above the build's working directory with go.mod;
+// the component's own file moves into a bundle at build time, so it cannot be the anchor.
+let root = process.cwd();
+while (!existsSync(path.join(root, "go.mod"))) {
+  const up = path.dirname(root);
+  if (up === root) throw new Error("CodeFile: no go.mod above " + process.cwd());
+  root = up;
+}
+const full = path.resolve(root, rel);
+if (!full.startsWith(root + path.sep)) throw new Error(`CodeFile: ${rel} is outside the repository`);
+let text = readFileSync(full, "utf8");
+if (lines) {
+  const [from, to] = String(lines).split("-").map(Number);
+  const all = text.split("\n");
+  if (!(from >= 1 && to >= from && to <= all.length)) throw new Error(`CodeFile: ${rel} has no lines ${lines}`);
+  text = all.slice(from - 1, to).join("\n");
+}
+const ext = path.extname(rel).slice(1);
+const guess = { py: "python", ts: "ts", js: "js", go: "go", json: "json", sh: "bash", md: "md", toml: "toml", rs: "rust", yaml: "yaml", yml: "yaml" }[ext] ?? (path.basename(rel) === "Dockerfile" ? "dockerfile" : "text");
+---
+<div class="codefile">
+  <div class="codefile-head"><span>{title ?? rel}{lines && ` · lines ${lines}`}</span></div>
+  <Code code={text.replace(/\n$/, "")} lang={lang ?? guess} theme="github-dark-dimmed" wrap />
+</div>

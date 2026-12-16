@@ -1,0 +1,9 @@
+== nocolor
+✓ Organization acme  org_3f9a · you are owner
+  › sema-app invite create --email EMAIL  add a teammate
+== ascii
++ Organization acme  org_3f9a - you are owner
+  > sema-app invite create --email EMAIL  add a teammate
+== color
+[38;5;72m✓[0m [38;5;255mOrganization [0m[1macme[0m  [38;5;245morg_3f9a · you are owner[0m
+  [38;5;245m›[0m [38;5;255msema-app invite create --email EMAIL[0m  [38;5;245madd a teammate[0m

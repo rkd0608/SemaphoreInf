@@ -195,6 +195,9 @@ your app's output. `usage` shows sessions and session-minutes.
 sema-app app delete
 ```
 
+It asks you to type the app's name first. In a script, pass `--yes` instead; without it, a
+delete that is not run in a terminal refuses rather than deleting.
+
 New sessions are refused at once. Live sessions finish, workers stop, and then the app is
 deleted. The command waits and tells you when it is done; Ctrl-C leaves the delete running.
 

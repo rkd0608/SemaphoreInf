@@ -1,0 +1,192 @@
+{
+  "api": [
+    {
+      "code": "invalid_request",
+      "status": 400,
+      "meaning": "The request was malformed or a value was invalid.",
+      "fix": "Check the command's flags and the app.json fields named in the message.",
+      "anchor": "invalid_request"
+    },
+    {
+      "code": "unauthenticated",
+      "status": 401,
+      "meaning": "No valid credential came with the request.",
+      "fix": "Sign in with sema-app auth login, or set SEMA_API_KEY to a valid service key.",
+      "anchor": "unauthenticated"
+    },
+    {
+      "code": "payment_required",
+      "status": 402,
+      "meaning": "The organization's credit or spending limit does not cover the request.",
+      "fix": "Add credit or raise the monthly spending limit in the console.",
+      "anchor": "payment_required"
+    },
+    {
+      "code": "forbidden",
+      "status": 403,
+      "meaning": "The credential is valid but its role or scopes do not allow this action.",
+      "fix": "Ask an organization owner for the role, or use a service key with the needed scope.",
+      "anchor": "forbidden"
+    },
+    {
+      "code": "not_found",
+      "status": 404,
+      "meaning": "The organization, app or resource does not exist or is not visible to you.",
+      "fix": "Check the name and the organization (sema-app whoami shows which one is in use).",
+      "anchor": "not_found"
+    },
+    {
+      "code": "conflict",
+      "status": 409,
+      "meaning": "The resource changed or is in a state that does not allow this action.",
+      "fix": "Read its current state, then retry.",
+      "anchor": "conflict"
+    },
+    {
+      "code": "too_large",
+      "status": 413,
+      "meaning": "The request body is larger than the API accepts.",
+      "anchor": "too_large"
+    },
+    {
+      "code": "unprocessable",
+      "status": 422,
+      "meaning": "The request was well formed but cannot be applied.",
+      "anchor": "unprocessable"
+    },
+    {
+      "code": "rate_limited",
+      "status": 429,
+      "meaning": "Too many requests, or a limit on concurrent work was reached.",
+      "fix": "Wait and retry.",
+      "anchor": "rate_limited"
+    },
+    {
+      "code": "internal",
+      "status": 500,
+      "meaning": "The API failed while handling the request.",
+      "fix": "Retry; if it persists, contact support with the request ID.",
+      "anchor": "internal"
+    },
+    {
+      "code": "unavailable",
+      "status": 503,
+      "meaning": "The API is temporarily unable to handle the request.",
+      "fix": "Retry shortly.",
+      "anchor": "unavailable"
+    },
+    {
+      "code": "stage_required",
+      "status": 409,
+      "meaning": "The app is already deployed with a different spec; a changed release must be staged.",
+      "fix": "Run sema-app deployment stage, wait for candidate_ready, then sema-app deployment promote.",
+      "anchor": "stage_required"
+    },
+    {
+      "code": "candidate_unready",
+      "status": 409,
+      "meaning": "The staged revision has no ready replica yet, so it cannot be promoted.",
+      "fix": "Wait for sema-app deployment status to show candidate_ready.",
+      "anchor": "candidate_unready"
+    },
+    {
+      "code": "secret_unavailable",
+      "status": 409,
+      "meaning": "A secret version the revision needs is disabled or missing.",
+      "fix": "Create a new secret version with sema-app org-secret create and redeploy.",
+      "anchor": "secret_unavailable"
+    },
+    {
+      "code": "suspension_pending",
+      "status": 409,
+      "meaning": "The app is still draining sessions and stopping workers after a suspend.",
+      "fix": "Wait for the suspension to finish before resuming.",
+      "anchor": "suspension_pending"
+    },
+    {
+      "code": "org_archiving",
+      "status": 409,
+      "meaning": "The organization is being archived.",
+      "anchor": "org_archiving"
+    },
+    {
+      "code": "state_conflict",
+      "status": 409,
+      "meaning": "The resource is no longer in a state that allows this action.",
+      "fix": "Read its current state, then retry.",
+      "anchor": "state_conflict"
+    },
+    {
+      "code": "staged_deployment_limit",
+      "status": 429,
+      "meaning": "The organization has reached its limit of staged deployments.",
+      "fix": "Promote or cancel a staged deployment first.",
+      "anchor": "staged_deployment_limit"
+    },
+    {
+      "code": "registry_push_rate_limited",
+      "status": 429,
+      "meaning": "Too many registry push credentials were requested.",
+      "fix": "Wait and retry.",
+      "anchor": "registry_push_rate_limited"
+    },
+    {
+      "code": "list_requires_paging",
+      "status": 422,
+      "meaning": "This list is too long to return at once.",
+      "fix": "Request page 1 and follow next_after.",
+      "anchor": "list_requires_paging"
+    },
+    {
+      "code": "insufficient_credit",
+      "status": 402,
+      "meaning": "The organization's credit does not cover this request.",
+      "fix": "Add credit in the console.",
+      "anchor": "insufficient_credit"
+    },
+    {
+      "code": "spend_limit_reached",
+      "status": 402,
+      "meaning": "The request would pass the monthly spending limit.",
+      "fix": "Raise the limit in the console.",
+      "anchor": "spend_limit_reached"
+    }
+  ],
+  "exit_codes": [
+    {
+      "code": 0,
+      "meaning": "The command succeeded.",
+      "action": ""
+    },
+    {
+      "code": 1,
+      "meaning": "The command failed for a reason not listed below.",
+      "action": "Read the error message."
+    },
+    {
+      "code": 2,
+      "meaning": "Invalid usage: an unknown command, flag or value.",
+      "action": "Fix the command; retrying it unchanged fails again."
+    },
+    {
+      "code": 3,
+      "meaning": "No credential, or the credential was refused (HTTP 401 or 403).",
+      "action": "Sign in with sema-app auth login or set SEMA_API_KEY."
+    },
+    {
+      "code": 4,
+      "meaning": "A retryable failure: rate limited (HTTP 429) or a temporary server error.",
+      "action": "Retry after a short wait."
+    },
+    {
+      "code": 5,
+      "meaning": "A deadline passed before the command finished.",
+      "action": "The server-side work may continue; check its status."
+    },
+    {
+      "code": 130,
+      "meaning": "Interrupted with Ctrl-C.",
+      "action": ""
+    }
+  ]
+}

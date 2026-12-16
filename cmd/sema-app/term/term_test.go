@@ -168,7 +168,21 @@ func screen(m Mode) string {
 			Fix:  "sema-app app diagnostics --name echo",
 		}),
 		"spinner: " + m.Frame(0) + " " + m.Frame(2) + " " + m.Frame(4),
+		"",
 	}
+	lines = append(lines, m.RenderCard([]Field{
+		{"Workers", m.State(ToneGreen, "2 ready", true) + " " + m.Paint(ToneDim, "· max 4")},
+		{"Slots", m.Meter(3, 4, 4) + "  " + m.Paint(ToneText, "1 of 4 free")},
+		{"A very long label", "cut"},
+	})...)
+	lines = append(lines, m.RenderTable(Table{
+		Headers: []string{"APP", "STATUS", "SESSIONS"},
+		Rows: [][]Cell{
+			{TextCell("my-app"), {"● serving", ToneGreen}, TextCell("1")},
+			{TextCell("voice-agent"), {"○ suspended", ToneDim}, TextCell(strings.Repeat("long ", 30))},
+		},
+	})...)
+	lines = append(lines, m.Meter(0, 4, 8)+" "+m.Meter(40, 40, 8)+" "+m.Meter(1, 100, 8))
 	return strings.Join(lines, "\n") + "\n"
 }
 
@@ -221,5 +235,18 @@ func TestSpinnerInteractiveConcurrentUpdates(t *testing.T) {
 	s.Stop("end")
 	if !strings.HasSuffix(out.String(), "end\n") {
 		t.Fatalf("output %q", out.String())
+	}
+}
+
+// ReadHidden reads only from a terminal; anything else is left to the caller's plain read.
+func TestReadHiddenRefusesPipes(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close(); _ = w.Close() }()
+	var prompt strings.Builder
+	if _, err := ReadHidden(r, &prompt, "Value: ", 16); err == nil || prompt.Len() != 0 {
+		t.Fatalf("pipe: err %v, prompt %q", err, prompt.String())
 	}
 }

@@ -18,6 +18,9 @@ type OrgAuditEvent struct {
 	Result    string    `json:"result"`
 	RequestID string    `json:"request_id,omitempty"`
 	AppID     string    `json:"app_id,omitempty"`
+	// ActorLabel names the actor for people: a member's email or a service key's name.
+	// Empty for system and operator actors, whose IDs already say who they are.
+	ActorLabel string `json:"actor_label,omitempty"`
 }
 
 type orgAuditRequestKey struct{}
@@ -47,7 +50,11 @@ func (s *Store) OrgAudit(ctx context.Context, token, org string) ([]OrgAuditEven
 	var events []OrgAuditEvent
 	err := s.orgTx(ctx, token, org, orgManage, false, func(tx pgx.Tx, _ orgActor) error {
 		rows, err := tx.Query(ctx, `
-SELECT event_id,actor_kind,actor_id,action,target,created_at,result,COALESCE(request_id,''),COALESCE(to_jsonb(a)->>'app_id','')
+SELECT event_id,actor_kind,actor_id,action,target,created_at,result,COALESCE(request_id,''),COALESCE(to_jsonb(a)->>'app_id',''),
+  COALESCE(CASE a.actor_kind
+    WHEN 'human' THEN (SELECT u.email FROM app_local_identities u WHERE u.subject=a.actor_id)
+    WHEN 'service_key' THEN (SELECT k.name FROM app_org_service_keys k WHERE k.key_id=a.actor_id AND k.org_id=a.org_id)
+  END,'')
 FROM app_org_audit a WHERE org_id=$1 ORDER BY event_id DESC LIMIT 100`, org)
 		if err != nil {
 			return err

@@ -83,6 +83,10 @@ func runDoctor(args []string, out io.Writer) error {
 		}{Checks: checks}); err != nil {
 			return err
 		}
+	} else if m := writerMode(out); m.Interactive {
+		if _, err := fmt.Fprintln(out, strings.Join(doctorScreen(m, checks), "\n")); err != nil {
+			return err
+		}
 	} else {
 		for _, check := range checks {
 			if _, err := fmt.Fprintf(out, "%-4s %-13s %s\n", strings.ToUpper(check.Status), check.Name, check.Detail); err != nil {

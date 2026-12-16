@@ -1,0 +1,30 @@
+== nocolor
+✓ Paused my-app  new sessions are refused; open ones continue
+
+■ my-app  ○ paused
+
+  Workers     0 ready
+  Sessions    1 open
+  Rollout     active rev_13 = desired
+
+  › sema-app app logs --follow --name my-app
+== ascii
++ Paused my-app  new sessions are refused; open ones continue
+
+# my-app  o paused
+
+  Workers     0 ready
+  Sessions    1 open
+  Rollout     active rev_13 = desired
+
+  > sema-app app logs --follow --name my-app
+== color
+[38;5;72m✓[0m [38;5;255mPaused [0m[1mmy-app[0m  [38;5;245mnew sessions are refused; open ones continue[0m
+
+[38;5;215m■[0m [1mmy-app[0m  [38;5;75m○ paused[0m
+
+  [38;5;245mWorkers[0m     [38;5;255m0 ready[0m
+  [38;5;245mSessions[0m    [38;5;255m1 open[0m
+  [38;5;245mRollout[0m     [38;5;255mactive rev_13[38;5;245m = desired[0m[0m
+
+  [38;5;245m›[0m [38;5;255msema-app app logs --follow --name my-app[0m

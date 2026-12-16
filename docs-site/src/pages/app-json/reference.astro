@@ -1,0 +1,51 @@
+---
+import Doc from "../../layouts/Doc.astro";
+import spec from "../../generated/appspec.json";
+import { fieldDoc } from "../../lib/reference";
+import { Code } from "astro:components";
+
+const top = spec.fields.filter((f) => !f.path.includes("."));
+const headings = [
+  { depth: 2, slug: "example", text: "Example" },
+  { depth: 2, slug: "fields", text: "Fields" },
+  ...top.map((f) => ({ depth: 3, slug: f.path, text: f.path })),
+];
+const children = (path) => spec.fields.filter((f) => f.path.startsWith(path + ".") || f.path.startsWith(path + "[]."));
+---
+<Doc
+  title="app.json schema"
+  heading="<em>app.json</em> schema"
+  lead="Every field the platform accepts, with the limits it enforces and the defaults it fills in. Generated from pkg/appspec, the code that parses and validates the file."
+  description="Every app.json field, its type, limits and default."
+  sources={["pkg/appspec/appspec.go", "pkg/appspec/artifacts.go", "pkg/appspec/process.go", "pkg/appspec/placement.go", "pkg/appspec/webrtc.go", "pkg/appspec/resources.go"]}
+  headings={headings}
+>
+  <p>
+    The file is one JSON object of at most 64 KiB. Unknown fields and <code>null</code> values are refused. Check a file
+    without deploying it with <code>sema-app validate</code>. For a guided tour, read <a href="/app-json">The app.json file</a>.
+  </p>
+  <h2 id="example">Example</h2>
+  <p>The CPU echo app from <code>apps/examples/echo.json</code>:</p>
+  <Code code={JSON.stringify(spec.example, null, 2)} lang="json" theme="github-dark-dimmed" wrap />
+  <h2 id="fields">Fields</h2>
+  {top.map((field) => (
+    <section>
+      <h3 id={field.path}><code>{field.path}</code> <span class="pill">{field.type}</span></h3>
+      <p>{fieldDoc(field.doc)}{field.default !== undefined && <> Default: <code>{JSON.stringify(field.default)}</code>.</>}</p>
+      {children(field.path).length > 0 && (
+        <table>
+          <thead><tr><th>Field</th><th>Type</th><th>Meaning and limits</th></tr></thead>
+          <tbody>
+            {children(field.path).map((child) => (
+              <tr id={child.path.replace("[]", "")}>
+                <td><code>{child.path}</code></td>
+                <td><code>{child.type}</code></td>
+                <td>{fieldDoc(child.doc)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  ))}
+</Doc>

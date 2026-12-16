@@ -75,7 +75,7 @@ func resolveArtifactSource(path string, manifest appspec.ArtifactManifest) (appd
 
 func runArtifactImport(action string, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("sema-app artifact "+action, flag.ContinueOnError)
-	jsonOutputFlag(flags)
+	asJSON := jsonOutputFlag(flags)
 	org := flags.String("org", "", "organization (default: chosen organization)")
 	app := flags.String("app", "", "app (default: current project)")
 	job := flags.String("job", "", "import job ID")
@@ -146,12 +146,20 @@ func runArtifactImport(action string, args []string, out io.Writer) error {
 	client.Timeout = 0
 	api := artifactImportAPI(client, base, token, *org, *app)
 	var status appdir.ArtifactImport
+	view := newImportView(out, *asJSON, *app, request)
 	if action == "import" {
 		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
 		status, err = api.startAndWaitImport(ctx, *org, *app, request, 2*time.Second, func(job appdir.ArtifactImport) {
+			if view != nil {
+				view.started(job)
+				return
+			}
 			say(os.Stderr, "Artifact import: %s (use artifact import-status --job %s to inspect it)", job.ID, job.ID)
-		})
+		}, view.update)
+		if view != nil {
+			return view.finish(status, err)
+		}
 	} else {
 		method := http.MethodGet
 		if action == "import-cancel" {
@@ -181,7 +189,7 @@ func validateImportStatus(job appdir.ArtifactImport, org, app, id string) error 
 		return errors.New("artifact import API returned an unknown state")
 	}
 }
-func (api artifactClient) startAndWaitImport(ctx context.Context, org, app string, request appdir.ArtifactImportRequest, poll time.Duration, onStart func(appdir.ArtifactImport)) (appdir.ArtifactImport, error) {
+func (api artifactClient) startAndWaitImport(ctx context.Context, org, app string, request appdir.ArtifactImportRequest, poll time.Duration, onStart func(appdir.ArtifactImport), onPoll ...func(appdir.ArtifactImport)) (appdir.ArtifactImport, error) {
 	var job appdir.ArtifactImport
 	if request.Validate() != nil || poll <= 0 {
 		return job, errors.New("invalid artifact import request or polling interval")
@@ -225,6 +233,9 @@ func (api artifactClient) startAndWaitImport(ctx context.Context, org, app strin
 		}
 		if err := api.request(ctx, http.MethodGet, "/"+id, nil, -1, &job); err != nil {
 			return job, err
+		}
+		for _, update := range onPoll {
+			update(job)
 		}
 	}
 }

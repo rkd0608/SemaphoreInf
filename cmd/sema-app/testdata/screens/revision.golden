@@ -1,0 +1,36 @@
+== nocolor
+■ Revision my-app
+
+  Revision    rev_13a9
+  Created     Dec 14
+  Image       sha256:77ae1c2b3d4e…
+  Platform    linux/amd64
+  Spec        0123456789ab…
+  Weights     2 files · 2.68 GB at /weights
+  Secrets     1 pinned version
+
+  › sema-app deployment rollback --revision rev_13a9 --idempotency-key KEY
+== ascii
+# Revision my-app
+
+  Revision    rev_13a9
+  Created     Dec 14
+  Image       sha256:77ae1c2b3d4e...
+  Platform    linux/amd64
+  Spec        0123456789ab...
+  Weights     2 files - 2.68 GB at /weights
+  Secrets     1 pinned version
+
+  > sema-app deployment rollback --revision rev_13a9 --idempotency-key KEY
+== color
+[38;5;215m■[0m [1mRevision[0m [38;5;248mmy-app[0m
+
+  [38;5;245mRevision[0m    [38;5;255mrev_13a9[0m
+  [38;5;245mCreated[0m     [38;5;255mDec 14[0m
+  [38;5;245mImage[0m       [38;5;255msha256:77ae1c2b3d4e…[0m
+  [38;5;245mPlatform[0m    [38;5;255mlinux/amd64[0m
+  [38;5;245mSpec[0m        [38;5;255m0123456789ab…[0m
+  [38;5;245mWeights[0m     [38;5;255m2 files · 2.68 GB at /weights[0m
+  [38;5;245mSecrets[0m     [38;5;255m1 pinned version[0m
+
+  [38;5;245m›[0m [38;5;255msema-app deployment rollback --revision rev_13a9 --idempotency-key KEY[0m

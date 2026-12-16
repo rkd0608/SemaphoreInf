@@ -18,6 +18,8 @@ type OrgSessionEnd struct {
 	RequestedAt *time.Time `json:"requested_at,omitempty"`
 	EndedAt     *time.Time `json:"ended_at,omitempty"`
 	EndReason   string     `json:"end_reason,omitempty"`
+	// SessionMinutes is the session's settled usage, present once usage has been recorded.
+	SessionMinutes *float64 `json:"session_minutes,omitempty"`
 }
 
 func (s *Store) IssueOrgAppSessionEndKey(ctx context.Context, token, org, app, name string, ttlSeconds int) (OrgServiceKey, error) {
@@ -43,9 +45,10 @@ func (s *Store) RequestOrgSessionEnd(ctx context.Context, token, org, app, id st
 		err := tx.QueryRow(ctx, `
 SELECT s.end_requested_at, s.ended_at, COALESCE(s.end_reason,''),
        EXISTS (SELECT 1 FROM app_webrtc_attachments wa WHERE wa.session_id=s.session_id
-               AND wa.relay_assigned_at IS NOT NULL AND wa.relay_revoked_at IS NULL)
+               AND wa.relay_assigned_at IS NOT NULL AND wa.relay_revoked_at IS NULL),
+       (SELECT u.session_minutes FROM app_usage u WHERE u.session_id=s.session_id)
 FROM app_sessions s WHERE s.tenant_id=$1 AND s.app=$2 AND s.session_id=$3 FOR UPDATE OF s`,
-			org, app, id).Scan(&result.RequestedAt, &result.EndedAt, &result.EndReason, &relayPending)
+			org, app, id).Scan(&result.RequestedAt, &result.EndedAt, &result.EndReason, &relayPending, &result.SessionMinutes)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}

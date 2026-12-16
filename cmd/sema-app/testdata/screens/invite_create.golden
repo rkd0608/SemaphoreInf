@@ -1,0 +1,24 @@
+== nocolor
+✓ Invitation created  inv_51 · expires in 7 days
+
+  Send them this token; it is not shown again:
+  inv_tok_abc123
+
+  They run, after signing in:
+  › SEMA_INVITE_TOKEN=<token> sema-app invite redeem --org ORG_ID
+== ascii
++ Invitation created  inv_51 - expires in 7 days
+
+  Send them this token; it is not shown again:
+  inv_tok_abc123
+
+  They run, after signing in:
+  > SEMA_INVITE_TOKEN=<token> sema-app invite redeem --org ORG_ID
+== color
+[38;5;72m✓[0m [38;5;255mInvitation created[0m  [38;5;245minv_51 · expires in 7 days[0m
+
+  [38;5;245mSend them this token; it is not shown again:[0m
+  [1m[38;5;215minv_tok_abc123[0m[0m
+
+  [38;5;245mThey run, after signing in:[0m
+  [38;5;245m›[0m [38;5;255mSEMA_INVITE_TOKEN=<token> sema-app invite redeem --org ORG_ID[0m

@@ -1,0 +1,94 @@
+---
+layout: ../../layouts/Doc.astro
+title: Pricing per use
+heading: Pay for what is <em>delivered</em>
+lead: Model API requests are paid from your organization's prepaid credit. The cost is held when a request starts and charged only when the whole response reached you.
+description: How Semafore Model APIs prices requests, holds and charges credit, and how credit, limits and statements work.
+sources: ["pkg/modelapi/catalog.go", "pkg/modelapi/stripe.go", "pkg/appapi/model_apis.go", "pkg/directory/appdir/model_credit.go", "console/src/lib/modelapi.ts", "docs/model-apis.md"]
+---
+import Soon from "../../components/Soon.astro";
+import Callout from "../../components/Callout.astro";
+
+<Soon />
+
+## The price of a model
+
+Each catalog entry has a `price`:
+
+```json
+{ "unit": "1M characters", "micros_per_unit": <whole number of micro-USD> }
+```
+
+- `unit` is `1M characters`, one million characters of input. It is the only unit a request can be charged in today, and every `live` model uses it.
+- `micros_per_unit` is the price of one unit in micro-USD: one millionth of a US dollar. 1,000,000 micro-USD is $1.
+- `price` is `null` for a model that is not priced yet. The console then shows "Not priced yet".
+
+Read the real prices from the [catalog](/model-apis): `GET /v1/models`.
+
+## What one request costs
+
+```
+cost (micro-USD) = ceil(characters × micros_per_unit ÷ 1,000,000)
+```
+
+`characters` is the number of Unicode code points in `input` after leading and trailing whitespace is removed. The result is rounded up to a whole micro-USD. Empty input is refused, so it is never charged.
+
+## Hold, deliver, charge
+
+1. **Hold.** Before the model is called, the request's cost is held against your credit. If your available credit (balance minus what is already held) does not cover it, the request is refused with `402` [`insufficient_credit`](/errors#insufficient_credit). If it would take this month's spend plus holds past your monthly limit, it is refused with `402` [`spend_limit_reached`](/errors#spend_limit_reached).
+2. **Deliver.** The audio streams to you.
+3. **Charge.** If the whole response was delivered, the hold becomes a charge and the amount leaves your balance. If the engine failed, the stream broke, or you disconnected, the hold is released and the request is recorded as `not_charged`.
+
+A hold that is never settled expires after 15 minutes and is released.
+
+## Credit
+
+Credit is prepaid, per organization, in micro-USD. Owners and admins add it by card in the console. One top-up is from $5 to $1,000, in whole cents. Payment goes through a Stripe Checkout page; the credit is added once Stripe confirms the payment.
+
+`GET /v1/orgs/{org}/billing` returns the account:
+
+| Field | Description |
+| --- | --- |
+| `balance_micros` | Credit on the account. |
+| `held_micros` | Credit held by requests in flight. |
+| `month_spent_micros` | Charged this month. |
+| `month_requests` | Requests this month. |
+| `month_characters` | Characters this month. |
+| `monthly_limit_micros` | The monthly spending limit, or `null` for none. |
+| `checkout_enabled` | Whether card top-ups are set up on this deployment. |
+| `min_topup_micros`, `max_topup_micros` | The top-up bounds. |
+
+Members and keys that can read usage (`usage:read`) can read it.
+
+## Monthly spending limit
+
+Owners and admins can cap a month's spend:
+
+```bash
+curl -X PUT https://api.semafore.app/v1/orgs/$ORG/billing/limit \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"monthly_limit_micros": 50000000}'
+```
+
+`monthly_limit_micros` is a whole number of micro-USD (here $50), or `null` to remove the limit.
+
+## Statement
+
+`GET /v1/orgs/{org}/billing/charges` lists credit entries, newest first, 50 per page. Pass the `next_cursor` from a page as `?cursor=` to get the next one; a page without `next_cursor` is the last.
+
+| Field | Description |
+| --- | --- |
+| `id` | Entry ID. |
+| `at` | When it happened. |
+| `kind` | `charge` for a request, `credit` for added credit. |
+| `status` | `charged`, `not_charged` or `credit_added`. |
+| `model` | The model, for requests. |
+| `key_name` | Who made the request. |
+| `characters` | Characters in the request. |
+| `audio_seconds` | Seconds of audio delivered. |
+| `amount_micros` | The amount. `0` for a request that was not charged. |
+
+<Callout kind="note">
+Model API credit is separate from the usage of the realtime apps you deploy. See [Billing & usage](/billing).
+</Callout>

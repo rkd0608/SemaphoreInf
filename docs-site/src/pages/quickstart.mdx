@@ -1,0 +1,162 @@
+---
+layout: ../layouts/Doc.astro
+title: Quickstart
+heading: From nothing to a <em>live</em> realtime app
+lead: Semafore runs your realtime model from a container and one JSON file. This guide installs the CLI, scaffolds the CPU echo app, runs it on your machine and deploys it.
+description: Install sema-app, create the echo app, run it locally, deploy it and send it a message.
+sources: ["docs/quickstart.md", "apps/starters/websocket/README.md", "cmd/sema-app/app_local.go", "cmd/sema-app/deploy.go", "cmd/sema-app/connect.go", "cmd/sema-app/app_delete.go"]
+---
+import Callout from "../components/Callout.astro";
+
+<div class="pills"><span class="pill">macOS · Linux · WSL2</span><span class="pill">Docker for step 4</span></div>
+
+You never tell Semafore what engine is inside your container. If it serves WebSocket sessions,
+WebRTC or streaming HTTP on a port, it can run here.
+
+<Callout kind="note" title="Pilot access">
+This is an assisted pilot. Get pilot access for your sign-in identity before step 2: installing
+the CLI does not grant hosted access. App names are currently reserved globally, so choose a
+unique name.
+</Callout>
+
+## 1. Install the CLI
+
+```bash
+curl -fsSL https://get.semafore.app/install | bash
+```
+
+The script downloads the `sema-app` build for your Mac or Linux machine, checks it against the
+published checksums, installs it to `~/.local/bin` and adds that directory to your `PATH`. Open a
+new terminal afterwards. On Windows, run it in WSL2.
+
+Check your setup at any time:
+
+```bash
+sema-app doctor
+```
+
+See [Install the CLI](/install) for options, upgrades and shell completion.
+
+## 2. Sign in
+
+```bash
+sema-app auth login
+```
+
+Your browser opens the Semafore console. Confirm the code shown in your terminal. The CLI
+remembers your organization, so later commands need no `--org`.
+
+On your first sign-in you have no organization yet. Create one; the CLI remembers it:
+
+```bash
+sema-app org create --name NAME
+```
+
+If you belong to several organizations, pick one:
+
+```bash
+sema-app org use ORG_ID
+```
+
+In CI, set `SEMA_API_KEY` to a scoped service key instead of signing in.
+
+## 3. Create a project
+
+```bash
+sema-app init my-app
+cd my-app
+```
+
+This writes a small WebSocket echo app: `server.py`, a `Dockerfile`, `app.json` and a test
+client. `app.json` is your project file. Inside this directory, commands know which app you
+mean.
+
+To start from a streaming LLM on a GPU instead, run `sema-app init --template llm my-llm`. To put
+any app on a GPU, add `--gpu L40S`. See [Templates](/templates) for what each starter contains.
+
+## 4. Run it on your machine
+
+This step needs Docker.
+
+```bash
+sema-app run
+```
+
+`run` builds your `Dockerfile` and serves the app behind a local gateway. When it says `ready`,
+open another terminal, `cd` into `my-app` and try it (`run` prints the exact line):
+
+```bash
+./client.sh
+```
+
+The client sends the messages in `fixture.json` and checks the replies. Edit `server.py` and run
+again: what you run is what you built. Press Ctrl-C to stop.
+
+## 5. Deploy
+
+```bash
+sema-app deploy
+```
+
+`deploy` does four things and prints each step:
+
+1. It builds your image and pushes it to Semafore. You don't need your own registry.
+2. It pins the exact image digest in `app.json` (and, for apps with weights, every weight
+   file's size and checksum).
+3. It uploads weights from `./weights`, if your app declares any. Files already uploaded are not
+   sent again.
+4. It deploys and waits until the app is live.
+
+If you press Ctrl-C, the deploy keeps going. To publish to your own registry instead, pass
+`--registry HOST/NAMESPACE`. To build on a remote CPU worker without local Docker, pass
+`--remote-build`. See [Deploy](/deploy) for every option.
+
+## 6. Try the live app
+
+```bash
+sema-app connect --message "hello"
+```
+
+`connect` opens one real session, prints the app's reply and shows how long it took. For a
+streaming HTTP app, send a request body instead, for example `--body @request.json`.
+
+## 7. Watch and operate it
+
+```bash
+sema-app app status
+sema-app app logs --follow
+sema-app app usage
+```
+
+`status` shows the live and desired versions, workers and free slots. `logs --follow` streams
+your app's output. `usage` shows sessions and session-minutes.
+
+## 8. Delete it
+
+```bash
+sema-app app delete
+```
+
+It asks you to type the app's name first. In a script, pass `--yes` instead; without it, a delete
+that is not run in a terminal refuses rather than deleting.
+
+New sessions are refused at once. Live sessions finish, workers stop, and then the app is
+deleted. The command waits and tells you when it is done; Ctrl-C leaves the delete running.
+
+## Pilot behavior and limits
+
+| Operation | Supported behavior |
+|---|---|
+| Graceful worker retirement | Stops new admission and waits for existing sessions to end. |
+| Worker crash or network loss | Can interrupt sessions. Clients must handle disconnects and reconnect; transparent recovery is not promised. |
+| Startup from zero | Depends on the image, weights and available capacity. Arrange warm capacity when your timeout requires it. |
+| Availability and pricing | No contractual pilot availability or startup SLO is offered. Confirm the capacity policy and pricing with your pilot contact. |
+
+## Next steps
+
+<div class="cards">
+<a class="card" href="/app-json"><strong>The app.json file</strong><span>Every field the echo app uses, and what to change for your own model.</span></a>
+<a class="card" href="/clients"><strong>Connecting clients</strong><span>Open sessions from your product with session grants.</span></a>
+<a class="card" href="/weights"><strong>Weights &amp; artifacts</strong><span>Ship model files with your app.</span></a>
+<a class="card" href="/errors"><strong>Errors</strong><span>What each failure means and what to do.</span></a>
+</div>

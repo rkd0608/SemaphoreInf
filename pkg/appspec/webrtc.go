@@ -11,6 +11,8 @@ import (
 // address and port the app must advertise as its host candidate. Specs without the section
 // keep their canonical digest.
 type WebRTC struct {
+	// ICEUDPPort is the container UDP port the app binds for ICE, 1-65535. The platform
+	// supplies SEMA_WEBRTC_ADVERTISED_ADDRESS and SEMA_WEBRTC_ADVERTISED_PORT to advertise.
 	ICEUDPPort int `json:"ice_udp_port"`
 }
 

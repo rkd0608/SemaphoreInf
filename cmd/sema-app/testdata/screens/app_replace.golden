@@ -1,0 +1,12 @@
+== nocolor
+● Replacing alloc_8c1e  my-app · wr_51 · just now
+  A new worker of the same revision starts; this one drains once it is up.
+  › sema-app app status --name my-app  watch the swap
+== ascii
+* Replacing alloc_8c1e  my-app - wr_51 - just now
+  A new worker of the same revision starts; this one drains once it is up.
+  > sema-app app status --name my-app  watch the swap
+== color
+[38;5;215m●[0m [38;5;255mReplacing [0m[1malloc_8c1e[0m  [38;5;245mmy-app · wr_51 · just now[0m
+  [38;5;248mA new worker of the same revision starts; this one drains once it is up.[0m
+  [38;5;245m›[0m [38;5;255msema-app app status --name my-app[0m  [38;5;245mwatch the swap[0m

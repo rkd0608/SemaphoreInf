@@ -40,7 +40,7 @@ var appActionFlags = map[string][]string{
 	"suspend":     {"name", "org", "output"},
 	"drain":       {"name", "org", "worker", "output"},
 	"replace":     {"name", "org", "worker", "output"},
-	"delete":      {"name", "org", "wait", "output"},
+	"delete":      {"name", "org", "wait", "yes", "output"},
 }
 
 // orgActionFlags lists the flags each organization action reads (organizations.go).

@@ -35,21 +35,29 @@ func (s Spec) Digest() (string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
+// Health is the HTTP check that marks a replica ready.
 type Health struct {
-	Path            string `json:"path"`
-	StartupTimeoutS int    `json:"startup_timeout_s"`
+	// Path is the absolute URL path the platform polls on the app's port.
+	Path string `json:"path"`
+	// StartupTimeoutS is how long a new replica has to pass the check, 1-3600 seconds.
+	StartupTimeoutS int `json:"startup_timeout_s"`
 }
 
 // Warmup is an optional, synchronous app-owned POST after health succeeds and
 // before readiness. TimeoutS cannot exceed the health startup budget.
 type Warmup struct {
-	Path     string `json:"path"`
-	TimeoutS int    `json:"timeout_s"`
+	// Path is the absolute URL path the platform POSTs to once.
+	Path string `json:"path"`
+	// TimeoutS is how long warmup may take, from 1 second up to health.startup_timeout_s.
+	TimeoutS int `json:"timeout_s"`
 }
 
+// GPU is the accelerator each replica needs.
 type GPU struct {
-	Type  string `json:"type"`
-	Count int    `json:"count"`
+	// Type is the GPU type, required exactly when count is positive.
+	Type string `json:"type"`
+	// Count is GPUs per replica, 0-8.
+	Count int `json:"count"`
 }
 
 func (g GPU) Validate() error {
@@ -60,35 +68,67 @@ func (g GPU) Validate() error {
 	return nil
 }
 
+// Session limits one session's lifetime.
 type Session struct {
-	IdleTimeoutS       int  `json:"idle_timeout_s"`
-	MaxDurationS       int  `json:"max_duration_s"`
-	ResidentReconnect  bool `json:"resident_reconnect,omitempty"`
+	// IdleTimeoutS ends a session with no traffic for this long, 5-3600 seconds.
+	IdleTimeoutS int `json:"idle_timeout_s"`
+	// MaxDurationS ends a session after this long in total, 60-86400 seconds.
+	MaxDurationS int `json:"max_duration_s"`
+	// ResidentReconnect lets a client reconnect to the same session on the same replica. It
+	// requires recycle restart_after_session and a path separate from the lifecycle path.
+	ResidentReconnect bool `json:"resident_reconnect,omitempty"`
+	// PlaybackAccounting counts audio playback toward the session; it requires WebSocket
+	// resident reconnect.
 	PlaybackAccounting bool `json:"playback_accounting,omitempty"`
 }
 
+// Scaling bounds the number of replicas.
 type Scaling struct {
-	MinWarm     int `json:"min_warm"`
+	// MinWarm is how many replicas stay running with no sessions, 0 up to max_replicas.
+	MinWarm int `json:"min_warm"`
+	// MaxReplicas is the most replicas the app may run, 1-64.
 	MaxReplicas int `json:"max_replicas"`
 }
 
 type Spec struct {
-	Name               string            `json:"name"`
-	Image              string            `json:"image"`
-	Command            []string          `json:"command"`
-	Port               int               `json:"port"`
-	Path               string            `json:"path"`
-	Protocol           string            `json:"protocol"`
-	Health             Health            `json:"health"`
-	Warmup             *Warmup           `json:"warmup,omitempty"`
-	GPU                GPU               `json:"gpu"`
-	Resources          *Resources        `json:"resources,omitempty"`
-	SessionsPerReplica int               `json:"sessions_per_replica"`
-	Session            Session           `json:"session"`
-	Recycle            string            `json:"recycle"`
-	Scaling            Scaling           `json:"scaling"`
-	Env                []string          `json:"env,omitempty"`
-	Artifacts          *ArtifactManifest `json:"artifacts,omitempty"`
+	// Name is the app's name: 1-63 lowercase letters, digits or internal hyphens.
+	Name string `json:"name"`
+	// Image is the container image, pinned by digest: a reference ending in @sha256: and 64
+	// lowercase hex digits. sema-app deploy pushes the image and writes the digest here.
+	Image string `json:"image"`
+	// Command is the process to start in the container: a nonempty executable, then its
+	// arguments. No NUL bytes.
+	Command []string `json:"command"`
+	// Port is the container port the app serves on, 1-65535.
+	Port int `json:"port"`
+	// Path is the URL path sessions connect to: absolute, without traversal, query or fragment.
+	Path string `json:"path"`
+	// Protocol is how clients talk to the app: websocket, webrtc or http_stream.
+	Protocol string `json:"protocol"`
+	// Health is the readiness check the platform runs before sending sessions to a replica.
+	Health Health `json:"health"`
+	// Warmup is an optional POST the platform sends after health succeeds, before the replica
+	// is ready.
+	Warmup *Warmup `json:"warmup,omitempty"`
+	// GPU is the accelerator each replica needs. Omit it, or set count 0, for a CPU app.
+	GPU GPU `json:"gpu"`
+	// Resources optionally reserves CPU, memory and disk for each replica.
+	Resources *Resources `json:"resources,omitempty"`
+	// SessionsPerReplica is how many sessions one replica serves at once, 1-256.
+	SessionsPerReplica int `json:"sessions_per_replica"`
+	// Session sets the idle and total time limits of one session.
+	Session Session `json:"session"`
+	// Recycle is what happens to a replica after a session: reuse keeps it serving;
+	// restart_after_session restarts the container so no state carries to the next session.
+	Recycle string `json:"recycle"`
+	// Scaling bounds how many replicas run.
+	Scaling Scaling `json:"scaling"`
+	// Env is extra environment as unique KEY=value entries. Keys that look like credentials
+	// (containing TOKEN, SECRET, PASSWORD, API_KEY, APIKEY, CREDENTIAL, PRIVATE_KEY or
+	// ACCESS_KEY) are refused: supply those as org secrets at runtime.
+	Env []string `json:"env,omitempty"`
+	// Artifacts declares the files, such as weights, mounted read-only into each replica.
+	Artifacts *ArtifactManifest `json:"artifacts,omitempty"`
 	// Probe is optional; specs without it keep their canonical digest.
 	Probe *NativeProbe `json:"probe,omitempty"`
 	// WebRTC is optional; specs without it keep their canonical digest.
@@ -103,10 +143,14 @@ type Spec struct {
 // health path. The platform sends Send as one WebSocket message on the app's path and requires
 // a reply that starts with Expect. It assigns no meaning to either; both are opaque bytes.
 type NativeProbe struct {
-	Send     []byte `json:"send"`
-	Expect   []byte `json:"expect"`
-	Text     bool   `json:"text,omitempty"`
-	TimeoutS int    `json:"timeout_s"`
+	// Send is the message the platform sends, 1-4096 bytes (base64 in JSON).
+	Send []byte `json:"send"`
+	// Expect is the prefix the reply must start with, 1-4096 bytes (base64 in JSON).
+	Expect []byte `json:"expect"`
+	// Text sends the probe as a text message instead of a binary one.
+	Text bool `json:"text,omitempty"`
+	// TimeoutS is how long the platform waits for the reply, 1-60 seconds.
+	TimeoutS int `json:"timeout_s"`
 }
 
 // MaxNativeProbeBytes bounds each probe message.

@@ -1,0 +1,152 @@
+---
+layout: ../../layouts/Doc.astro
+title: Protocol v1
+heading: The runtime <em>wire protocol</em>
+lead: Agents and clients exchange JSON control frames and binary media frames. The protocol is published as JSON Schema, and every binding passes the same conformance transcripts.
+description: Protocol v1 between Semafore Runtime agents and clients - handshake, features, client and server frames, binary media frames and conformance transcripts.
+sources: ["sdk/protocol/v1/hello.schema.json", "sdk/protocol/v1/client.schema.json", "sdk/protocol/v1/server.schema.json", "sdk/protocol/conformance/README.md", "sdk/crates/semafore-protocol/src/lib.rs", "sdk/crates/semafore-protocol/src/negotiate.rs", "sdk/crates/semafore-protocol/src/binary.rs", "sdk/typescript/client/src/protocol.ts"]
+---
+import Callout from "../../components/Callout.astro";
+import CodeFile from "../../components/CodeFile.astro";
+
+The SDK clients speak this protocol for you. Read this page if you write your own client, or
+want to know exactly what crosses the wire. The schemas are the source of truth:
+
+| Schema | Describes |
+|---|---|
+| `sdk/protocol/v1/hello.schema.json` | `runtime.hello`, the first frame a client sends. |
+| `sdk/protocol/v1/client.schema.json` | Frames from a client to the runtime after `runtime.welcome`. |
+| `sdk/protocol/v1/server.schema.json` | Frames from the runtime to a client. |
+
+The current protocol version is `1.0`.
+
+## Handshake
+
+The client opens the transport and sends `runtime.hello`:
+
+| Field | Meaning |
+|---|---|
+| `versions` (required) | Supported protocol versions, for example `["1.0"]`. |
+| `required` | Features the client cannot work without. Any unsupported one refuses the session. |
+| `optional` | Features the client can use when available. |
+| `media_profiles` | Media profiles the client offers, such as `text.control` or `audio.input`. |
+
+The runtime picks the highest common version. It answers with `runtime.welcome`, or with
+`runtime.error` (`unsupported_version` or `unsupported_required_feature`) before any user input.
+The welcome carries:
+
+| Field | Meaning |
+|---|---|
+| `version` | The chosen protocol version. |
+| `features` | The negotiated features: every required one plus the supported optional ones. |
+| `limits` | Bounds the runtime enforces, such as `max_control_frame_bytes` and `max_background_tasks`. |
+| `command_window` | `id`, `expires_in_ms` and `max_commands` for retryable commands. |
+| `revision` | The agent's revision, if set. |
+| `audio_output` | The spoken-output format, when `audio.output` was negotiated. |
+| `world` | The world stream format, when `world.stream` was negotiated. |
+
+### Features
+
+| Feature | Enables |
+|---|---|
+| `text.control` | Typed turns and control frames. |
+| `task.status` | `task.status` frames for background tasks. |
+| `playback.ack` | Clients report which output chunks finished playing. |
+| `audio.input` | Microphone tracks. |
+| `audio.output` | Spoken replies as binary audio frames. |
+| `audio.opus` | Opus audio. |
+| `video.input` | Camera stills. |
+| `action.proposal` | `action.proposed` and `action.status` for [durable actions](/sdk/actions). |
+| `resident.reattach` | Reattaching to a session after a lost transport. |
+| `world.stream` | A world-model frame stream. |
+| `app.events` | Explicit `app.event` publications from the agent. |
+
+## Envelope
+
+Every frame after the handshake is a JSON object with `v`, `type` and `payload`.
+
+Client frames also carry `session_id` and `attachment_epoch`, which fences writes from older
+transport attachments. A retryable command adds a `command_id` and the `command_window` it
+belongs to; a repeat with the same body returns the original outcome.
+
+Server frames carry `session_id`, `attachment_epoch` and `server_seq`, which increases for every
+reliable server event in the session. `reply_to` names the `command_id` an event answers.
+
+## Client frames
+
+| `type` | Payload |
+|---|---|
+| `observation.submit` | `track_id`, `track_seq`, `captured_at` and `data`: `{"kind": "text", "text"}` (a user turn) or `{"kind": "json", "value"}` (a structured sample). |
+| `interaction.interrupt` | `generation`: the output generation to interrupt. |
+| `task.cancel` | `task_id`. |
+| `runtime.replay` | `after_server_seq`: replay reliable events after this sequence. |
+| `playback.ack` | `output_id`, `generation`, `chunk_start_seq`, `chunk_end_seq`: chunks that finished playing. Ranges advance the played prefix contiguously. |
+| `track.open` | `track_id`, `binary_id`, `codec`, and for audio `sample_rate` and `channels`. |
+| `track.close` | `track_id`. |
+| `action.decide` | `token`: a decision your backend signed. |
+| `world.action` | `action_seq` (increasing) and `value`. |
+| `world.control` | `op`: `reset` (with optional `prompt` and `seed`), `pause` or `resume`. |
+
+## Server frames
+
+| `type` | Payload |
+|---|---|
+| `runtime.welcome` | See [Handshake](#handshake). |
+| `command.ack` | `command_id`, `duplicate`, `result`. |
+| `output.delta` | `output_id`, `generation`, `chunk_seq`, `context_version`, `text`. |
+| `output.completed` | `output_id`, `generation`, `context_version`, `last_chunk_seq`. |
+| `output.invalidated` | `generation`, `next_generation`, `reason`, `last_sent_chunk_seq`, `last_played_chunk_seq`. |
+| `task.status` | `task_id`, `name`, `state`, `deps`, `origin_generation`, `reason`. |
+| `observation.gap` | `track_id`, `from_seq`, `to_seq`, `reason` (`missing`, `overload`, `node_removed`). |
+| `input.speech` | `track_id`, `state` (`started`, `ended`), `start_us`, `end_us`. |
+| `action.proposed` | `action_id`, `proposal_id`, `name`, `arguments`, `argument_digest`, `policy`, `schema_version`, `generation`, `expires_at_ms`. |
+| `action.status` | `action_id`, `proposal_id`, `state`, `reason`, `result`, `revoke_requested`. |
+| `app.event` | `topic`, `data`, `context_version`, `generation`. |
+| `world.status` | `episode`, `state` (`running`, `paused`, `failed`, `closed`), `reason`. |
+| `runtime.snapshot` | `context_version`, `output_generation`, `tasks`, `actions`, `through_server_seq`. |
+| `runtime.error` | `code`, `message`, `retry`. |
+
+An output is invalidated with one of the reasons `user_interrupt`, `superseded`, `barge_in` or
+`detached`. No `output.delta` for a closed generation is sent after its `output.invalidated`.
+
+Task states are `queued`, `running`, `completed`, `accepted`, `obsolete`, `expired`, `failed`,
+`cancelling` and `cancelled`.
+
+### Runtime errors
+
+`runtime.error` has a stable `code` and a `retry` scope: `same_command`, `after_reattach`,
+`new_session`, `read_status` or `none`.
+
+| Codes |
+|---|
+| `unsupported_version`, `unsupported_required_feature`, `invalid_frame`, `frame_too_large`, `wrong_session`, `stale_attachment` |
+| `command_window_required`, `command_expired`, `command_conflict`, `command_window_full`, `unknown_task`, `replay_unavailable`, `control_overflow` |
+| `internal`, `model_failed`, `invalid_playback_ack`, `invalid_track`, `invalid_decision`, `invalid_world_command` |
+
+## Binary media frames
+
+Media travels as binary WebSocket frames. Every header is big-endian, and its first byte is the
+kind:
+
+| Kind | Frame | Header |
+|---|---|---|
+| `1` | Input audio (`audio.input`) | 8 bytes: kind, a reserved `0`, `binary_id` from `track.open` (2 bytes), track sequence number from 1 (4 bytes). |
+| `2` | Output audio (`audio.output`) | 24 bytes: kind, flags (bit 0 marks the last frame of a chunk), `binary_id` from the welcome's `audio_output`, frame sequence number, output generation (8 bytes), and the `chunk_seq` of the `output.delta` this audio speaks (8 bytes). |
+| `3` | Camera still (`video.input`) | 16 bytes: kind, a reserved `0`, `binary_id`, track sequence number, then the capture time in milliseconds on the client's clock (8 bytes). |
+| `4` | World frame (`world.stream`) | 36 bytes: kind, a reserved `0`, `binary_id` from the welcome's `world`, episode, frame sequence number within the episode, the `action_seq` of the newest action it reflects, and model time in milliseconds (8 bytes each). |
+
+Because an output audio header names its generation and chunk, a client can match audio to text.
+Audio codecs are `pcm_s16le` and `opus`. Image codecs are `jpeg`, `png` and `webp`; world frames
+may also be `rgb24`.
+
+## Conformance transcripts
+
+`sdk/protocol/conformance` holds language-neutral scripts for the runtime. Each step is a timed
+event (a client frame, a model chunk, a task finishing) with the wire `type`s the runtime must
+send. Every run also checks the global invariants: no `output.delta` for a closed generation,
+and a gap-free `server_seq`. Rust, Python and TypeScript bindings all pass the same files.
+
+<CodeFile path="sdk/protocol/conformance/interrupt-during-output.json" />
+
+Run them against the kernel with `semafore conformance sdk/protocol/conformance` (Python) or
+`runConformance(directory)` (TypeScript).

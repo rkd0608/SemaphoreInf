@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"github.com/semaphoreinf/platform/pkg/appauth"
 )
 
@@ -46,10 +47,17 @@ func runCLIAuth(args []string) error {
 			sessions.id, flagsArgs = flagsArgs[0], flagsArgs[1:]
 		}
 	}
-	flags := flag.NewFlagSet("sema-app "+action, flag.ContinueOnError)
+	name := "sema-app auth " + action
+	switch action {
+	case "whoami":
+		name = "sema-app whoami"
+	case "sessions":
+		name = "sema-app auth sessions [revoke ID]"
+	}
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	origin := flags.String("origin", "", "hosted HTTPS origin (defaults to SEMA_API_URL, then the remembered origin)")
 	orgChoice := flags.String("org", "", "login: the organization to use by default (default: your only one, or your previous choice)")
-	device := flags.String("device", "", "login: a label for this session in `auth sessions` (default: this CLI's OS/architecture)")
+	device := flags.String("device", "", "login: a label for this session in sema-app auth sessions (default: this CLI's OS/architecture)")
 	others := flags.Bool("others", false, "sessions revoke: end every session except this one")
 	jsonOutput := jsonOutputFlag(flags)
 	scopeFlagHelp(flags, authActionFlags[action])
@@ -136,6 +144,10 @@ func executeCLIAuth(ctx context.Context, action, origin string, client *http.Cli
 		if jsonOutput {
 			return json.NewEncoder(stdout).Encode(map[string]string{"origin": origin, "status": "signed_in"})
 		}
+		if m := writerMode(stdout); m.Interactive {
+			_, err = fmt.Fprintln(stdout, m.Glyph(term.GlyphDone)+" "+m.Paint(term.ToneText, "Signed in to ")+m.Bold(hostOf(origin))+"\n"+m.Next("sema-app init my-app", "start here"))
+			return err
+		}
 		_, err = fmt.Fprintln(stdout, "Signed in to", origin)
 		return err
 	case "logout":
@@ -149,6 +161,11 @@ func executeCLIAuth(ctx context.Context, action, origin string, client *http.Cli
 		}
 		if jsonOutput {
 			return json.NewEncoder(stdout).Encode(map[string]string{"origin": origin, "status": "signed_out"})
+		}
+		if m := writerMode(stdout); m.Interactive {
+			_, err = fmt.Fprintln(stdout, m.Glyph(term.GlyphDone)+" "+m.Paint(term.ToneText, "Signed out of ")+m.Bold(hostOf(origin))+"  "+
+				m.Paint(term.ToneDim, m.Text("· this device's session ended"))+"\n"+m.Next("sema-app auth login", "sign back in"))
+			return err
 		}
 		_, err = fmt.Fprintln(stdout, "Signed out of", origin)
 		return err
@@ -170,6 +187,10 @@ func executeCLIAuth(ctx context.Context, action, origin string, client *http.Cli
 		}
 		identity.Origin = origin
 		identity.Org = defaultOrg("", os.Getenv("SEMA_ORG"), origin, currentCLIContext())
+		if m := writerMode(stdout); m.Interactive && !jsonOutput {
+			_, err := fmt.Fprintln(stdout, whoamiCard(m, origin, identity.Email, identity.Subject, identity.Org))
+			return err
+		}
 		return json.NewEncoder(stdout).Encode(identity)
 	default:
 		return errors.New("unknown CLI authentication action")
@@ -198,11 +219,19 @@ func consoleCLILogin(ctx context.Context, origin string, client *http.Client, op
 	ctx, cancel := context.WithDeadline(ctx, grant.ExpiresAt.Add(time.Minute))
 	defer cancel()
 	// Terminal notes: a failed write must not stop the sign-in.
-	_, _ = fmt.Fprintf(stderr, "To sign in, open %s and confirm the code %s\n", page, grant.UserCode)
-	if err := openBrowser(ctx, grant.VerificationURIComplete); err != nil {
-		_, _ = fmt.Fprintln(stderr, "(Could not open a browser here: open the page on any device where you can sign in.)")
+	m := writerMode(stderr)
+	opened := openBrowser(ctx, grant.VerificationURIComplete) == nil
+	if m.Interactive {
+		printLoginPrompt(m, stderr, page, grant.UserCode, opened)
+		waiting := m.Spin(stderr, "waiting for approval · Ctrl-C to cancel")
+		defer waiting.Stop("")
+	} else {
+		_, _ = fmt.Fprintf(stderr, "To sign in, open %s and confirm the code %s\n", page, grant.UserCode)
+		if !opened {
+			_, _ = fmt.Fprintln(stderr, "(Could not open a browser here: open the page on any device where you can sign in.)")
+		}
+		_, _ = fmt.Fprintln(stderr, "Waiting for approval in the console…")
 	}
-	_, _ = fmt.Fprintln(stderr, "Waiting for approval in the console…")
 	interval := time.Duration(grant.IntervalSeconds) * time.Second
 	for {
 		if err := devicePollWait(ctx, interval); err != nil {
@@ -318,7 +347,8 @@ func authRequest(ctx context.Context, client *http.Client, method, endpoint, tok
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return cliHTTPError{api: "hosted authentication API", status: resp.StatusCode, reason: apiErrorReason(resp.Body)}
+		reason, code := apiErrorDetail(resp.Body)
+		return cliHTTPError{api: "hosted authentication API", status: resp.StatusCode, reason: reason, code: code}
 	}
 	if data != nil {
 		envelope := struct {

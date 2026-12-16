@@ -2,11 +2,13 @@ package appdir
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/diagnostics"
 )
 
@@ -21,7 +23,7 @@ const orgAppStatusColumns = `g.app,g.version,g.spec_sha256,g.state,s.active_revi
             ELSE 'serving' END,
        counts.held,counts.ready,counts.starting,
        CASE WHEN g.state='active' AND s.admission_mode='open' THEN counts.free_slots ELSE 0 END,
-       COALESCE(g.app_id,'')`
+       COALESCE(g.app_id,''),g.spec`
 
 const replicaIngressReady = "(r.ingress_identity IS NULL OR r.gateway_path_generation=r.generation)"
 
@@ -53,11 +55,32 @@ func (a *OrgAppStatus) scanFields() []any {
 	return []any{
 		&a.App, &a.Version, &a.SpecSHA256, &a.State, &a.ActiveRevision, &a.DesiredRevision, &a.AdmissionMode,
 		&a.TrafficPhase, &a.OpenSessions, &a.ReadyReplicas, &a.StartingReplicas, &a.AvailableSlots, &a.AppID,
+		&a.activeSpec,
 	}
 }
 
+// setSessionPath fills the fields derived from the scanned row: the session path and the
+// summary of the serving spec.
 func (a *OrgAppStatus) setSessionPath() {
 	a.SessionPath = "/v1/apps/" + url.PathEscape(a.App) + "/sessions"
+	a.Spec = summarizeSpec(a.activeSpec)
+	a.activeSpec = nil
+}
+
+// summarizeSpec reads the serving settings people check on a status screen from the stored
+// spec. A spec that does not decode yields no summary rather than zeros.
+func summarizeSpec(raw []byte) *AppSpecSummary {
+	if len(raw) == 0 {
+		return nil
+	}
+	var spec appspec.Spec
+	if json.Unmarshal(raw, &spec) != nil {
+		return nil
+	}
+	return &AppSpecSummary{
+		Protocol: spec.Protocol, Recycle: spec.Recycle, SessionsPerReplica: spec.SessionsPerReplica,
+		MinWarm: spec.Scaling.MinWarm, MaxReplicas: spec.Scaling.MaxReplicas, GPU: spec.GPU,
+	}
 }
 
 func readOrgApp(ctx context.Context, tx pgx.Tx, org, app string) (OrgApp, error) {

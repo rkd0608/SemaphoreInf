@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"runtime"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -125,6 +126,10 @@ func executeCLISessions(ctx context.Context, origin string, client *http.Client,
 	}
 	if jsonOutput {
 		return json.NewEncoder(stdout).Encode(map[string]any{"origin": origin, "sessions": sessions})
+	}
+	if m := writerMode(stdout); m.Interactive {
+		_, err := fmt.Fprintln(stdout, strings.Join(sessionsScreen(m, origin, sessions, time.Now()), "\n"))
+		return err
 	}
 	table := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	// The table buffers; Flush reports any write failure.

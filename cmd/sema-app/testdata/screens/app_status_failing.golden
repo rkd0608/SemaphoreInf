@@ -1,0 +1,54 @@
+== nocolor
+■ my-app  ● serving
+
+  Workers     2 ready · min warm 1 · max 4
+  Slots       ▱▱  0 of 2 free · 0 in use
+  Sessions    1 open
+  Hardware    L40S × 1
+  Recycle     reuse · 2 sessions per worker · websocket
+  Rollout     active rev_13a9f0c2 = desired
+  Image       sha256:9f2c1b7e4d3a…
+  Endpoint    /v1/orgs/org_3f9a/apps/my-app/session
+  Blocked     no provider offers L40S in this region · since 17:50
+
+  WORKER     PHASE                            SESSIONS   UP   REVISION
+  rep_02ff   starting · application startup   0/2        –    rev_14
+
+  ! rep_01aa failed 4 min ago: health check returned 503
+  › sema-app app diagnostics --name my-app  1 recent failure
+== ascii
+# my-app  * serving
+
+  Workers     2 ready - min warm 1 - max 4
+  Slots       --  0 of 2 free - 0 in use
+  Sessions    1 open
+  Hardware    L40S x 1
+  Recycle     reuse - 2 sessions per worker - websocket
+  Rollout     active rev_13a9f0c2 = desired
+  Image       sha256:9f2c1b7e4d3a...
+  Endpoint    /v1/orgs/org_3f9a/apps/my-app/session
+  Blocked     no provider offers L40S in this region - since 17:50
+
+  WORKER     PHASE                            SESSIONS   UP   REVISION
+  rep_02ff   starting - application startup   0/2        -    rev_14
+
+  ! rep_01aa failed 4 min ago: health check returned 503
+  > sema-app app diagnostics --name my-app  1 recent failure
+== color
+[38;5;215m■[0m [1mmy-app[0m  [38;5;72m● serving[0m
+
+  [38;5;245mWorkers[0m     [38;5;255m2 ready[0m[38;5;245m · min warm 1 · max 4[0m
+  [38;5;245mSlots[0m       [38;5;245m▱▱[0m  [38;5;255m0 of 2 free[0m[38;5;245m · 0 in use[0m
+  [38;5;245mSessions[0m    [38;5;255m1 open[0m
+  [38;5;245mHardware[0m    [38;5;255mL40S × 1[0m
+  [38;5;245mRecycle[0m     [38;5;255mreuse[0m[38;5;245m · 2 sessions per worker · websocket[0m
+  [38;5;245mRollout[0m     [38;5;255mactive rev_13a9f0c2[38;5;245m = desired[0m[0m
+  [38;5;245mImage[0m       [38;5;255msha256:9f2c1b7e4d3a…[0m
+  [38;5;245mEndpoint[0m    [38;5;255m/v1/orgs/org_3f9a/apps/my-app/session[0m
+  [38;5;245mBlocked[0m     [38;5;210mno provider offers L40S in this region[0m[38;5;245m · since 17:50[0m
+
+  [38;5;245mWORKER[0m     [38;5;245mPHASE[0m                            [38;5;245mSESSIONS[0m   [38;5;245mUP[0m   [38;5;245mREVISION[0m
+  [38;5;255mrep_02ff[0m   [38;5;215mstarting · application startup[0m   [38;5;255m0/2[0m        [38;5;255m–[0m    [38;5;255mrev_14[0m
+
+  [38;5;215m![0m [38;5;255mrep_01aa failed 4 min ago: health check returned 503[0m
+  [38;5;245m›[0m [38;5;255msema-app app diagnostics --name my-app[0m  [38;5;245m1 recent failure[0m

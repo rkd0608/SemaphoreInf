@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"io"
 	"net/http"
 	"net/url"
@@ -242,9 +243,14 @@ func runRemoteDeploy(parent context.Context, plan deployPlan, base string, newBu
 	if err := save(); err != nil {
 		return err
 	}
-	say(out, "Remote deployment: %s", op.ID)
-	say(out, "Receipt: %s", path)
-	say(out, "Resume: sema-app deploy-operation wait --org %s --app %s --operation %s", plan.org, plan.name, op.ID)
+	resume := fmt.Sprintf("sema-app deploy-operation wait --org %s --app %s --operation %s", plan.org, plan.name, op.ID)
+	if m := writerMode(out); m.Interactive {
+		_ = term.Println(out, strings.Join(remoteStartedLines(m, plan.name, op.ID, path, resume), "\n"))
+	} else {
+		say(out, "Remote deployment: %s", op.ID)
+		say(out, "Receipt: %s", path)
+		say(out, "Resume: %s", resume)
+	}
 	if op.State == "running" && op.Reason == "awaiting_source" {
 		var upload appdir.BuildSourceUpload
 		err := api.call(ctx, http.MethodPost, "/"+op.ID+"/source-upload", appdir.BuildSourceUploadRequest{ArchiveSHA256: archiveDigest, ArchiveBytes: size}, "", &upload)
@@ -281,6 +287,7 @@ func waitRemoteDeploy(ctx context.Context, api remoteDeployClient, id string, po
 			err = fmt.Errorf("stopped waiting; deployment %s continues on the server: %w", id, ctx.Err())
 		}
 	}()
+	m := writerMode(out)
 	after := int64(-1)
 	previous := ""
 	preparationPrevious := ""
@@ -302,7 +309,10 @@ func waitRemoteDeploy(ctx context.Context, api remoteDeployClient, id string, po
 		}
 		if op.PreparationReason != "" {
 			state := fmt.Sprintf("Weight preparation: %s (attempt %d of 3)", op.PreparationReason, op.PreparationAttempts)
-			if state != preparationPrevious {
+			if state != preparationPrevious && m.Interactive {
+				_ = term.Println(out, m.Render(term.Step{Glyph: term.GlyphWarn, Label: "Weights", Detail: fmt.Sprintf("%s · attempt %d of 3", op.PreparationReason, op.PreparationAttempts)}))
+				preparationPrevious = state
+			} else if state != preparationPrevious {
 				say(out, "  %s", state)
 				preparationPrevious = state
 			}
@@ -314,6 +324,10 @@ func waitRemoteDeploy(ctx context.Context, api remoteDeployClient, id string, po
 				var refused cliHTTPError
 				if errors.As(err, &refused) && refused.status == http.StatusForbidden {
 					canReadLogs = false
+					if m.Interactive {
+						_ = term.Println(out, "  "+m.Paint(term.ToneMuted, "Build logs need logs:read; following the deployment's state instead."))
+						break
+					}
 					say(out, "Build logs require logs:read; following deployment status.")
 					break
 				}
@@ -323,16 +337,36 @@ func waitRemoteDeploy(ctx context.Context, api remoteDeployClient, id string, po
 				if log.Sequence != after+1 {
 					return errors.New("build log sequence differs from its replay cursor")
 				}
-				printBuildLog(out, log.Content)
+				if m.Interactive {
+					printBuildLog(dimWriter{m: m, out: out}, log.Content)
+				} else {
+					printBuildLog(out, log.Content)
+				}
 				after = log.Sequence
 			}
 			if len(logs) < 16 {
 				break
 			}
 		}
-		if op.Reason != previous {
+		if op.Reason != previous && m.Interactive {
+			glyph := term.GlyphActive
+			if op.State == "succeeded" {
+				glyph = term.GlyphDone
+			} else if op.State != "running" {
+				glyph = term.GlyphFail
+			}
+			_ = term.Println(out, m.Render(term.Step{Glyph: glyph, Label: op.State, Detail: strings.ReplaceAll(op.Reason, "_", " ")}))
+			previous = op.Reason
+		} else if op.Reason != previous {
 			say(out, "Deployment %s: %s (%s)", id, op.State, op.Reason)
 			previous = op.Reason
+		}
+		if op.State == "succeeded" && m.Interactive {
+			_ = term.Println(out, strings.Join([]string{"",
+				"  " + m.Glyph(term.GlyphDone) + " " + m.Paint(term.ToneText, "Live ") + m.Bold(api.app) + "  " + m.Paint(term.ToneDim, m.Text(op.RevisionID+" · "+shortImage(m, op.Image))),
+				m.Next("sema-app connect --org "+api.org+" --app "+api.app, "try it"),
+			}, "\n"))
+			return nil
 		}
 		if op.State == "succeeded" {
 			say(out, "Live revision: %s; image: %s", op.RevisionID, op.Image)
@@ -408,12 +442,21 @@ func runDeployOperation(action string, args []string, out io.Writer) error {
 		if err := api.call(ctx, http.MethodGet, "?key="+url.QueryEscape(*key), nil, "", &op); err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(op)
+		return printOperation(out, op)
 	}
 	if action == "logs" {
 		var logs []appdir.BuildLog
 		if err := api.call(ctx, http.MethodGet, fmt.Sprintf("/%s/logs?after=%d", url.PathEscape(*id), *after), nil, "", &logs); err != nil {
 			return err
+		}
+		if m := writerMode(out); m.Interactive {
+			for _, log := range logs {
+				printBuildLog(out, log.Content)
+			}
+			if len(logs) > 0 {
+				_ = term.Println(out, "\n"+m.Next(fmt.Sprintf("sema-app deploy-operation logs --app %s --operation %s --after %d", *app, *id, logs[len(logs)-1].Sequence), "read the next page"))
+			}
+			return nil
 		}
 		return json.NewEncoder(out).Encode(logs)
 	}
@@ -426,5 +469,72 @@ func runDeployOperation(action string, args []string, out io.Writer) error {
 	if err := api.call(ctx, method, path, nil, "", &op); err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(op)
+	return printOperation(out, op)
+}
+
+// printOperation is one durable remote deployment: a card at a terminal, JSON otherwise.
+func printOperation(out io.Writer, op appdir.OrgManagedDeployment) error {
+	m := writerMode(out)
+	if !m.Interactive {
+		return json.NewEncoder(out).Encode(op)
+	}
+	_, err := fmt.Fprintln(out, strings.Join(operationLines(m, op, time.Now()), "\n"))
+	return err
+}
+
+func operationLines(m term.Mode, op appdir.OrgManagedDeployment, now time.Time) []string {
+	tone := term.ToneAmber
+	switch op.State {
+	case "succeeded":
+		tone = term.ToneGreen
+	case "failed", "cancelled":
+		tone = term.ToneError
+	}
+	fields := []term.Field{
+		{Label: "State", Value: m.Paint(tone, m.State(term.ToneNone, op.State, op.State == "running")) + m.Paint(term.ToneMuted, "  "+strings.ReplaceAll(op.Reason, "_", " "))},
+	}
+	add := func(label, value string) {
+		if value != "" {
+			fields = append(fields, term.Field{Label: label, Value: m.Paint(term.ToneMuted, value)})
+		}
+	}
+	add("Build", strings.TrimSpace(op.BuildState+" "+op.BuildJobID))
+	add("Image", shortImage(m, op.Image))
+	add("Revision", op.RevisionID)
+	if op.PreparationReason != "" {
+		add("Weights", fmt.Sprintf("%s · attempt %d of 3", op.PreparationReason, op.PreparationAttempts))
+	}
+	add("Started", ago(op.CreatedAt, now))
+	if op.State == "running" && !op.Deadline.IsZero() {
+		add("Deadline", until(op.Deadline, now))
+	}
+	lines := append([]string{m.Header("deploy-operation", op.App+m.Text(" · "+op.ID)), ""}, m.RenderCard(fields)...)
+	if op.State == "running" {
+		lines = append(lines, "", m.Next("sema-app deploy-operation wait --app "+op.App+" --operation "+op.ID, "follow it"))
+	}
+	return lines
+}
+
+// dimWriter shows streamed build output quietly beneath the deployment's own lines.
+type dimWriter struct {
+	m   term.Mode
+	out io.Writer
+}
+
+func (w dimWriter) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(w.out, w.m.Paint(term.ToneDim, string(p))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// remoteStartedLines names the durable operation and how to resume watching it.
+func remoteStartedLines(m term.Mode, app, id, receipt, resume string) []string {
+	return append(append([]string{m.Header("deploy", app+m.Text(" · remote build")), ""},
+		m.RenderCard([]term.Field{
+			{Label: "Operation", Value: m.Paint(term.ToneText, id)},
+			{Label: "Receipt", Value: m.Paint(term.ToneMuted, receipt)},
+		})...),
+		"  "+m.Paint(term.ToneDim, "Ctrl-C stops watching; the deployment continues. To watch again:"),
+		m.Next(resume, ""), "")
 }

@@ -1,0 +1,16 @@
+---
+// One command's flags as the CLI's --help lists them.
+const { flags } = Astro.props;
+---
+<table>
+  <thead><tr><th>Flag</th><th>Value</th><th>What it does</th></tr></thead>
+  <tbody>
+    {flags.map((f) => (
+      <tr>
+        <td><code>--{f.name}</code></td>
+        <td>{f.type && <code>{f.type}</code>}</td>
+        <td>{f.usage}{f.default && <> Default: <code>{f.default}</code>.</>}</td>
+      </tr>
+    ))}
+  </tbody>
+</table>

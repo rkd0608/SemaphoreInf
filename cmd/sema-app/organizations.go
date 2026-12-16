@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"github.com/semaphoreinf/platform/pkg/appauth"
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
@@ -165,7 +166,7 @@ func runOrganizationClient(command string, args []string) error {
 			return usageError("--app and --name are required")
 		}
 		const maxValue = 16 << 10
-		value, err := io.ReadAll(io.LimitReader(os.Stdin, maxValue+1))
+		value, err := readSecretValue(*name, maxValue)
 		if err != nil {
 			return err
 		}
@@ -242,7 +243,7 @@ func runOrganizationClient(command string, args []string) error {
 	}
 	if err := callOrganizationAPI(method, base, path, token, body, orgAPIOptions{
 		json: *output, deploymentStatus: command == "deployment" && verb == "status",
-		sessionEndWait: sessionEndWait, idempotencyKey: *idempotencyKey,
+		sessionEndWait: sessionEndWait, idempotencyKey: *idempotencyKey, screen: command + " " + verb,
 		link: func(reply []byte) string { return consoleLink(base, command, verb, *org, *app, reply) },
 	}, osCLICredentials{}); err != nil {
 		return err
@@ -267,6 +268,8 @@ type orgAPIOptions struct {
 	link           func(reply []byte) string
 	sessionEndWait time.Duration
 	idempotencyKey string
+	// screen names how a terminal shows the reply (screens.go); empty prints the JSON.
+	screen string
 }
 
 func callOrganizationAPI(method, base, path, token string, body any, opts orgAPIOptions, credentials cliCredentialStore) error {
@@ -315,7 +318,11 @@ func callOrganizationAPI(method, base, path, token string, body any, opts orgAPI
 		if opts.link != nil {
 			data = withConsoleLink(data, opts.link(data), opts.json, os.Stderr)
 		}
-		if err := printCLIResult(data); err != nil {
+		screen := opts.screen
+		if opts.json {
+			screen = ""
+		}
+		if err := printReply(os.Stdout, screen, data); err != nil {
 			return err
 		}
 		if opts.deploymentStatus {
@@ -417,4 +424,14 @@ func localOrganizationHTTPClient(base string) (*http.Client, error) {
 			return http.ErrUseLastResponse
 		},
 	}, nil
+}
+
+// readSecretValue reads the secret from stdin: as typed with echo off when stdin is a
+// terminal, otherwise exactly the bytes piped in, as before.
+func readSecretValue(name string, limit int) ([]byte, error) {
+	if term.IsTerminal(os.Stdin) {
+		value, err := term.ReadHidden(os.Stdin, os.Stderr, "Value for "+name+" (hidden; or pipe it in): ", limit)
+		return []byte(value), err
+	}
+	return io.ReadAll(io.LimitReader(os.Stdin, int64(limit)+1))
 }

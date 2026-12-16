@@ -1,0 +1,128 @@
+---
+layout: ../../layouts/Doc.astro
+title: Browser client
+heading: Talk to an agent from the <em>browser</em>
+lead: "@semafore-inc/client connects a browser or Node to any Semafore agent, Python or TypeScript: typed turns, microphone audio, spoken replies, camera stills, world streams and WebRTC."
+description: Connect a browser or Node client to a Semafore agent over WebSocket or WebRTC, directly or through the Semafore gateway.
+sources: ["sdk/typescript/client/README.md", "sdk/typescript/client/package.json", "sdk/typescript/client/src/index.ts", "sdk/typescript/client/src/connection.ts", "sdk/typescript/client/src/webrtc.ts", "sdk/typescript/client/src/hosted.ts", "sdk/typescript/client/src/player.ts", "sdk/typescript/client/src/microphone.ts"]
+---
+import Callout from "../../components/Callout.astro";
+import CodeFile from "../../components/CodeFile.astro";
+
+## Install
+
+```bash
+npm install @semafore-inc/client
+```
+
+It runs in browsers and in Node 22.18 or newer, using the global `WebSocket`.
+
+## Connect and send a turn
+
+<CodeFile path="sdk/typescript/client/README.md" lines="9-14" lang="ts" title="Connect, send a typed turn, read the reply" />
+
+`connectAgent(url, options)` opens the socket, sends `runtime.hello` and waits for
+`runtime.welcome`. It resolves to an `AgentConnection`, or throws `RuntimeRefused` if the
+runtime refused the session (for example, a required feature it does not support).
+
+| Option | Meaning |
+|---|---|
+| `required` | Features the session must have. The runtime refuses the session otherwise. |
+| `optional` | Features to use when the runtime offers them. |
+| `grant` | A session grant from your backend, for agents hosted on Semafore. |
+| `timeoutMs` | How long to wait for the socket and the welcome. Default 10 000. |
+
+Feature names are in the `Feature` constant, for example `Feature.audioInput` (`audio.input`).
+The full list is on the [Protocol v1](/sdk/protocol#features) page. `conn.has(feature)` tells
+you whether one was negotiated.
+
+## Reading frames
+
+An `AgentConnection` is an async iterable of frames. `conn.reply()` collects `output.delta`
+text until the output completes or is invalidated; `conn.recv()` returns one frame at a time.
+
+```ts
+for await (const frame of conn) {
+  if (frame.type === "output.delta") show(frame.payload.text);
+}
+```
+
+The commands you can send:
+
+| Method | Sends |
+|---|---|
+| `sendText(text)` | A user turn. |
+| `sendJson(value, track)` | A structured observation on a track. |
+| `interrupt()` | Interrupts the current output generation. |
+| `cancelTask(taskId)` | Cancels a running task. |
+| `replay(afterServerSeq)` | Asks for the events after a sequence number. |
+| `decide(token)` | Relays a signed decision for a [durable action](/sdk/actions). |
+| `worldAction(value)`, `worldReset()`, `worldPause()`, `worldResume()` | Steer a world stream. |
+| `openAudio(trackId)`, `openCamera(trackId, codec)` | Open input media tracks. |
+| `close()` | Closes the connection. |
+
+## Microphone and spoken replies
+
+`Microphone.open(conn)` captures the microphone and streams it on an audio track. `ReplyPlayer`
+plays spoken replies and, when `playback.ack` was negotiated, tells the runtime which chunks
+were actually heard. After an interrupt the runtime keeps only what was played.
+
+The package's own example (from `src/index.ts`):
+
+```ts
+import { connectAgent, Microphone, ReplyPlayer, webAudioSink } from "@semafore-inc/client";
+
+const conn = await connectAgent(url, { optional: ["audio.input", "audio.output", "playback.ack"] });
+const mic = await Microphone.open(conn);
+const player = ReplyPlayer.for(conn, webAudioSink(mic.context));
+setInterval(() => player.tick(), 50);
+for await (const frame of conn) {
+  player.handle(frame);
+  if (frame.type === "output.delta") show(frame.payload.text);
+}
+```
+
+`Microphone.open(conn, { onEnded, signal })` reports an unexpected device loss once through
+`onEnded`. Calling `close()` or aborting the signal releases capture without calling it.
+
+`Camera.open(conn)` sends camera stills on a `video.input` track, and `WorldView` draws a
+`world.stream` onto a canvas.
+
+## WebRTC
+
+`connectAgentWebRtc(url, { microphone })` attaches over WebRTC: the protocol runs on a data
+channel, and the microphone and spoken replies travel as Opus RTP. The connection's
+`remoteAudio` is a `MediaStream` you play in an `<audio>` element.
+
+## Agents hosted on Semafore
+
+For an agent hosted on Semafore, your backend mints a session grant with a service key that has
+the `sessions:mint` scope, and hands it to the browser. See
+[Session grants](/sessions).
+
+- **WebSocket.** Pass it as `connectAgent(url, { grant })`. Browsers cannot set headers on a
+  WebSocket, so it travels as the reserved `sema-grant.<grant>` subprotocol. The gateway removes
+  it before your agent sees the request.
+- **WebRTC.** Call `connectHostedWebRtc({ gateway, app, grant, microphone })`. It admits the
+  session through the gateway, uses the platform's TURN relay and keeps a resume grant. After a
+  lost network, `resumeHostedWebRtc(conn)` reattaches the same session and asks for the events
+  it missed.
+
+If the platform refuses an admission or resume, these functions throw `AdmissionRefused` with
+the HTTP `status`, a `code` such as `overloaded` or `capacity_*` when the platform gave one,
+and `retryAfterSeconds`. `stateLost` is true for HTTP 410: start a new session instead of
+resuming. See [Capacity & 503s](/capacity).
+
+<Callout kind="warn">
+A session grant is a credential. The client refuses to send one over plain `ws://` except to a
+loopback address, and the gateway origin must be `https://` (or `http://` on a numeric loopback
+address).
+</Callout>
+
+## Receive limits
+
+Ordinary event and audio receives are bounded to 128 queued frames and 4 MiB of wire bytes,
+with a 1 MiB per-frame bound and at most 128 pending `recv()` calls. Overflow closes the
+connection with code 1009 and rejects reads with `ReceiveOverflowError`; it never silently drops
+a reliable event. Recover from the last sequence your application processed, or reattach.
+World frames keep only the latest frame.

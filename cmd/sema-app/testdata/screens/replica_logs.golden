@@ -1,0 +1,24 @@
+== nocolor
+■ logs last output per worker
+
+  rep_8c1e  ready  2 min ago
+    loading model
+    listening on :8080
+
+  › sema-app app logs --follow  stream new output as it is written
+== ascii
+# logs last output per worker
+
+  rep_8c1e  ready  2 min ago
+    loading model
+    listening on :8080
+
+  > sema-app app logs --follow  stream new output as it is written
+== color
+[38;5;215m■[0m [1mlogs[0m [38;5;248mlast output per worker[0m
+
+  [38;5;72mrep_8c1e[0m  [38;5;248mready[0m  [38;5;245m2 min ago[0m
+    loading model
+    listening on :8080
+
+  [38;5;245m›[0m [38;5;255msema-app app logs --follow[0m  [38;5;245mstream new output as it is written[0m

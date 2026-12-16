@@ -1,0 +1,43 @@
+---
+import Doc from "../layouts/Doc.astro";
+import cli from "../generated/cli.json";
+import { anchor } from "../lib/reference";
+import FlagTable from "../components/FlagTable.astro";
+
+const headings = cli.map((c) => ({ depth: 2, slug: c.name, text: c.name }));
+---
+<Doc
+  title="sema-app CLI"
+  heading="The <em>sema-app</em> CLI"
+  lead="Every customer command, action and flag, generated from the CLI's own --help. Run any of them with --help for the same text in your terminal."
+  description="Reference for every sema-app command, action and flag."
+  sources={["cmd/sema-app/cli.go", "cmd/sema-app/docs_gen_test.go"]}
+  headings={headings}
+>
+  <h2 id="conventions">Conventions</h2>
+  <p>
+    Inside a project folder (one with <code>app.json</code>), commands know which app you mean. Add <code>--output json</code>
+    where a command offers it to get machine-readable output; at a terminal, results are drawn as tables and cards, and when
+    output is piped the CLI prints plain text or JSON. Exit codes are listed under <a href="/errors#exit-codes">Errors</a>.
+  </p>
+  <p>
+    <code>SEMA_API_URL</code> picks the hosted origin and <code>SEMA_API_KEY</code> signs in with a service key instead of
+    <code>sema-app auth login</code>. <code>NO_COLOR</code> turns colour off.
+  </p>
+  {cli.map((command) => (
+    <section>
+      <h2 id={command.name}><code>sema-app {command.name}</code></h2>
+      <p>{command.summary}.</p>
+      {command.usage && <pre><code>{command.usage}</code></pre>}
+      {command.flags && command.flags.length > 0 && <FlagTable flags={command.flags} />}
+      {command.actions && command.actions.map((action) => (
+        <>
+          <h3 id={anchor(command.name, action.name)}><code>sema-app {command.name} {action.name}</code></h3>
+          <pre><code>{action.usage}</code></pre>
+          {action.flags.length > 0 ? <FlagTable flags={action.flags} /> : <p>No options.</p>}
+        </>
+      ))}
+    </section>
+  ))}
+</Doc>
+

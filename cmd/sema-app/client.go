@@ -55,8 +55,10 @@ func runClient(command string, args []string) error {
 	artifactID := flags.String("artifact", "", "reuse a verified artifact bundle for organization deployment")
 	follow := flags.Bool("follow", false, "app logs|deploy --org: stream the app's output live (Ctrl-C to stop)")
 	var deleteWait time.Duration
+	var deleteYes bool
 	if command == "app" && verb == "delete" {
 		flags.DurationVar(&deleteWait, "wait", 10*time.Minute, "app delete: how long to wait for confirmed retirement (0 returns after the request)")
+		flags.BoolVar(&deleteYes, "yes", false, "app delete: delete without asking (required when not run in a terminal)")
 	}
 	followSince := flags.Int("since", 3600, "app logs --follow: first show the last this many seconds (0-3600)")
 	textView := flags.Bool("text", false, "app diagnostics: plain text instead of JSON")
@@ -236,6 +238,12 @@ func runClient(command string, args []string) error {
 			path += "?format=text"
 		}
 	case "app delete":
+		if *name == "" {
+			return usageError("app delete requires --name (or run it inside the app's project)")
+		}
+		if err := confirmAppDelete(*name, deleteYes, terminalDeletePrompt()); err != nil {
+			return err
+		}
 		if orgRoot != "" {
 			// An organization delete drains, then confirms retirement (Plan 26 J3c).
 			if *name == "" {
@@ -271,7 +279,7 @@ func runClient(command string, args []string) error {
 		if *exportCSV {
 			link = nil // the CSV is the whole output
 		}
-		if err := callOrganizationAPI(method, base, path, token, body, orgAPIOptions{json: *jsonOutput, link: link}, osCLICredentials{}); err != nil {
+		if err := callOrganizationAPI(method, base, path, token, body, orgAPIOptions{json: *jsonOutput, link: link, screen: screenFor(command, verb, *exportCSV, *textView)}, osCLICredentials{}); err != nil {
 			return err
 		}
 		if deployFollow {
@@ -338,8 +346,9 @@ func requestCLIAPI(ctx context.Context, client *http.Client, method, endpoint, t
 	defer func() { _ = resp.Body.Close() }()
 	if scoped && resp.StatusCode >= 300 {
 		recordOrgAPIFailure("response", "http", method, resp)
+		reason, code := apiErrorDetail(resp.Body)
 		return nil, cliHTTPError{
-			api: "organization API", status: resp.StatusCode, reason: apiErrorReason(resp.Body),
+			api: "organization API", status: resp.StatusCode, reason: reason, code: code,
 			retryable: resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") != "",
 		}
 	}
@@ -365,11 +374,13 @@ func requestCLIAPI(ctx context.Context, client *http.Client, method, endpoint, t
 	return data, nil
 }
 
-func printCLIResult(data []byte) error {
+func printCLIResult(data []byte) error { return printCLIResultTo(os.Stdout, data) }
+
+func printCLIResultTo(out io.Writer, data []byte) error {
 	var pretty bytes.Buffer
 	if json.Indent(&pretty, data, "", "  ") == nil {
 		data = pretty.Bytes()
 	}
-	_, err := fmt.Println(string(data))
+	_, err := fmt.Fprintln(out, string(data))
 	return err
 }

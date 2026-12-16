@@ -1,0 +1,18 @@
+== nocolor
+■ Usage Dec 10 – Dec 17
+
+  No sessions ended in this window.
+
+  total   0.0 min · 0 sessions
+== ascii
+# Usage Dec 10 - Dec 17
+
+  No sessions ended in this window.
+
+  total   0.0 min - 0 sessions
+== color
+[38;5;215m■[0m [1mUsage[0m [38;5;248mDec 10 – Dec 17[0m
+
+  [38;5;248mNo sessions ended in this window.[0m
+
+  [38;5;245mtotal[0m   [1m[38;5;255m0.0 min[0m[0m[38;5;245m · [0m[38;5;255m0 sessions[0m

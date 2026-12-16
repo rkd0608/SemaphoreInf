@@ -1,0 +1,95 @@
+---
+layout: ../../layouts/Doc.astro
+title: Runtime SDK
+heading: Realtime agents, <em>one runtime</em>
+lead: The Semafore Runtime SDK lets you write a realtime agent as a few tools, handlers and tasks. A Rust runtime owns the session; your code runs in Python or TypeScript.
+description: What the Semafore Runtime SDK is for, and how the Python, TypeScript and browser client packages fit together.
+sources: ["sdk/README.md", "sdk/python/README.md", "sdk/python/pyproject.toml", "sdk/typescript/runtime/README.md", "sdk/typescript/client/README.md", "sdk/RELEASING.md", "sdk/templates/agent-starter/README.md"]
+---
+import Callout from "../../components/Callout.astro";
+import CodeFile from "../../components/CodeFile.astro";
+
+## What it is for
+
+A Semafore app is any container that serves your declared protocol. You do not need the SDK to
+deploy. The SDK is for the case where your app is a conversational agent: voice, vision or a
+world model, with a user who talks, interrupts and changes their mind.
+
+The hard parts of such an agent are the same every time. The runtime, written in Rust, handles them:
+
+| The runtime owns | What it means for you |
+|---|---|
+| Turn taking and interrupts | When the user talks over the agent, its turn is cancelled at once. The runtime does not wait on your code to do it. |
+| The output fence | Text and audio from a cancelled turn never reach the client after it was invalidated. |
+| Versioned context | Every committed key has a version. A background task's result is kept only if the keys it read are unchanged. |
+| Task scheduling | Slow work runs beside the conversation, with a deadline, and can be told to survive an interrupt. |
+| Transports and health | A WebSocket upgrade on any path except `/health` (the starters use `/agent`), `/health` for the platform's checks, and WebRTC on `/signal` when the platform assigns an ICE port. |
+
+Your code supplies the parts that are specific to your agent: the model, its instructions,
+the tools it may call, handlers for context changes, and tasks.
+
+## Packages
+
+| Install | Use it for |
+|---|---|
+| `pip install semafore` | [Python agents](/sdk/python). Python 3.11 or newer. |
+| `npm install @semafore-inc/runtime` | [TypeScript agents](/sdk/typescript) on Node 22.18 or newer. |
+| `npm install @semafore-inc/client` | [Browser and Node clients](/sdk/client) that talk to any Semafore agent. |
+| `cargo add semafore-server` | The runtime itself, from Rust. |
+
+<Callout kind="note" title="Registry availability">
+All packages are released together at one version. Until the Python package is on PyPI, the
+[agent starter](#start-from-the-agent-starter) builds the SDK from a vendored source
+distribution (see its `Dockerfile` and `vendor-sdk.sh`).
+</Callout>
+
+## Python, TypeScript or the browser client
+
+<div class="cards">
+  <a class="card" href="/sdk/python"><strong>Python</strong><span>The full feature set: tools, handlers, tasks, speech, transcribers, realtime models, durable actions and world streams.</span></a>
+  <a class="card" href="/sdk/typescript"><strong>TypeScript</strong><span>The same kernel from Node: tools, handlers and fenced tasks. Speech and actions are Python-only for now.</span></a>
+  <a class="card" href="/sdk/client"><strong>Browser client</strong><span>Connect to any agent, Python or TypeScript: typed turns, microphone, spoken replies, camera, WebRTC.</span></a>
+</div>
+
+Both agent SDKs bind the same Rust kernel, so an agent behaves the same way whichever
+language you write it in. Clients use `@semafore-inc/client` against either.
+
+The TypeScript runtime does not yet have speech, voice activity detection, transcribers,
+realtime models, durable actions or world streams. Use the Python SDK when you need those.
+
+## Start from the agent starter
+
+The repository ships a minimal agent that deploys with the normal `sema-app deploy` flow.
+Without a model configured it echoes the user, so it runs offline.
+
+<CodeFile path="sdk/templates/agent-starter/agent.py" />
+
+Its `app.json` follows the managed-app contract: WebSocket on `/agent`, health on `/health`,
+one session per replica, and a restart after each session.
+
+<CodeFile path="sdk/templates/agent-starter/app.json" />
+
+The `image` field is a placeholder. `sema-app deploy` builds the image and writes the pinned
+digest there. See [Deploy](/deploy).
+
+## Run it locally
+
+```bash
+semafore dev agent.py
+semafore chat ws://127.0.0.1:8765/agent
+```
+
+`semafore dev` serves the agent on loopback. `semafore chat` attaches to it: each line you
+type is a user turn, and an empty line interrupts the agent.
+
+To run it behind the local Semafore gateway, then deploy it:
+
+```bash
+sema-app run
+sema-app deploy
+```
+
+## The wire protocol
+
+Agents and clients speak [Protocol v1](/sdk/protocol). It is published as JSON Schema, and every
+binding must pass the same set of conformance transcripts.

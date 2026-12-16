@@ -11,7 +11,7 @@ image, startup command, endpoint and GPU layout still need the B5 black-box proo
 `min_warm: 0` avoids requesting warm GPUs merely by loading an example.
 
 Specs accept a maximum of 64 KiB and reject unknown fields. `path` defaults to `/`,
-`sessions_per_replica` to `1`, and `recycle` to `restart_after_session` when omitted.
+`sessions_per_replica` to `1`, and `recycle` to `reuse` when omitted.
 Other operational fields must be supplied explicitly. A CPU app uses
 `"gpu": {"type": "", "count": 0}`. `env` is an optional list of `KEY=value`
 entries; credential-like keys are refused and credentials belong in runtime injection.

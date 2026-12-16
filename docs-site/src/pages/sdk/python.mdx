@@ -1,0 +1,157 @@
+---
+layout: ../../layouts/Doc.astro
+title: Python SDK
+heading: Agents in <em>Python</em>
+lead: The semafore package binds the Rust runtime to asyncio. You register tools, change handlers and tasks on an Agent, then serve it.
+description: Install the semafore Python package, write an agent with tools, handlers and tasks, and run it locally or in a container.
+sources: ["sdk/python/semafore/__init__.py", "sdk/python/semafore/agent.py", "sdk/python/semafore/runner.py", "sdk/python/semafore/cli.py", "sdk/python/semafore/models.py", "sdk/python/semafore/vad.py", "sdk/python/semafore/testing.py", "sdk/python/semafore/client.py", "sdk/python/pyproject.toml", "sdk/examples/kitchen_helper.py", "sdk/templates/agent-starter/agent.py", "sdk/templates/agent-starter/Dockerfile"]
+---
+import Callout from "../../components/Callout.astro";
+import CodeFile from "../../components/CodeFile.astro";
+
+## Install
+
+```bash
+pip install semafore
+```
+
+The package needs Python 3.11 or newer. Optional extras add Python-side providers:
+
+| Extra | Adds |
+|---|---|
+| `semafore[anthropic]` | Claude through the Anthropic Messages API (`sf.models.anthropic`). |
+| `semafore[providers]` | Deepgram, ElevenLabs and Cartesia (`sf.models.deepgram`, `elevenlabs`, `cartesia`). |
+| `semafore[sql]` | Durable-action stores in any SQLAlchemy database. See [Durable actions](/sdk/actions). |
+
+<Callout kind="note">
+Until the package is on PyPI, the agent starter's `Dockerfile` builds it from a source
+distribution that `vendor-sdk.sh` places in `vendor/`. After publishing, that stage is replaced
+by `pip install semafore`.
+</Callout>
+
+## A first agent
+
+An agent is a name, a model and instructions, plus the tools the model may call. This is the
+agent starter from the repository:
+
+<CodeFile path="sdk/templates/agent-starter/agent.py" />
+
+- `sf.models.openai_compatible(model, base_url)` talks to any OpenAI-compatible chat endpoint.
+  The runtime reads the API key from the `OPENAI_API_KEY` environment variable; Python never
+  holds it. Pass `api_key_env=None` for endpoints without a key.
+- `sf.models.echo()` echoes the user word by word. It needs no network, so the agent runs offline.
+- `@agent.tool` registers a tool. Its parameters come from the type hints and its description
+  from the docstring.
+- `sf.run(agent)` serves the agent until Ctrl-C.
+
+## Run it
+
+The package installs a `semafore` command:
+
+| Command | What it does |
+|---|---|
+| `semafore dev agent.py` | Runs the agent file locally, on loopback unless `SEMAFORE_HOST` is set. |
+| `semafore serve agent.py` | Runs the agent file in a container. Set `SEMAFORE_HOST=0.0.0.0`. |
+| `semafore chat [URL]` | Chats with a running agent (default `ws://127.0.0.1:8765/agent`). Each line is a turn; an empty line interrupts. |
+| `semafore conformance DIR` | Runs conformance transcripts against the kernel. |
+
+`dev` and `serve` take `--agent NAME` when the file defines more than one agent, and `--host`
+and `--port`. The address defaults to `SEMAFORE_HOST` (127.0.0.1) and `PORT` (8765).
+Bind `0.0.0.0` only inside a container, as the starter's `Dockerfile` does:
+
+<CodeFile path="sdk/templates/agent-starter/Dockerfile" lines="12-20" />
+
+## Context, handlers and tasks
+
+Each session has a context: keys with versioned values. Observations from clients arrive as
+`obs.*` keys (for example `obs.camera`), and your code commits its own keys.
+
+This example watches a camera track. When the visible labels change, it records them and starts
+a slow task in the background to identify the object:
+
+<CodeFile path="sdk/examples/kitchen_helper.py" lines="63-88" />
+
+What each call does:
+
+| Call | Effect |
+|---|---|
+| `@agent.on(pattern)` | Calls an async handler whenever a matching key changes. A pattern is a key, a prefix ending in `*`, or `*`. |
+| `ctx.get(key)`, `ctx.snapshot()` | Read the latest committed value, or every key. |
+| `ctx.commit(key, value)` | Writes a key unconditionally. Use it for perception and agent state. |
+| `ctx.spawn(fn, reads=..., survives=..., deadline=..., **args)` | Starts `fn(ctx, **args)` as a task. |
+| `ctx.image(track_id)` | The camera still currently recorded as `obs.<track_id>`, or `None`. |
+| `ctx.publish(topic, data)` | Sends an explicit `app.event` to clients that negotiated `app.events`. |
+
+A task receives a `TaskContext`. Its `commit` is fenced: the result is written when the task
+finishes, and only if every key in `reads` still has the version the task read. Otherwise it is
+dropped as obsolete. A task commits at most one result.
+
+`survives` controls cancellation. `"turn"` (the default) cancels the task when the user's turn is
+interrupted or superseded; `"interrupt"` keeps it running. `deadline` is in seconds.
+
+<Callout kind="note">
+Committed context stays private to the agent. Clients only see what you send with
+`ctx.publish`. Topics start with a letter and have at most 64 ASCII letters, digits or `._/-`;
+the JSON data is at most 16 KiB.
+</Callout>
+
+## Models
+
+`sf.Agent(name, model, ...)` uses `model` (also `ctx.models.fast`) to answer the user and call
+tools. `slow=` is for background tasks and defaults to `model`. `models=` adds named extras,
+read with `ctx.models["name"]`.
+
+| Factory | Kind |
+|---|---|
+| `sf.models.openai_compatible(model, base_url)` | Chat. `vision=True` shows the newest camera still on each turn. |
+| `sf.models.anthropic(...)` | Chat, through the Anthropic Messages API (`semafore[anthropic]`). |
+| `sf.models.openai_speech(...)` | Text to speech, for `Agent(speech=...)`. |
+| `sf.models.elevenlabs(voice)`, `sf.models.cartesia(voice)` | Text to speech (`semafore[providers]`). |
+| `sf.models.deepgram()` | Speech to text, for `Agent(transcriber=...)` (`semafore[providers]`). |
+| `sf.models.openai_realtime()`, `sf.models.gemini_live()`, `sf.models.vllm_omni(...)` | Realtime duplex models, for `Agent(realtime=...)`. |
+| `sf.models.fake(scripts)`, `sf.models.echo()`, `sf.models.fake_speech()`, `sf.models.fake_realtime()` | Scripted models for tests and offline work. |
+| `sf.models.from_provider(provider)` | Wraps a chat or speech provider you write in Python. |
+
+Every provider reads its key from an environment variable named by `api_key_env`. On Semafore,
+supply those as [org secrets](/secrets).
+
+## Voice
+
+- `speech=` speaks replies to clients that negotiate `audio.output`.
+- `transcriber=` turns each detected utterance into user text. You can also decorate an async
+  function `(ctx, utterance)` with `@agent.transcriber`; return the text, or `None` to ignore it.
+  Without a transcriber, speech is still detected and still interrupts the agent, but never
+  becomes a turn.
+- `vad=` picks the speech detector. The default energy detector needs no model but takes any
+  steady sound for speech. `sf.vad.silero(path)` uses the Silero model from a file you supply
+  (or `SEMAFORE_SILERO_MODEL`); it is never downloaded for you.
+- `realtime=` gives every turn to a realtime duplex model, which hears the utterance and speaks
+  the reply. You cannot combine it with `speech=`. Turn taking, echo cancellation and barge-in
+  stay with the runtime.
+
+## Actions and world streams
+
+Tools only read. Anything with an effect in the world is a durable action, registered with
+`@agent.action` and recorded in an `ActionStore`. See [Durable actions](/sdk/actions).
+
+`world=` streams a world model to clients that negotiate `world.stream`; they steer it with
+`world.action` and `world.control` frames while the conversation goes on.
+
+## Testing
+
+`semafore.testing` has helpers for tests:
+
+- `serve_in_thread(agent)` serves the agent on its own loop in a background thread and yields its URL.
+- `simulate(agent, steps)` runs one session on a virtual clock and returns the frames it sent.
+  Steps use the conformance transcript format. With fake models the result is the same on every run.
+- `run_conformance(directory)` runs every transcript in a directory against the kernel.
+
+`semafore.client.connect_agent(url)` is a Python client for the same protocol, the one
+`semafore chat` uses.
+
+## Deploy
+
+Deploy an agent like any other app: a `Dockerfile` that runs `semafore serve`, and an
+`app.json` that names the port, path and health check. Start from
+`sdk/templates/agent-starter`, then run `sema-app deploy` in that directory. See
+[Deploy](/deploy) and [The app.json file](/app-json).

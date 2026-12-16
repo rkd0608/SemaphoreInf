@@ -1,0 +1,116 @@
+---
+layout: ../../layouts/Doc.astro
+title: Realtime voice
+heading: Text to speech, <em>streamed</em>
+lead: Send text, get audio back as it is made. The response is WAV audio that you can play chunk by chunk while it streams.
+description: The Semafore Model APIs speech endpoint, its request body, its streamed WAV response and its errors.
+sources: ["pkg/modelapi/speech.go", "pkg/modelapi/wav.go", "pkg/modelapi/catalog.go", "pkg/appapi/model_apis.go", "console/src/lib/modelapi.ts"]
+---
+import Soon from "../../components/Soon.astro";
+import Callout from "../../components/Callout.astro";
+
+<Soon />
+
+## The endpoint
+
+```
+POST https://api.semafore.app/v1/audio/speech
+```
+
+Authenticate with a service key that has the `models:invoke` scope. See [Authentication](/model-apis/auth). The model must be a `live` entry in the [catalog](/model-apis) with the `speech` category.
+
+## Request body
+
+A JSON object. Unknown fields are refused.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `model` | string | Yes | A model `id` from the catalog. |
+| `input` | string | Yes | The text to speak, as UTF-8. Leading and trailing whitespace is removed. It must not be empty and must not be longer than the model's `max_input_characters`. |
+| `voice` | string | No | One of the model's `voices[].id`. When you leave it out, the model's first voice is used. A model with no voices listed accepts any value. At most 64 bytes. |
+| `language` | string | No | One of the model's `languages`, compared without regard to case. A model with no languages listed accepts any value. At most 64 bytes. |
+
+Characters are counted as Unicode code points after trimming. That count is also what you are [charged](/model-apis/pricing) for.
+
+## Response
+
+On success the status is `200` and the body is a WAV stream:
+
+- `Content-Type: audio/wav` (or `audio/x-wav`), `Cache-Control: no-store`.
+- A WAV header (`RIFF`/`WAVE`, a `fmt ` chunk, then a `data` chunk).
+- Then 16-bit little-endian, mono PCM at the model's `sample_rate_hz`.
+
+Every chunk is flushed to you as soon as it arrives from the engine, so you can start playback before the request finishes. A request streams for at most about 14 minutes: its credit hold lasts 15 minutes and delivery stops one minute before the hold expires.
+
+## Examples
+
+These are the same requests the console shows for a model. Replace `MODEL_ID` and `VOICE_ID` with values from the catalog.
+
+### curl
+
+```bash
+curl https://api.semafore.app/v1/audio/speech \
+  -H "Authorization: Bearer $SEMAFORE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"MODEL_ID","input":"Hello from Semafore.","voice":"VOICE_ID"}' \
+  --output speech.wav
+```
+
+### Python
+
+```python
+import os, requests
+
+response = requests.post(
+    "https://api.semafore.app/v1/audio/speech",
+    headers={"Authorization": f"Bearer {os.environ['SEMAFORE_API_KEY']}"},
+    json={"model": "MODEL_ID", "input": "Hello from Semafore.", "voice": "VOICE_ID"},
+    stream=True,
+)
+response.raise_for_status()
+with open("speech.wav", "wb") as f:
+    for chunk in response.iter_content(chunk_size=None):
+        f.write(chunk)
+```
+
+### TypeScript
+
+```ts
+const response = await fetch("https://api.semafore.app/v1/audio/speech", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.SEMAFORE_API_KEY}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ model: "MODEL_ID", input: "Hello from Semafore.", voice: "VOICE_ID" }),
+});
+if (!response.ok) throw new Error(await response.text());
+for await (const chunk of response.body!) {
+  // 16-bit mono PCM after the WAV header: play or save each chunk as it arrives.
+}
+```
+
+## Errors
+
+Errors before any audio are a JSON envelope with `ok: false`, `error`, `code` and `docs`. None of them is charged.
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | [`invalid_request`](/errors#invalid_request) | The body is not a JSON object with the fields above; `model` is missing; `input` is empty, too long or not UTF-8; the voice or language is not one the model offers. Also when the model's engine rejects the input. |
+| 401 | [`unauthenticated`](/errors#unauthenticated) | No valid service key. |
+| 402 | [`insufficient_credit`](/errors#insufficient_credit) | Your credit does not cover the request. |
+| 402 | [`spend_limit_reached`](/errors#spend_limit_reached) | The request would pass your monthly spending limit. |
+| 403 | [`forbidden`](/errors#forbidden) | The key lacks `models:invoke`. |
+| 404 | [`not_found`](/errors#not_found) | No model with that ID in the catalog. |
+| 409 | [`conflict`](/errors#conflict) | The model is not `live`. |
+| 429 | [`rate_limited`](/errors#rate_limited) | The model is busy. Retry after the `Retry-After` seconds (1 to 60). |
+| 502 | [`internal`](/errors#internal) | The model could not be reached. |
+| 503 | [`unavailable`](/errors#unavailable) | The model is temporarily unavailable. Retry after `Retry-After`. |
+
+<Callout kind="note">
+If the stream breaks after audio has started, the status is already `200` and the body simply ends early. The request is recorded as not charged.
+</Callout>
+
+## Other voice categories
+
+The catalog also has `speech_to_speech` and `speech_recognition` categories. They have no request endpoint yet.

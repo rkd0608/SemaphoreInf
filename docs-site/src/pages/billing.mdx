@@ -1,0 +1,81 @@
+---
+layout: ../layouts/Doc.astro
+title: Billing & usage
+heading: Billing, credit and <em>usage</em>
+lead: Apps are measured in session-minutes. Model APIs draw on the organization's prepaid credit, under an optional monthly spending limit.
+description: How Semafore measures app usage in session-minutes, how organization credit and the monthly spending limit work, and the payment errors you can get.
+sources: ["cmd/sema-app/client.go", "pkg/appapi/model_apis.go", "pkg/appapi/operations.go", "pkg/appapi/usage_report.go", "pkg/appapi/organizations.go", "pkg/appapi/error_codes.go", "pkg/directory/appdir/model_credit.go", "pkg/directory/appdir/usage_report.go", "pkg/directory/appdir/operations.go", "pkg/directory/appdir/settle.go", "pkg/directory/appdir/costs.go", "pkg/modelapi/stripe.go"]
+---
+
+## Session-minutes
+
+Your apps are measured by the sessions they serve. A session's minutes run from the moment it
+connected to the moment it ended. A session that was admitted but never connected counts zero
+minutes; usage reports list it separately as unconnected, outside the totals.
+
+See the totals for every app in the organization, or for one app:
+
+```bash
+sema-app app usage
+sema-app app usage --name my-app
+```
+
+Each app shows its number of sessions and its session-minutes. Long lists come in pages; pass
+the `next_after` value from a reply as `--after` to read the next one.
+
+### Export settled sessions
+
+For accounting, export whole sessions by their end time in a window. Times are RFC 3339 in UTC
+and end in `Z`; the window is `[from, to)`, at most 31 days long.
+
+```bash
+sema-app app usage --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z
+sema-app app usage --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z --csv > usage.csv
+```
+
+Each session row has its session ID, app, replica, start and end times, end reason and
+session-minutes, plus the organization, revision and app incarnation IDs. The JSON report holds
+at most 1,000 sessions: narrow the window or add `--name` if yours has more. The CSV export
+includes every session in the window.
+
+Reading usage needs the `usage:read` permission: any member, or a service key with the
+`usage:read` scope. See [Organizations & keys](/organizations).
+
+## Credit
+
+An organization has a prepaid credit balance. Model API requests draw on it: each request first
+reserves its cost as a hold, and the hold becomes a charge only when the response is fully
+delivered. A hold that is not settled is released when it expires.
+
+Owners and admins add credit in the console, by card. One top-up is a whole number of cents from
+$5 to $1,000.
+
+The console's billing view shows the balance, the amount currently held, this month's spend and
+request count, the monthly limit, and the list of charges.
+
+## Monthly spending limit
+
+Owners and admins can set a monthly spending limit in the console, or remove it. With a limit
+set, a request is refused when this month's spend, plus what is held, plus the new request would
+pass it. Changing the limit is recorded in the organization's audit log.
+
+## Payment errors
+
+A refused request answers HTTP 402 with one of these codes:
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `insufficient_credit` | The organization's credit does not cover this request. | Add credit in the console. |
+| `spend_limit_reached` | The request would pass the monthly spending limit. | Raise the limit in the console. |
+| `payment_required` | The organization's credit or spending limit does not cover the request. | Add credit or raise the monthly spending limit. |
+
+See [Errors](/errors#insufficient_credit) for every API error code.
+
+## Cost and budget alerts
+
+The console's usage and cost view splits the cost of the workers behind an app across the
+sessions they served; time with no session is shown as idle warm cost. You can set a budget per
+period with an alert percentage from 1 to 100, and the platform raises an alert when spend
+crosses it.
+
+For Model APIs, see [Pricing per use](/model-apis/pricing).

@@ -1,0 +1,124 @@
+---
+layout: ../layouts/Doc.astro
+title: Security
+heading: How Semafore handles <em>isolation and credentials</em>
+lead: What the platform, the CLI and the SDK do to keep sessions apart, to run exactly the code you tested, and to keep credentials out of places they do not belong.
+description: Session isolation, image digest pinning, org secrets, scoped service keys, session grants and the credentials the sema-app CLI stores.
+sources: ["docs-site/src/generated/appspec.json", "docs/quickstart.md", "pkg/appspec/image_proof.go", "cmd/sema-app/organizations.go", "cmd/sema-app/auth.go", "cmd/sema-app/auth_sessions.go", "cmd/sema-app/credential_store.go", "cmd/sema-app/upgrade.go", "pkg/appapi/organizations.go", "pkg/directory/appdir/organizations.go", "pkg/directory/appdir/organization_keys.go", "pkg/directory/appdir/organization_invites.go", "pkg/directory/appdir/session_grants.go", "pkg/directory/appdir/deployments.go", "pkg/appsecret/sealer.go", "sdk/typescript/client/src/connection.ts", "sdk/typescript/client/src/hosted.ts", "sdk/python/semafore/actions.py", "sdk/python/semafore/models.py"]
+---
+
+This page describes behaviour the code implements today. It makes no claims about
+certifications.
+
+## Isolation between sessions
+
+`recycle` in `app.json` decides what happens to a replica after a session:
+
+| Value | Effect |
+|---|---|
+| `reuse` (the default) | The replica keeps serving the next session. |
+| `restart_after_session` | The container restarts after each session, so no state carries to the next one. |
+
+Choose `restart_after_session` when a session may leave user data in memory or on disk. It is
+also required for `session.resident_reconnect`. See [Recycle & isolation](/recycle).
+
+Two `process` fields narrow what your container can do:
+
+| Field | Effect |
+|---|---|
+| `process.user` | Runs the app as a numeric `UID` or `UID:GID` instead of the image's user. |
+| `process.strict` | Applies the strict profile: a non-root user, a read-only root with a bounded `/tmp`, and no Linux capabilities. |
+
+## Exactly the image you tested
+
+`image` in `app.json` must be pinned by digest: a reference ending in `@sha256:` and 64 hex
+digits. `sema-app deploy` builds your image, pushes it and writes the digest there, so the
+revision that runs is the image you built. For apps with weights, every weight file's checksum
+is pinned too.
+
+When you publish an image yourself, `sema-app image publish --proof-out FILE` writes a proof: the
+exact registry documents for the image. Pass it to `sema-app app deploy --image-proof FILE`. The
+platform then records the platform-specific manifest and the image's config digest on the
+revision.
+
+## Org secrets
+
+Credentials do not go in `app.json`. The `env` field refuses keys that look like credentials:
+any key containing `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `APIKEY`, `CREDENTIAL`,
+`PRIVATE_KEY` or `ACCESS_KEY`. Supply those as org secrets instead.
+
+```bash
+sema-app org-secret create --app my-app --name OPENAI_API_KEY
+```
+
+- The CLI reads the value from standard input, hidden when you type it at a terminal. It never
+  takes the value as a flag, so it does not land in your shell history.
+- A value is 1 to 16,384 bytes of UTF-8.
+- Each value is an immutable version, bound to one app. It is encrypted when stored, bound to its
+  version's identity; only ciphertext is kept.
+- `sema-app org-secret disable` blocks a version from authorizing later launches.
+- Creating and disabling versions needs an owner or admin, and deploying an app that binds
+  secret versions needs the `secrets:bind` permission.
+
+See [Org secrets](/secrets).
+
+## Service keys and roles
+
+- Members have one of four roles: `owner`, `admin`, `developer` or `viewer`. Only an owner can
+  archive the organization or transfer ownership.
+- A service key carries only the scopes it was given, and can be bound to one app. Keys that
+  mint or end sessions carry exactly one scope and one app.
+- A key lives for one day by default and at most 30 days. Its token is shown once, when it is
+  created; the platform stores only a hash.
+- Invitations expire after 24 hours and can only be redeemed by someone signed in with the
+  invited email address.
+- Organization changes (members, roles, keys, secrets, the spending limit) are written to the
+  audit log: `sema-app org audit`.
+
+See [Organizations & keys](/organizations).
+
+## Session grants
+
+End users never hold a service key. Your backend, with a `sessions:mint` key for one app, mints a
+session grant and hands it to the client.
+
+- A grant is for one app, is used once, and expires 60 seconds after it is minted (sooner if the
+  key that minted it expires first).
+- A grant can cap the session's connected duration with `max_duration_s`, from 1 to 86,400 seconds.
+- The browser client refuses to send a grant over plain `ws://` except to a loopback address, and
+  needs an `https://` gateway.
+- On WebSocket, the grant travels as the reserved `sema-grant.` subprotocol. The gateway removes
+  it before your app sees the request.
+
+See [Session grants](/sessions).
+
+## Credentials the CLI stores
+
+`sema-app auth login` signs in through the console with a short code. Nothing listens on your
+machine during sign-in.
+
+- The CLI session is stored in the operating system's credential store: the macOS Keychain, or
+  the Secret Service keyring on Linux through `secret-tool`. Other platforms are not supported for
+  signed-in sessions.
+- Signing in again revokes the previous session for that origin. `sema-app auth logout` ends the
+  session and removes the stored entry.
+- Each session is labelled with the CLI's OS and architecture, never your hostname.
+  `sema-app auth sessions` lists your sessions.
+- Organization commands only talk to an `https://` origin (or a numeric loopback address for
+  local work).
+- For automation, set `SEMA_API_KEY` to a service key. For a hosted origin it must be a scoped
+  service key (`svc_...`).
+
+## Verified CLI upgrades
+
+`sema-app upgrade` downloads only over HTTPS. It checks the binary against the release's
+`SHA256SUMS`, runs it to confirm it reports the expected version, and only then replaces the
+installed binary. If any step fails, the installed binary is unchanged.
+
+## Keys in the Runtime SDK
+
+- Model providers read their API keys from environment variables inside the Rust runtime. Your
+  Python or JavaScript code never holds them.
+- For [durable actions](/sdk/actions), the runtime holds only public keys. Your backend signs
+  each decision with its own secret key, and the runtime refuses a decision for another
+  argument digest, scope or session, an expired one, and any reuse.

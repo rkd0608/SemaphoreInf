@@ -76,7 +76,8 @@ func (m Mode) Header(command, subject string) string {
 // Next is the closing hint every success ends with: the command to run next.
 func (m Mode) Next(command, why string) string {
 	line := "  " + m.Glyph(GlyphNext) + " " + m.Paint(ToneText, m.Text(command))
-	if why != "" {
+	// The reason is dropped, never the command, when both do not fit on one line.
+	if why != "" && Visible(line)+2+len([]rune(m.Text(why))) <= Width {
 		line += "  " + m.Paint(ToneDim, m.Text(why))
 	}
 	return line

@@ -1,0 +1,30 @@
+== nocolor
+■ Service key backend
+
+  svc_example_screen_fixture
+
+  ! Copy it now. It is not shown again.
+
+  Scopes      apps:read · deploy:write
+  Expires     in 24 hours  --ttl-seconds to change
+  ID          key_5b1e
+== ascii
+# Service key backend
+
+  svc_example_screen_fixture
+
+  ! Copy it now. It is not shown again.
+
+  Scopes      apps:read - deploy:write
+  Expires     in 24 hours  --ttl-seconds to change
+  ID          key_5b1e
+== color
+[38;5;215m■[0m [1mService key[0m [38;5;248mbackend[0m
+
+  [1m[38;5;215msvc_example_screen_fixture[0m[0m
+
+  [38;5;215m![0m [1m[38;5;255mCopy it now.[0m[0m [38;5;248mIt is not shown again.[0m
+
+  [38;5;245mScopes[0m      [38;5;255mapps:read · deploy:write[0m
+  [38;5;245mExpires[0m     [38;5;255min 24 hours[0m[38;5;245m  --ttl-seconds to change[0m
+  [38;5;245mID[0m          [38;5;255mkey_5b1e[0m

@@ -45,7 +45,10 @@ func main() {
 		if errors.Is(err, errInterrupted) {
 			os.Exit(cliExitCode(err))
 		}
-		printCLIError(os.Stderr, term.Detect(os.Stderr, os.Getenv), err)
+		var shown shownError
+		if !errors.As(err, &shown) {
+			printCLIError(os.Stderr, term.Detect(os.Stderr, os.Getenv), err)
+		}
 		os.Exit(cliExitCode(err))
 	}
 }
@@ -110,8 +113,9 @@ func runCommand(args []string) error {
 	gpus := flags.String("gpus", "", "operator-allocated GPU IDs, comma separated")
 	scaleDown := flags.Duration("scale-down-after", time.Minute, "idle time before removing surplus pool replicas")
 	dev := flags.Bool("dev-command", false, "execute a CPU spec command directly for local development")
+	validateJSON := new(bool)
 	if args[0] == "validate" {
-		_ = jsonOutputFlag(flags) // validate always prints JSON; the flag is accepted for scripts
+		validateJSON = jsonOutputFlag(flags) // piped, validate always prints JSON
 		scopeFlagHelp(flags, []string{"spec", "output"})
 	}
 	if err := flags.Parse(args[1:]); err != nil {
@@ -119,6 +123,11 @@ func runCommand(args []string) error {
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
+	}
+	if args[0] == "validate" {
+		if m := writerMode(os.Stdout); m.Interactive && *receiptPath == "" && !*validateJSON {
+			return validateAtTerminal(m, os.Stdout, *path)
+		}
 	}
 	spec, err := appspec.Load(*path)
 	if err != nil {

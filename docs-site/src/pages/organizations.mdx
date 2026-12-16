@@ -1,0 +1,126 @@
+---
+layout: ../layouts/Doc.astro
+title: Organizations & keys
+heading: Organizations, members and <em>service keys</em>
+lead: Every app belongs to an organization. People join it with a role; programs act for it with service keys that carry only the scopes they need.
+description: Sign in, create and choose organizations, invite members with roles, and issue scoped service keys with sema-app.
+sources: ["cmd/sema-app/auth.go", "cmd/sema-app/auth_sessions.go", "cmd/sema-app/credential_store.go", "cmd/sema-app/cli_context.go", "cmd/sema-app/organizations.go", "pkg/appapi/organizations.go", "pkg/directory/appdir/organizations.go", "pkg/directory/appdir/organization_keys.go", "pkg/directory/appdir/organization_invites.go", "pkg/directory/appdir/session_grants.go"]
+---
+import Callout from "../components/Callout.astro";
+
+## Sign in
+
+```bash
+sema-app auth login
+```
+
+`auth login` signs this CLI in through the console. It shows a short code and opens the
+console's approval page when it can; you confirm the code there. Nothing listens on your
+machine, so it also works over a remote shell: open the printed page on any device where you
+can sign in.
+
+After you sign in, the CLI remembers the origin and your organization, so later commands need
+no flags. `--org` picks the organization to use by default; without it the CLI uses your only
+organization, or your previous choice.
+
+| Command | What it does |
+|---|---|
+| `sema-app whoami` | Shows the origin, your subject, email and the organization in use. |
+| `sema-app auth sessions` | Lists your signed-in sessions. |
+| `sema-app auth logout` | Ends this device's session and removes the stored credential. |
+
+The CLI stores its session in the operating system's credential store. See
+[Security](/security#credentials-the-cli-stores).
+
+## Organizations
+
+| Command | What it does |
+|---|---|
+| `sema-app org create --name NAME` | Creates an organization. You become its owner. Your first organization becomes the default. |
+| `sema-app org list` | Lists the organizations you belong to, with your role in each. |
+| `sema-app org use ORG_ID` | Makes an organization the default for later commands. |
+| `sema-app org rename --name NAME` | Renames the organization. Owner only. |
+| `sema-app org members` | Lists members and their roles. |
+| `sema-app org audit` | Shows the organization's audit log. Owners and admins. |
+| `sema-app org archive` | Archives the organization. Owner only. Check progress with `sema-app org archive-status`. |
+
+Commands find the organization in this order: the `--org` flag, the `SEMA_ORG` environment
+variable, then the organization remembered for the current origin.
+
+## Roles
+
+| Role | Can |
+|---|---|
+| `owner` | Everything, including renaming and archiving the organization, transferring ownership, and inviting admins. |
+| `admin` | Manage the organization: invite and manage developers and viewers, issue and revoke service keys, create and disable secrets, deploy, and set the monthly spending limit. |
+| `developer` | Read apps, logs and usage; deploy apps that bind no secret versions; call Model APIs. |
+| `viewer` | Read apps, logs and usage. |
+
+An owner can invite, change and remove admins, developers and viewers. An admin can do the same
+for developers and viewers only.
+
+## Members and invitations
+
+```bash
+sema-app invite create --email person@example.com --role developer
+```
+
+The role defaults to `viewer`. The reply contains the invitation token. Invitations expire after
+24 hours. The invited person signs in with the same email address, then redeems the token,
+which the CLI reads from `SEMA_INVITE_TOKEN`:
+
+```bash
+SEMA_INVITE_TOKEN=... sema-app invite redeem --org ORG_ID
+```
+
+| Command | What it does |
+|---|---|
+| `sema-app org member-role --subject SUBJECT --role ROLE` | Changes a member's role to `admin`, `developer` or `viewer`. |
+| `sema-app org member-remove --subject SUBJECT` | Removes a member. |
+| `sema-app org transfer-ownership --subject SUBJECT` | Makes an existing member the owner. You become an admin in the same step. |
+
+## Service keys
+
+A service key lets a program act for the organization: a CI job that deploys, a dashboard that
+reads usage, or your backend minting session grants. Owners and admins issue them.
+
+```bash
+sema-app org-key create --name ci-deploy --scopes deploy:write
+```
+
+The reply contains the key's token, which starts with `svc_`. It is shown only in this reply;
+the platform stores a hash of it. Pass it to the CLI as `SEMA_API_KEY`. When `SEMA_API_KEY` is
+set, organization commands use it instead of your signed-in session.
+
+| Scope | Allows |
+|---|---|
+| `apps:read` | Read apps and their status. |
+| `logs:read` | Read app logs. |
+| `usage:read` | Read usage and billing. |
+| `deploy:write` | Deploy and manage deployments. |
+| `secrets:bind` | Deploy an app that binds org secret versions. Without it, a deploy that binds or keeps secret versions is refused. |
+| `models:invoke` | Call Model APIs, charged to the organization's credit. |
+| `sessions:mint` | Mint session grants for one app. |
+| `sessions:end` | End sessions of one app. |
+
+Rules the API enforces when a key is created:
+
+- `--scopes` is a comma-separated list with no duplicates.
+- `sessions:mint` and `sessions:end` keys are bound to one app with `--app`, and carry only that
+  one scope.
+- A key bound to an app with `--app` otherwise carries only `logs:read` and `usage:read`.
+- `--ttl-seconds` sets the lifetime: one day by default, at most 30 days.
+
+```bash
+sema-app org-key create --name web-backend --app my-app --scopes sessions:mint
+sema-app org-key list
+sema-app org-key revoke --key KEY_ID
+```
+
+<Callout kind="warn">
+Treat a key's token like a password. Keep it in your secret store, never in `app.json` or in
+source code. If it leaks, revoke it with `sema-app org-key revoke`.
+</Callout>
+
+A `sessions:mint` key is what your backend uses to admit end users. See
+[Session grants](/sessions).

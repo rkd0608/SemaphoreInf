@@ -1,0 +1,113 @@
+---
+layout: ../layouts/Doc.astro
+title: Pause, drain, replace
+heading: Change it live. <em>Cut no one off.</em>
+lead: Every control on a running app lets admitted sessions finish. You decide what happens to new sessions and to the workers you keep running.
+description: Pause, resume, suspend, drain, replace and delete a Semafore app without ending sessions that are already running.
+sources: ["cmd/sema-app/client.go", "cmd/sema-app/app_delete_confirm.go", "pkg/directory/appdir/traffic.go", "pkg/directory/appdir/worker_replace.go", "pkg/directory/appdir/org_app_delete.go", "pkg/directory/appdir/operations.go", "docs/adr/0110-worker-drain-and-replace.md", "pkg/gateway/app_proxy.go"]
+---
+import Callout from "../components/Callout.astro";
+
+Inside a project directory these commands use the app in `app.json` and the organization chosen at sign-in. Elsewhere, add `--name APP` and `--org ORG_ID`. Each one needs the owner, admin or developer role, or a service key with the `deploy:write` scope, and is recorded in your organization's audit log.
+
+## At a glance
+
+| Command | New sessions | Running sessions | Workers |
+| --- | --- | --- | --- |
+| `sema-app app pause` | Refused | Continue | Keep running |
+| `sema-app app resume` | Admitted again | Continue | Started again as needed |
+| `sema-app app suspend` | Refused | Continue until they end | Stopped once sessions end |
+| `sema-app app drain --worker ID` | Not sent to that worker | Continue on it | That worker stops after its last session |
+| `sema-app app replace --worker ID` | Move to a new worker | Continue on the old one | A new worker starts first, then the old one drains |
+| `sema-app app delete` | Refused | Continue until they end | All stop; then the app is deleted |
+
+None of these ends a running session. To end one session on purpose, use `sema-app session end --session SESSION_ID` (see [Session grants](/sessions)).
+
+## Pause and resume
+
+```bash
+sema-app app pause
+```
+
+Pausing stops new sessions at once. Sessions already running continue. Workers keep running, so your warm capacity is still there when you resume.
+
+```bash
+sema-app app resume
+```
+
+Resuming opens the app to new sessions again.
+
+While the app is paused, a client that tries to connect gets HTTP 503 with `Retry-After: 1` and the message `app admissions paused`. `app status` shows the phase `paused` and zero available slots.
+
+## Suspend
+
+```bash
+sema-app app suspend
+```
+
+Suspending also refuses new sessions at once, and then stops the app's workers so nothing keeps running. It moves through these phases, shown by `sema-app app status`:
+
+1. `draining`: sessions are still finishing.
+2. `cleanup_pending`: no sessions remain; workers are stopping.
+3. `suspended`: no sessions and no workers.
+
+A client that connects while the app is suspended gets HTTP 503 with `Retry-After: 1` and `app suspended`.
+
+`sema-app app resume` brings a suspended app back. Workers start again from `scaling.min_warm` and demand. Resume is refused with [`suspension_pending`](/errors#suspension_pending) until the suspension has finished, and a suspended app cannot be paused.
+
+<Callout kind="note">
+A suspended app's staged revision cannot be promoted. Resume it first.
+</Callout>
+
+## Drain one worker
+
+```bash
+sema-app app drain --worker ALLOCATION_ID
+```
+
+Find worker IDs in `sema-app app status --output json`, under `runtime.allocations[].allocation_id`.
+
+Draining marks the worker for release. It takes no new sessions. Its running sessions continue, and the worker is released once the last one ends. Nothing ends early. Draining is idempotent: draining a worker that is already draining returns the same receipt.
+
+Draining does not start a replacement by itself. If the app needs more capacity afterwards, the scaler starts it as usual, up to `scaling.max_replicas`.
+
+## Replace one worker
+
+```bash
+sema-app app replace --worker ALLOCATION_ID
+```
+
+Replace starts the new worker before stopping the old one:
+
+1. **Start.** The request is recorded as pending, and the scaler counts it as one extra worker for the app's active revision.
+2. **Ready.** The new worker starts, passes health and warmup, and is probed by the gateway.
+3. **Drain.** Only then is the old worker drained. It stops after its last session.
+
+You briefly run one extra worker; that overlap is the point. Replace never goes past `scaling.max_replicas`. At the cap, the replacement stays pending instead of taking serving capacity away.
+
+Replace is refused unless the worker is running, is not already being released, and serves the app's active revision. For a staged candidate, promote or cancel the deployment instead (see [Deploy](/deploy#deploying-a-change)).
+
+<Callout kind="warn">
+A replacement that cannot start, for example because no capacity is free or weights are not prepared, stays pending. If you no longer want it, drain the old worker instead.
+</Callout>
+
+## Delete
+
+```bash
+sema-app app delete
+```
+
+At a terminal, `delete` asks you to type the app's name. In a script, pass `--yes`; without it, a delete that is not run in a terminal refuses and deletes nothing.
+
+Deleting first drains, like a suspend: new sessions are refused at once, live sessions finish, and workers stop. Only when no session, replica or worker of the app remains is the app marked deleted. So "deleted" means confirmed retirement, not just a request.
+
+| Flag | What it does |
+| --- | --- |
+| `--yes` | Delete without asking. Required when not run in a terminal. |
+| `--wait` | How long to wait for confirmed retirement. Defaults to 10 minutes. `0` returns right after the request. |
+
+The command reports the phase as it goes: `draining`, `cleanup_pending`, `deleting`, then `deleted`. Ctrl-C stops waiting; the delete continues. A delete that has started cannot be paused or resumed.
+
+## Machine-readable results
+
+Every command here accepts `--output json`. Pause, resume and suspend return the app's status, including `admission_mode` (`open`, `paused` or `suspended`) and `traffic_phase`.

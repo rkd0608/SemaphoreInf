@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 )
 
 // Following an app's output live, like `modal app logs` (ADR-103, P22-A6).
@@ -26,6 +28,8 @@ type followOptions struct {
 	errOut  io.Writer
 	backoff time.Duration // first reconnect wait; doubles to maxFollowBackoff
 	idle    time.Duration // silence after which the connection is treated as dead
+	// mode styles lines for a terminal (log_view.go); the zero mode prints them as before.
+	mode term.Mode
 }
 
 const (
@@ -34,9 +38,10 @@ const (
 )
 
 type followLine struct {
-	At     time.Time `json:"t"`
-	Stream string    `json:"stream"`
-	Text   string    `json:"text"`
+	At        time.Time `json:"t"`
+	Stream    string    `json:"stream"`
+	Text      string    `json:"text"`
+	SessionID string    `json:"session_id,omitempty"`
 }
 
 type followBatch struct {
@@ -114,7 +119,8 @@ func followOnce(ctx context.Context, client *http.Client, endpoint, token string
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return false, cliHTTPError{api: "organization API", status: resp.StatusCode, reason: apiErrorReason(resp.Body)}
+		reason, code := apiErrorDetail(resp.Body)
+		return false, cliHTTPError{api: "organization API", status: resp.StatusCode, reason: reason, code: code}
 	}
 	watchdog := time.AfterFunc(o.idle, func() { cancel(errors.New("no data or heartbeat")) })
 	defer watchdog.Stop()
@@ -160,8 +166,16 @@ func (o followOptions) dispatch(event, data string) error {
 		}
 		for _, l := range b.Lines {
 			if o.json {
-				row, _ := json.Marshal(map[string]any{"t": l.At, "stream": l.Stream, "replica": b.Replica, "text": l.Text})
-				_, _ = fmt.Fprintln(o.out, string(row))
+				row := map[string]any{"t": l.At, "stream": l.Stream, "replica": b.Replica, "text": l.Text}
+				if l.SessionID != "" {
+					row["session_id"] = l.SessionID
+				}
+				encoded, _ := json.Marshal(row)
+				_, _ = fmt.Fprintln(o.out, string(encoded))
+				continue
+			}
+			if o.mode.Interactive {
+				_, _ = fmt.Fprintln(o.out, styledLogLine(o.mode, b.Replica, l))
 				continue
 			}
 			_, _ = fmt.Fprintf(o.out, "%s [%s %s] %s\n", l.At.UTC().Format("2006-01-02T15:04:05.000Z"), l.Stream, b.Replica, l.Text)
@@ -198,6 +212,12 @@ func runFollowLogs(base, org, app, token string, o followOptions) error {
 		return err
 	}
 	defer client.CloseIdleConnections()
+	if !o.json {
+		o.mode = writerMode(o.out)
+		if o.mode.Interactive {
+			_, _ = fmt.Fprintln(o.out, o.mode.Header("logs", app+" · following · Ctrl-C to stop")+"\n")
+		}
+	}
 	if err := followAppLogs(ctx, client, base, org, app, token, o); err != nil || ctx.Err() == nil {
 		return err
 	}

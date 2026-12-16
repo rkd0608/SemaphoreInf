@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"io"
 	"net"
 	"net/http"
@@ -58,7 +59,7 @@ func releaseBinaryName(version, goos, goarch string) string {
 }
 
 func runUpgrade(args []string, out io.Writer) error {
-	flags := flag.NewFlagSet("upgrade", flag.ContinueOnError)
+	flags := flag.NewFlagSet("sema-app upgrade", flag.ContinueOnError)
 	flags.SetOutput(out)
 	check := flags.Bool("check", false, "report whether a newer version exists without installing it")
 	version := flags.String("version", "", "install this exact version instead of the latest")
@@ -128,10 +129,32 @@ func performUpgrade(opts upgradeOptions, out io.Writer) (upgradeResult, error) {
 	if err != nil {
 		return result, err
 	}
+	m := writerMode(out)
+	var spin *term.Spinner
+	started := time.Now()
+	if m.Interactive {
+		_ = term.Println(out, m.Header("upgrade", m.Text(opts.current+" → "+target))+"\n")
+		spin = m.Spin(out, "Downloading "+runtime.GOOS+"/"+runtime.GOARCH)
+	}
 	if err := replaceWithRelease(ctx, opts, origin.JoinPath(target, name), want, target); err != nil {
+		if spin != nil {
+			spin.Stop(m.Render(term.Step{Glyph: term.GlyphFail, Label: "Upgrade", Detail: "the installed sema-app is unchanged", Elapsed: time.Since(started)}))
+		}
 		return result, err
 	}
 	result.changed = true
+	if spin != nil {
+		size := ""
+		if info, err := os.Stat(opts.executable); err == nil {
+			size = " · " + byteSize(info.Size())
+		}
+		spin.Stop(strings.Join([]string{
+			m.Render(term.Step{Glyph: term.GlyphDone, Label: "Download", Detail: runtime.GOOS + "/" + runtime.GOARCH + size, Elapsed: time.Since(started)}),
+			m.Render(term.Step{Glyph: term.GlyphDone, Label: "Verify", Detail: "SHA256SUMS matches · binary reports " + target}),
+			m.Render(term.Step{Glyph: term.GlyphDone, Label: "Install", Detail: opts.executable}),
+		}, "\n"))
+		return result, nil
+	}
 	_, err = fmt.Fprintf(out, "Upgraded sema-app %s -> %s at %s\n", opts.current, target, opts.executable)
 	return result, err
 }

@@ -10,3 +10,11 @@
   /healthz returned 503 for 5m00s
   › sema-app app diagnostics --name echo
 spinner: ▱▱▱▱ ▰▰▱▱ ▰▰▰▰
+
+  Workers     ● 2 ready · max 4
+  Slots       ▰▰▰▱  1 of 4 free
+  A very lo…  cut
+  APP           STATUS        SESSIONS
+  my-app        ● serving     1
+  voice-agent   ○ suspended   long long long long long long long long long long…
+▱▱▱▱ ▰▰▰▰▰▰▰▰ ▰▱▱▱▱▱▱▱

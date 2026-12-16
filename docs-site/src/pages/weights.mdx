@@ -1,0 +1,152 @@
+---
+layout: ../layouts/Doc.astro
+title: Weights & artifacts
+heading: Weights and <em>artifacts</em>
+lead: Ship model files with your app as a verified artifact bundle. Semafore stores the exact files app.json pins by size and SHA-256 and mounts them read-only into your container.
+description: The artifacts section of app.json, how sema-app deploy pins and uploads ./weights, public imports from pinned URLs or Hugging Face, the sema-app artifact commands and their limits.
+sources: ["pkg/appspec/artifacts.go", "cmd/sema-app/deploy.go", "cmd/sema-app/artifacts.go", "cmd/sema-app/artifact_imports.go", "apps/starter.go", "docs/quickstart.md", "pkg/appartifact/quota_contract.go"]
+---
+import Callout from "../components/Callout.astro";
+
+## The artifacts section
+
+```json
+"artifacts": {
+  "mount_path": "/semaphore/artifacts/model",
+  "files": []
+}
+```
+
+This is how the [llm starter](/templates) begins: an empty `files` list that `sema-app deploy`
+fills in. Each entry then has a `path`, `size` and `sha256`.
+
+| Field | Meaning |
+|---|---|
+| `mount_path` | Where the files appear inside your container, read-only. It must be `/semaphore/artifacts` or a path inside it. |
+| `files[].path` | The file's path relative to the mount, using letters, digits, `.`, `_`, `-` and `/`. At most 240 characters. |
+| `files[].size` | The file's exact size in bytes. |
+| `files[].sha256` | `sha256:` followed by the file's 64 lower-case hex digest. |
+
+You rarely write `files` by hand: `sema-app deploy` fills it from your weights directory.
+
+### Limits
+
+- 1 to 256 files per bundle.
+- At most 32 GiB in total.
+- Paths must be unique, also when compared without case, and a file path cannot also name a
+  directory.
+- Your organization has an artifact storage quota. An upload or import that would exceed it is
+  refused with "organization artifact storage quota exceeded".
+
+## Deploy uploads ./weights
+
+When `app.json` has an `artifacts` section, `sema-app deploy`:
+
+1. Lists every regular file under `./weights` (or the directory you pass with `--weights DIR`),
+   with its size and SHA-256, in path order. Hidden files and directories, such as a download
+   tool's `.cache`, are skipped. Links and special files are refused.
+2. Writes that list into `app.json` when it differs, like the image digest. Changed weights are
+   pinned again on the next deploy.
+3. Uploads the files. Files already uploaded are not sent again, and an interrupted upload resumes
+   when you run `deploy` again.
+4. Deploys the revision with that bundle.
+
+```bash
+sema-app deploy
+sema-app deploy --weights ../models/my-model
+```
+
+If `app.json` declares weights but the directory does not exist, `deploy` stops before building
+anything. The [llm starter](/templates) uses exactly this flow: `fetch-weights.sh` fills
+`./weights`, and `deploy` does the rest.
+
+<Callout kind="note" title="Point your engine at the mount">
+Start your engine from the exact path under `mount_path` and keep it offline, so it uses the
+files you pinned and never resolves a model name to a different version at start.
+</Callout>
+
+## Import public weights
+
+For public files whose sizes and SHA-256 hashes are already pinned in `app.json`, Semafore can
+fetch them near storage instead of uploading them from your computer. Add `artifact-source.json`
+beside `app.json`. List one HTTPS URL per manifest path:
+
+```json
+{
+  "source_revision": "release-123",
+  "sources": {
+    "weights/model.bin": "https://models.example/releases/123/model.bin"
+  }
+}
+```
+
+Or name a public Hugging Face repository at a full commit:
+
+```json
+{
+  "huggingface": {
+    "repository": "owner/repository",
+    "revision": "FULL_40_CHARACTER_COMMIT_HASH"
+  }
+}
+```
+
+The CLI builds each file's URL at that commit from the manifest paths. Branch names, tags and
+short hashes are refused, and `huggingface` cannot be combined with `sources`. The CLI does not
+discover a model's manifest or trust a filename as a checksum: sizes and hashes must be pinned in
+`app.json`.
+
+Then run `sema-app deploy`. It starts the import, waits for it to succeed and deploys. No local
+`weights` directory is needed. `artifact-source.json` and `--weights` cannot be used together;
+remove the source file to go back to uploading.
+
+Rules for sources:
+
+- Files must be public. URLs cannot carry credentials or query tokens.
+- The source and any redirect or CDN hostnames must be allowed for your deployment, and public
+  imports must be enabled.
+- The source file is at most 256 KiB.
+
+### Import jobs
+
+An import is a durable job with an ID starting `imp_`. The CLI prints it and saves it in the
+deployment report. Ctrl-C stops waiting without cancelling the job.
+
+```bash
+sema-app artifact import
+sema-app artifact import-status --job IMPORT_JOB_ID
+sema-app artifact import-cancel --job IMPORT_JOB_ID
+```
+
+`artifact import` imports the current project's source file without deploying. It waits up to
+`--wait` (default 2 hours); a timeout leaves the job running. Rerunning an identical active or
+successful request finds the same job. A failed or cancelled request can start a new attempt.
+Terminal job status may expire after seven days; your verified artifact does not.
+
+## The artifact commands
+
+`sema-app deploy` covers most uses. The `artifact` commands work on bundles directly, for
+scripts and for the lower-level `app deploy` and `deployment stage` flows.
+
+| Command | Does |
+|---|---|
+| `sema-app artifact upload --spec app.json --source DIR` | Uploads the files the spec's manifest names from `DIR`. Resumes an interrupted upload. |
+| `sema-app artifact status --app APP --artifact ID` | Shows a bundle's upload status. |
+| `sema-app artifact import` | Imports from `artifact-source.json` (or `--source FILE`). |
+| `sema-app artifact import-status --job ID` | Shows an import job. |
+| `sema-app artifact import-cancel --job ID` | Cancels an import job. |
+
+Inside a project directory, `--spec` and `--app` default to the project's `app.json`, and
+`--org` defaults to the organization you chose at sign-in.
+
+`artifact upload` options:
+
+| Flag | Effect |
+|---|---|
+| `--restart` | Resend every chunk after you correct an integrity failure. |
+| `--report FILE` | Save upload payload counts and committed starting offsets, also on failure. |
+| `--output json` | Machine-readable result. |
+
+The artifact ID is the bundle's digest, computed from the manifest. Pass it to
+`sema-app app deploy --artifact ID` or `sema-app deployment stage --artifact ID` to reuse a
+verified bundle.

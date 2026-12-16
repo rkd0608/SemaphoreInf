@@ -19,9 +19,14 @@ import (
 //     unless "user" says otherwise), a read-only root with a size-bounded /tmp scratch, and
 //     every Linux capability dropped.
 type Process struct {
-	PID1   bool   `json:"pid1"`
-	User   string `json:"user,omitempty"`
-	Strict bool   `json:"strict,omitempty"`
+	// PID1 runs the app itself as PID 1 instead of under the platform's init; it must then
+	// handle SIGTERM.
+	PID1 bool `json:"pid1"`
+	// User runs the app as a numeric "UID" or "UID:GID" instead of the image's user.
+	User string `json:"user,omitempty"`
+	// Strict applies the strict profile: non-root user, read-only root with a bounded /tmp,
+	// no Linux capabilities.
+	Strict bool `json:"strict,omitempty"`
 }
 
 // StrictDefaultUser runs strict-profile apps that declare no user.

@@ -1,0 +1,118 @@
+---
+layout: ../layouts/Doc.astro
+title: Session grants
+heading: One grant, <em>one</em> session.
+lead: Your users never see a Semafore key. Your backend mints a short-lived, one-use session grant; your client spends it to open exactly one session.
+description: How a backend mints a one-use session grant with a sessions:mint key, the rules every grant follows, and how a session is ended.
+sources: ["pkg/directory/appdir/session_grants.go", "pkg/directory/appdir/admit_pipeline.go", "pkg/directory/appdir/gateway.go", "pkg/appapi/organizations.go", "pkg/gateway/app_handshake.go", "pkg/gateway/app_webrtc.go", "cmd/sema-app/organizations.go", "cmd/sema-app/connect.go", "pkg/directory/appdir/org_session_end.go", "docs/adr/0090-capacity-aware-admission.md"]
+---
+import Callout from "../components/Callout.astro";
+
+## The flow
+
+1. **Your backend** holds a service key that can do one thing: mint session grants for one app.
+2. When a user starts a session, your backend **mints a grant** and hands only the grant to the client.
+3. **Your client** opens one session with it at the gateway, within 60 seconds.
+4. **The gateway** checks the grant, reserves a free slot on a replica, and connects the client to your server. From then on, bytes flow both ways untouched.
+
+A grant opens exactly one session. To open another, mint another.
+
+## 1. Create a minting key
+
+A session-minting key is a service key for exactly one app, with exactly one scope: `sessions:mint`. Create it once and keep it on your server:
+
+```bash
+sema-app org-key create --name backend --app my-app --scopes sessions:mint --ttl-seconds 2592000
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--app` | The one app this key can mint grants for. Required for `sessions:mint`. |
+| `--scopes` | Must be `sessions:mint` alone. |
+| `--ttl-seconds` | Key lifetime, from 1 second to 30 days. Defaults to one day. |
+
+The reply contains the key's token. Store it as a secret on your backend, for example in `SEMA_API_KEY`. Revoke it with `sema-app org-key revoke --key KEY_ID`; see [Organizations & keys](/organizations).
+
+<Callout kind="note">
+Only a service key can mint grants. A person signed in to the CLI cannot mint them directly. `sema-app connect` works around this for you: it creates a five-minute `sessions:mint` key for the app, uses it, and revokes it when it finishes. That needs the owner, admin or developer role.
+</Callout>
+
+## 2. Mint a grant
+
+From your backend, call the API with the minting key:
+
+```text
+POST /v1/orgs/{org}/apps/{app}/session-grants
+Authorization: Bearer <sessions:mint key>
+Content-Type: application/json
+
+{ "max_duration_s": 900 }
+```
+
+The body is optional. `max_duration_s`, when given, must be 1 to 86400. A successful reply is HTTP 201 with `Cache-Control: no-store`:
+
+```json
+{ "ok": true, "data": { "token": "sg_…", "expires_at": "…", "max_duration_s": 900 } }
+```
+
+Give the client only `data.token`. From a shell or a script, the CLI does the same call:
+
+```bash
+SEMA_API_KEY="$MINT_KEY" sema-app session grant --app my-app --output json
+```
+
+Add `--max-duration-s N` to cap this one session.
+
+## 3. Connect
+
+The client opens the session at the gateway with the grant:
+
+- **WebSocket:** `wss://<gateway>/v1/apps/<app>/sessions`
+- **HTTP streaming:** `https://<gateway>/v1/apps/<app>/stream/<your path>`
+- **WebRTC:** `POST https://<gateway>/v1/apps/<app>/webrtc-sessions`
+
+For hosted Semafore, the gateway is your API origin: the same host the CLI signs in to. How to present the grant from a browser, a server or `curl` is on [Connecting clients](/clients).
+
+## Rules every grant follows
+
+| Rule | What happens otherwise |
+| --- | --- |
+| **One use.** A grant opens one session. | A second attempt is refused with HTTP 401 `invalid or unavailable session grant`. Mint a fresh one. |
+| **Expires 60 seconds after minting**, or when its minting key expires, whichever is first. | An expired grant is refused with HTTP 401. Mint the grant right before the client connects. |
+| **Bound to one app.** | A grant for another app is refused with HTTP 401. |
+| **The app must be active** when the grant is minted. | Minting fails with [`not_found`](/errors#not_found). |
+| **Key revocation is immediate.** | Revoking or expiring the minting key refuses its unused grants at once, even one already waiting in line. |
+| **Never in the URL.** | A grant in the query string is refused with HTTP 400 `credential in query`. So are the parameter names `session_grant`, `sema_grant`, `access_token` and `resume_grant`. |
+| **One credential per request.** | A grant in both the header and a subprotocol is refused with HTTP 400 `mixed credential carriers`. |
+
+### A grant keeps its place in line
+
+The 60-second expiry is checked when the client presents the grant. If no slot is free and the client asked to wait (see [Capacity & 503s](/capacity)), a grant presented in time keeps its place in line until the client's own deadline, even past 60 seconds.
+
+### How long the session may last
+
+A session ends at the earliest of:
+
+- the app's `session.max_duration_s`;
+- the grant's `max_duration_s`, if you set one;
+- a maximum duration set for your organization or app, if one applies.
+
+It also ends after `session.idle_timeout_s` with no traffic in either direction. See [Close codes](/close-codes) for what the client receives.
+
+## Session IDs
+
+When the session opens, the gateway answers with the response header `X-Semaphore-Session-ID`, a 32-character lowercase hex ID. Log it on your side. It appears in `sema-app app logs` (as `session_id`) and in usage records, and you need it to end the session.
+
+## Ending a session
+
+```bash
+sema-app session end --session SESSION_ID --wait 30s
+```
+
+This asks the platform to end one live session of the app. The client receives close code 1000 with reason `ended_by_org`, your server's connection is closed, and the session is metered up to its end. `--wait` waits up to that long for the session and its relay to be cleaned up; without it the command returns once the request is accepted.
+
+Ending a session needs an organization owner or admin, or a service key for the app with the single scope `sessions:end`.
+
+## Limits that can refuse a session
+
+Your organization may have limits set on how many sessions it or one app holds at once, and how many may wait. When the waiting limit is reached, a new session is refused at once with HTTP 429 `app admission queue full`. When the held-sessions limit is reached, a grant session waits in line for one of your organization's own sessions to end, up to the client's deadline, and is then refused with HTTP 429 `session quota reached`. These limits are set for your organization by the platform; ask if you need them changed.

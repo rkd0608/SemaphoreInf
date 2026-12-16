@@ -1,0 +1,98 @@
+---
+layout: ../layouts/Doc.astro
+title: Health checks & warmup
+heading: Health checks and <em>warmup</em>
+lead: A replica takes sessions only when it is ready. You declare what ready means with a health path, an optional warmup call and an optional WebSocket probe.
+description: How health.path, health.startup_timeout_s, warmup and probe decide when a Semafore replica is ready to take sessions.
+sources: ["pkg/appspec/appspec.go", "pkg/agent/app_replica.go", "pkg/agent/app_warmup.go", "pkg/agent/engine_restart.go", "pkg/directory/appdir/gateway_probe.go", "docs/adr/0130-ready-means-streamable.md"]
+---
+import Callout from "../components/Callout.astro";
+
+```json
+"health": {"path": "/health", "startup_timeout_s": 600},
+"warmup": {"path": "/warmup", "timeout_s": 120}
+```
+
+## How a replica becomes ready
+
+Each time a replica's process starts (the first start, a restart after a session, or a
+replacement), Semafore runs these steps in order:
+
+1. **Start.** Your container starts with its `command`. If your app declares
+   [artifacts](/weights) or [secrets](/secrets), they are mounted first.
+2. **Health.** Semafore polls `GET health.path` on your `port` until it returns HTTP 200. If the
+   process exits first, or `health.startup_timeout_s` passes, the start fails and the process is
+   stopped.
+3. **Warmup** (optional). Semafore sends one empty `POST` to `warmup.path`. It must return 200 or
+   204 within `warmup.timeout_s`. Then it checks health once more.
+4. **Gateway check.** The gateway requests `health.path` through its own route to the replica and
+   needs a 2xx answer. This proves clients can reach the replica, not only the local machine.
+5. **Probe** (optional, WebSocket apps). The gateway sends your declared probe message and checks
+   the reply.
+
+Only then does the replica take sessions.
+
+## health
+
+| Field | Rule |
+|---|---|
+| `health.path` | An absolute path on your server, with no query or fragment. Return HTTP 200 only once your model is loaded and you can serve. |
+| `health.startup_timeout_s` | `1` to `3600` seconds. Allow for weight loading: large models take minutes. |
+
+Return 200 from `health.path` only when your server can serve a session. Any other status means
+"not yet".
+
+## warmup
+
+A health check can pass before your app has compiled graphs, allocated buffers or run a first
+generation, so the first session would pay for that work. `warmup` lets your app do it before it
+takes sessions.
+
+| Field | Rule |
+|---|---|
+| `warmup.path` | An absolute path on your server. It cannot be the platform's lifecycle path, `/_semaphore/resident/v1`. |
+| `warmup.timeout_s` | At least `1`, and no more than `health.startup_timeout_s`. |
+
+How the call works:
+
+- One `POST` with an empty body, to your own server on its port. No redirects are followed.
+- Only `200` or `204` counts as success. The response body is ignored and never logged.
+- The call is made once and not retried, because repeating a setup step could duplicate work.
+- Health and warmup share one startup budget: `health.startup_timeout_s` covers both.
+- It runs once per fresh process. With `"recycle": "reuse"` it does not run again for each
+  session; with `restart_after_session` it runs after each restart.
+- If warmup fails, times out or the process exits, the replica stays out of service and its
+  process is stopped.
+
+Finish your warmup in a clean state: the next request your server sees may be a real session.
+
+## probe
+
+For WebSocket apps, `probe` proves useful serving, separately from the health path. The gateway
+opens a WebSocket on your app's `path`, sends `send` as one message and requires a reply of the
+same type that starts with `expect`.
+
+```json
+"probe": {"send": "cGluZw==", "expect": "cG8=", "text": true, "timeout_s": 5}
+```
+
+| Field | Rule |
+|---|---|
+| `send` | The bytes to send, 1 to 4096 bytes. In JSON, a base64 string (here `ping`) or an array of byte values. |
+| `expect` | The prefix the reply must start with, 1 to 4096 bytes, encoded the same way. |
+| `text` | `true` sends a text message and expects a text reply; both must be valid UTF-8. Otherwise binary. |
+| `timeout_s` | `1` to `60` seconds for the whole exchange. |
+
+Semafore assigns no meaning to either message. A `probe` on a non-WebSocket app is refused.
+
+## When startup fails
+
+A replica that fails any step does not take sessions. `sema-app app status` shows each
+replica's phase, including the startup step a starting replica is on. `sema-app app diagnostics`
+lists recent failures with a fixed reason code, such as `startup_timeout` or `process_exited`.
+See [Logs & diagnostics](/logs).
+
+<Callout kind="note" title="Readiness is not a guarantee of speed">
+A warmup that returns success only tells Semafore your app says it is ready. Make the hook do the
+real work, such as a dummy generation, so the first session does not pay for it.
+</Callout>

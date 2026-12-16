@@ -1,0 +1,93 @@
+---
+layout: ../../layouts/Doc.astro
+title: TypeScript SDK
+heading: Agents in <em>TypeScript</em>
+lead: "@semafore-inc/runtime runs realtime agents on Node, on the same Rust kernel as the Python SDK. Your code supplies tools, change handlers and tasks."
+description: Install @semafore-inc/runtime, write an agent in TypeScript, and see how it differs from the Python SDK.
+sources: ["sdk/typescript/runtime/README.md", "sdk/typescript/runtime/package.json", "sdk/typescript/runtime/src/index.ts", "sdk/typescript/runtime/src/agent.ts", "sdk/typescript/runtime/src/models.ts", "sdk/typescript/runtime/src/serve.ts"]
+---
+import Callout from "../../components/Callout.astro";
+import CodeFile from "../../components/CodeFile.astro";
+
+## Install
+
+```bash
+npm install @semafore-inc/runtime
+```
+
+The package needs Node 22.18 or newer. Installing it also installs the prebuilt kernel for your
+machine:
+
+| Platform | Kernel package |
+|---|---|
+| macOS on Apple silicon | `@semafore-inc/runtime-darwin-arm64` |
+| macOS on Intel | `@semafore-inc/runtime-darwin-x64` |
+| Linux x64, glibc 2.28 or newer | `@semafore-inc/runtime-linux-x64-gnu` |
+| Linux arm64, glibc 2.28 or newer | `@semafore-inc/runtime-linux-arm64-gnu` |
+| Windows x64 | `@semafore-inc/runtime-win32-x64-msvc` |
+
+On other platforms, build the kernel from source with `npm run build:native` in the package
+directory. A source build beside the package takes precedence over the prebuilt one, and the
+`SEMAFORE_NODE_BINDING` environment variable takes precedence over both.
+
+## A first agent
+
+<CodeFile path="sdk/typescript/runtime/README.md" lines="9-37" lang="ts" title="An agent with a tool, a handler and a fenced task" />
+
+The agent runs on the Node event loop. The kernel never waits on that loop to handle an
+interrupt, so a busy handler does not delay cancelling a turn.
+
+## The API
+
+| Call | What it does |
+|---|---|
+| `new Agent(name, model, { instructions, slow, models })` | Creates an agent. `slow` is for background tasks and defaults to `model`; `models` adds named extras. |
+| `agent.tool(name, { description, parameters }, fn)` | Registers a tool the model may call with `(ctx, args)`. `parameters` is a JSON Schema object; the default is no arguments. |
+| `agent.on(pattern, fn)` | Calls `fn(ctx, change)` whenever a matching key changes: a key, a prefix ending in `*`, or `*`. |
+| `agent.task(fn, name?)` | Registers a task and returns its name. `ctx.spawn` does this for you. |
+| `ctx.get(key, fallback)`, `ctx.snapshot()` | Read the latest committed value, or every key. |
+| `ctx.commit(key, value)` | Writes a key unconditionally. |
+| `ctx.spawn(fn, { reads, survives, deadline, lane, args })` | Starts `fn(ctx, args)` as a task. `deadline` is in seconds; `args` must be JSON. |
+| `ctx.image(trackId)` | The newest kept camera still of a track. |
+| `ctx.publish(topic, data)` | Sends an explicit `app.event` to clients that negotiated `app.events`. |
+| `serve(agent, { host, port, revision })` | Serves the agent and returns `{ url, done, stop() }`. Port `0` picks a free port. |
+| `run(agent, opts)` | Serves until SIGINT or SIGTERM. |
+
+`serve` listens for WebSocket connections and returns the `/agent` URL. When the platform assigns
+an ICE port (`SEMA_WEBRTC_ICE_UDP_PORT`), it also serves WebRTC on `/signal`. The address
+defaults to `SEMAFORE_HOST`, else 127.0.0.1, and `PORT`, else 8765.
+
+A task's `TaskContext.commit` is fenced exactly as in Python: the result is kept only if every key
+in `reads` is unchanged when the task finishes, and a task commits at most one result.
+
+## Models
+
+| Factory | Kind |
+|---|---|
+| `models.openaiCompatible(model, { baseUrl, apiKeyEnv, vision })` | An OpenAI-compatible chat endpoint: OpenAI, vLLM, or vLLM served on Semafore. The key is read from `apiKeyEnv` (default `OPENAI_API_KEY`) inside Rust and never enters JavaScript. |
+| `models.fake(scripts)` | A scripted model for tests and offline work: one script per reply, the last repeats. |
+| `models.echo(delayMs)` | Echoes the user word by word. |
+
+## Differences from the Python SDK
+
+- Tools declare their arguments as JSON Schema; TypeScript has no runtime type hints.
+- Tasks are named after their function. `agent.task(fn, name)` names one explicitly, and two
+  different functions cannot share a name. Anonymous functions need a name.
+- Every call into your code gets `ctx.signal`, an `AbortSignal` aborted when the runtime drops the
+  call: an interrupt cancels the turn, a newer read makes a task obsolete, or the session ends.
+
+<Callout kind="warn" title="Not in TypeScript yet">
+Speech, voice activity detection, transcribers, realtime models, durable actions and world
+streams are not available in `@semafore-inc/runtime` yet. A tool declared with an effect other
+than `read` is refused. Use the [Python SDK](/sdk/python) for those.
+WebRTC turns on as in Python, but has not yet been exercised from Node.
+</Callout>
+
+## Conformance
+
+`runConformance(directory)` runs every transcript in a directory against the kernel, and
+`protocolVersion()` returns the kernel's protocol version. See [Protocol v1](/sdk/protocol).
+
+## Clients
+
+Clients connect with [`@semafore-inc/client`](/sdk/client), exactly as they do to a Python agent.

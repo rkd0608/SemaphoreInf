@@ -438,6 +438,19 @@ type OrgAppStatus struct {
 	SessionPath      string `json:"session_path"`
 	// AppID names this incarnation of the app; a recreated name gets a new one (ADR-121).
 	AppID string `json:"app_id,omitempty"`
+	// Spec summarizes the serving revision's spec.
+	Spec       *AppSpecSummary `json:"spec_summary,omitempty"`
+	activeSpec []byte
+}
+
+// AppSpecSummary is the part of the serving spec a status screen shows.
+type AppSpecSummary struct {
+	Protocol           string      `json:"protocol"`
+	Recycle            string      `json:"recycle"`
+	SessionsPerReplica int         `json:"sessions_per_replica"`
+	MinWarm            int         `json:"min_warm"`
+	MaxReplicas        int         `json:"max_replicas"`
+	GPU                appspec.GPU `json:"gpu"`
 }
 
 type OrgApp struct {

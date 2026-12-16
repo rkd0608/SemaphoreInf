@@ -1,0 +1,173 @@
+---
+layout: ../layouts/Doc.astro
+title: Templates
+heading: Start from a <em>template</em>
+lead: sema-app init writes a complete, deployable project. Pick the WebSocket echo starter for CPU or the vLLM starter for a streaming LLM on a GPU. The Runtime SDK adds an agent starter.
+description: The echo and llm starters written by sema-app init, and the Runtime SDK agent starter, file by file.
+sources: ["apps/starter.go", "cmd/sema-app/app_local.go", "cmd/sema-app/init_view.go", "apps/starters/websocket/", "apps/starters/llm/", "apps/echo/server.py", "apps/examples/echo.json", "sdk/templates/agent-starter/"]
+---
+import Callout from "../components/Callout.astro";
+import CodeFile from "../components/CodeFile.astro";
+
+## sema-app init
+
+```bash
+sema-app init my-app
+sema-app init --template llm my-llm
+sema-app init --gpu L40S my-gpu-app
+```
+
+`init` creates a new directory named after the app (or `--dir DIR`) and writes the starter's
+files into it. It refuses to write into a directory that already exists. The name must be a
+valid app name: lower-case letters, digits and hyphens.
+
+| Flag | Effect |
+|---|---|
+| `--template echo` | WebSocket echo app on CPU. The default. |
+| `--template llm` | vLLM serving an OpenAI-compatible API over HTTP streaming, on a GPU. |
+| `--gpu TYPE` | Run on this GPU type, one per replica. `llm` defaults to `L40S`. |
+| `--dir DIR` | Write the project here instead of a directory named after the app. |
+
+In an interactive terminal without `--template`, `init` asks which starter to use; Enter picks
+`echo`.
+
+## echo: WebSocket on CPU
+
+A tiny server that echoes every WebSocket message on `/echo`. It uses only Python's standard
+library and runs anywhere Docker runs.
+
+| File | Purpose |
+|---|---|
+| `app.json` | Image, protocol, health and scaling. |
+| `server.py` | The WebSocket echo server. |
+| `Dockerfile` | Builds the image from `server.py`. |
+| `image-proof.json` | Pins the base image by digest. |
+| `.dockerignore` | Keeps everything but `server.py` out of the build. |
+| `README.md` | What each file does. |
+| `client.sh` | Tests the running app against `fixture.json`. |
+| `fixture.json` | Messages to send and the replies to expect. |
+
+### app.json
+
+The starter's `app.json` is the [echo example](/app-json) with your app's name, these changes and
+nothing else:
+
+- `image` is the pinned Python base image. `sema-app deploy` replaces it with the digest of the
+  image it builds from your `Dockerfile`.
+- `command` is `["python", "-u", "/app/server.py"]`, so the code in the built image is what runs.
+- `scaling.max_replicas` is `1`.
+- With `--gpu TYPE`, `gpu` becomes `{"type": "TYPE", "count": 1}`.
+
+It serves WebSocket on port `8765` at `/echo`, answers health on `/health`, takes one session per
+replica and restarts after each session.
+
+### server.py
+
+<CodeFile path="apps/echo/server.py" title="server.py" />
+
+The server answers `GET /health` with HTTP 200 and accepts WebSocket upgrades on `/echo`. It
+echoes text and binary messages, answers pings and replies to a close frame.
+
+### Dockerfile and client
+
+<CodeFile path="apps/starters/websocket/Dockerfile" title="Dockerfile" />
+
+`init` replaces `{{IMAGE}}` with the pinned base image from `image-proof.json`.
+
+<CodeFile path="apps/starters/websocket/client.sh" title="client.sh" />
+
+<CodeFile path="apps/starters/websocket/fixture.json" title="fixture.json" />
+
+`client.sh` runs `sema-app app test`, which connects to the app behind the local gateway that
+`sema-app run` started, sends each `send` in order and checks each reply against `expect`. A
+message is either `text` or `base64` for binary.
+
+### Run and deploy
+
+```bash
+cd my-app
+sema-app run
+./client.sh
+sema-app deploy
+sema-app connect --message "hello"
+```
+
+## llm: vLLM over streaming HTTP on a GPU
+
+Serves a small open model (Qwen2.5-0.5B-Instruct at a pinned revision) with vLLM's
+OpenAI-compatible API. Each streaming request is one session. There is no `Dockerfile`: the app
+runs the pinned public vLLM image, and the model files are uploaded as
+[artifacts](/weights).
+
+| File | Purpose |
+|---|---|
+| `app.json` | The pinned vLLM image, command, GPU and an empty weights manifest. |
+| `fetch-weights.sh` | Downloads the pinned model into `./weights`. |
+| `request.sh` | Streams one completion from the deployed app. |
+| `README.md` | What each file does. |
+
+### app.json
+
+`init` generates `app.json` from these values:
+
+<CodeFile path="apps/starter.go" lines="99-126" title="apps/starter.go (the llm starter's spec)" />
+
+It also adds `"artifacts": {"mount_path": "/semaphore/artifacts/model", "files": []}`. The
+`files` list starts empty; `sema-app deploy` fills it from `./weights` with each file's path,
+size and SHA-256. vLLM reads the model from that mount path.
+
+The model runs offline (`HF_HUB_OFFLINE=1`), so it uses exactly the files you uploaded and never
+resolves a model name at start.
+
+### fetch-weights.sh and request.sh
+
+<CodeFile path="apps/starters/llm/fetch-weights.sh" title="fetch-weights.sh" />
+
+<CodeFile path="apps/starters/llm/request.sh" title="request.sh" />
+
+`init` replaces `{{APP}}` with your app's name.
+
+### Run and deploy
+
+```bash
+cd my-llm
+./fetch-weights.sh
+sema-app deploy
+./request.sh
+```
+
+`fetch-weights.sh` needs Python with `huggingface_hub`. `deploy` pins and uploads the files in
+`./weights`, deploys to a GPU worker and waits until the app is live. The first start loads the
+model, which takes a few minutes. To serve another model, replace `./weights` with its files and
+deploy again; `app.json` is updated for you.
+
+## Agent starter (Runtime SDK)
+
+The [Runtime SDK](/sdk) ships an agent starter in `sdk/templates/agent-starter`. It is not
+written by `sema-app init`; copy the directory. It deploys with the same `sema-app run` and
+`sema-app deploy` flow.
+
+<CodeFile path="sdk/templates/agent-starter/agent.py" title="agent.py" />
+
+Without `SEMAFORE_MODEL` the agent uses an offline echo model. With it, the agent calls an
+OpenAI-compatible endpoint at `SEMAFORE_BASE_URL`.
+
+<CodeFile path="sdk/templates/agent-starter/app.json" title="app.json" />
+
+The `image` is a placeholder; `sema-app deploy` builds the `Dockerfile` and pins the real digest.
+The agent serves WebSocket on `/agent` and health on `/health`, takes one session per replica and
+restarts after each session.
+
+<CodeFile path="sdk/templates/agent-starter/Dockerfile" title="Dockerfile" />
+
+<Callout kind="note" title="Until the SDK is on PyPI">
+The `Dockerfile` installs the SDK from a source distribution in `vendor/`. Run
+`./vendor-sdk.sh` (it needs `maturin`) before the first build to put it there.
+</Callout>
+
+For WebRTC, copy `app.webrtc.json` over `app.json`. The same agent code serves both:
+
+<CodeFile path="sdk/templates/agent-starter/app.webrtc.json" title="app.webrtc.json" />
+
+It uses protocol `webrtc` with signaling on `/signal`, ICE on UDP port `8766` and resident
+reconnect on. See [WebSocket, WebRTC, HTTP](/protocols).

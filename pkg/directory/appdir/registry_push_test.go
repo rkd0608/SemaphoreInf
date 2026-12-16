@@ -53,10 +53,21 @@ func TestPgRegistryPushAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	issued := 0
+	labels := map[string]bool{}
 	for _, e := range events {
 		if e.Action == registryPushAuditAction && e.Target == "my-app" {
 			issued++
+			// A member is labelled by email, a service key by its name.
+			switch {
+			case e.ActorKind == "human" && e.ActorID == "push-owner":
+				labels["owner"] = e.ActorLabel == "push-owner@example.test"
+			case e.ActorKind == "service_key" && e.ActorID == deployer.ID:
+				labels["key"] = e.ActorLabel == "ci"
+			}
 		}
+	}
+	if !labels["owner"] || !labels["key"] {
+		t.Fatalf("actor labels %v in %+v", labels, events)
 	}
 	if issued != 2 {
 		t.Fatalf("audited %d issuances, want 2", issued)

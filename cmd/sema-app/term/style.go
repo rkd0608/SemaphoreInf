@@ -73,6 +73,7 @@ const (
 	GlyphFail                // ✗ x
 	GlyphWarn                // ! !
 	GlyphNext                // › >
+	GlyphSkip                // – -
 )
 
 var glyphs = map[Glyph]struct {
@@ -84,6 +85,7 @@ var glyphs = map[Glyph]struct {
 	GlyphFail:   {"✗", "x", ToneRed},
 	GlyphWarn:   {"!", "!", ToneAmber},
 	GlyphNext:   {"›", ">", ToneDim},
+	GlyphSkip:   {"–", "-", ToneDim},
 }
 
 // Glyph returns the coloured marker in the form the mode can show.
@@ -97,7 +99,7 @@ func (m Mode) Glyph(g Glyph) string {
 }
 
 // asciiText replaces the few non-ASCII marks sema-app writes in text, for plain streams.
-var asciiText = strings.NewReplacer("→", "->", "←", "<-", "·", "-", "…", "...", "—", "-", "–", "-", "×", "x")
+var asciiText = strings.NewReplacer("→", "->", "←", "<-", "·", "-", "…", "...", "—", "-", "–", "-", "×", "x", "●", "*", "○", "o", "▰", "#", "▱", "-", "■", "#", "□", "-", "↗", "->")
 
 // Text returns s in the form the mode can show: unchanged on Unicode streams, with its
 // arrows, dots and ellipses spelt in ASCII otherwise.

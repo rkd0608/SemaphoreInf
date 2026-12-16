@@ -1,0 +1,1996 @@
+[
+  {
+    "name": "auth",
+    "summary": "Sign in or out of a hosted origin, and manage your sessions",
+    "actions": [
+      {
+        "name": "login",
+        "usage": "sema-app auth login [options]",
+        "flags": [
+          {
+            "name": "device",
+            "type": "string",
+            "usage": "login: a label for this session in sema-app auth sessions (default: this CLI's OS/architecture)"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "login: the organization to use by default (default: your only one, or your previous choice)"
+          },
+          {
+            "name": "origin",
+            "type": "string",
+            "usage": "hosted HTTPS origin (defaults to SEMA_API_URL, then the remembered origin)"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "logout",
+        "usage": "sema-app auth logout [options]",
+        "flags": [
+          {
+            "name": "origin",
+            "type": "string",
+            "usage": "hosted HTTPS origin (defaults to SEMA_API_URL, then the remembered origin)"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "sessions",
+        "usage": "sema-app auth sessions [revoke ID] [options]",
+        "flags": [
+          {
+            "name": "origin",
+            "type": "string",
+            "usage": "hosted HTTPS origin (defaults to SEMA_API_URL, then the remembered origin)"
+          },
+          {
+            "name": "others",
+            "usage": "sessions revoke: end every session except this one"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "whoami",
+    "summary": "Show the current hosted identity",
+    "usage": "sema-app whoami [options]",
+    "flags": [
+      {
+        "name": "origin",
+        "type": "string",
+        "usage": "hosted HTTPS origin (defaults to SEMA_API_URL, then the remembered origin)"
+      },
+      {
+        "name": "output",
+        "type": "value",
+        "usage": "machine-readable result format (json)"
+      }
+    ]
+  },
+  {
+    "name": "app",
+    "summary": "Run, test, deploy, and operate apps",
+    "actions": [
+      {
+        "name": "run",
+        "usage": "sema-app app run",
+        "flags": [
+          {
+            "name": "artifact-root",
+            "type": "string",
+            "usage": "private local store containing the prepared artifact bundle"
+          },
+          {
+            "name": "control",
+            "type": "string",
+            "usage": "loopback management address",
+            "default": "127.0.0.1:8097"
+          },
+          {
+            "name": "gpus",
+            "type": "string",
+            "usage": "operator-allocated GPU IDs, comma separated"
+          },
+          {
+            "name": "host-port",
+            "type": "int",
+            "usage": "first loopback port published by Docker (defaults to the spec port)"
+          },
+          {
+            "name": "image-proof",
+            "type": "string",
+            "usage": "registry document proof for an exact Linux amd64 image"
+          },
+          {
+            "name": "listen",
+            "type": "string",
+            "usage": "loopback WebSocket gateway address",
+            "default": "127.0.0.1:8080"
+          },
+          {
+            "name": "local-image",
+            "type": "string",
+            "usage": "run this locally built image instead of the spec's (sema-app run sets it)"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization that owns the prepared artifact bundle"
+          },
+          {
+            "name": "spec",
+            "type": "string",
+            "usage": "app spec file",
+            "default": "app.json"
+          },
+          {
+            "name": "usage-log",
+            "type": "string",
+            "usage": "local session-minutes journal",
+            "default": "sema-usage.jsonl"
+          }
+        ]
+      },
+      {
+        "name": "test",
+        "usage": "sema-app app test",
+        "flags": [
+          {
+            "name": "fixture",
+            "type": "string",
+            "usage": "ordered WebSocket request and expected response pairs",
+            "default": "fixture.json"
+          },
+          {
+            "name": "spec",
+            "type": "string",
+            "usage": "app spec file",
+            "default": "app.json"
+          },
+          {
+            "name": "timeout",
+            "type": "duration",
+            "usage": "time to connect and match every response (maximum 2m)",
+            "default": "10s"
+          },
+          {
+            "name": "url",
+            "type": "string",
+            "usage": "complete session URL (defaults to the local gateway for this app)"
+          }
+        ]
+      },
+      {
+        "name": "deploy",
+        "usage": "sema-app app deploy [options]",
+        "flags": [
+          {
+            "name": "artifact",
+            "type": "string",
+            "usage": "reuse a verified artifact bundle for organization deployment"
+          },
+          {
+            "name": "follow",
+            "usage": "app logs|deploy --org: stream the app's output live (Ctrl-C to stop)"
+          },
+          {
+            "name": "image-proof",
+            "type": "string",
+            "usage": "exact registry document proof file for organization deployment"
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "registry-server",
+            "type": "string",
+            "usage": "private registry host, e.g. ghcr.io"
+          },
+          {
+            "name": "registry-user",
+            "type": "string",
+            "usage": "private registry username (token from SEMA_REGISTRY_TOKEN)"
+          },
+          {
+            "name": "secret-versions",
+            "type": "string",
+            "usage": "comma-separated local secret version IDs"
+          },
+          {
+            "name": "spec",
+            "type": "string",
+            "usage": "app spec file to deploy"
+          }
+        ]
+      },
+      {
+        "name": "list",
+        "usage": "sema-app app list [options]",
+        "flags": [
+          {
+            "name": "after",
+            "type": "string",
+            "usage": "next_after cursor for an organization app list or usage page"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "status",
+        "usage": "sema-app app status [options]",
+        "flags": [
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "logs",
+        "usage": "sema-app app logs [options]",
+        "flags": [
+          {
+            "name": "follow",
+            "usage": "app logs|deploy --org: stream the app's output live (Ctrl-C to stop)"
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "since",
+            "type": "int",
+            "usage": "app logs --follow: first show the last this many seconds (0-3600)",
+            "default": "3600"
+          }
+        ]
+      },
+      {
+        "name": "diagnostics",
+        "usage": "sema-app app diagnostics [options]",
+        "flags": [
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "text",
+            "usage": "app diagnostics: plain text instead of JSON"
+          }
+        ]
+      },
+      {
+        "name": "usage",
+        "usage": "sema-app app usage [options]",
+        "flags": [
+          {
+            "name": "after",
+            "type": "string",
+            "usage": "next_after cursor for an organization app list or usage page"
+          },
+          {
+            "name": "csv",
+            "usage": "app usage: the settled export as CSV (needs --from and --to)"
+          },
+          {
+            "name": "from",
+            "type": "string",
+            "usage": "app usage: settled export window start, RFC 3339 UTC (with --to)"
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "to",
+            "type": "string",
+            "usage": "app usage: settled export window end, exclusive, RFC 3339 UTC (with --from)"
+          }
+        ]
+      },
+      {
+        "name": "pause",
+        "usage": "sema-app app pause [options]",
+        "flags": [
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "resume",
+        "usage": "sema-app app resume [options]",
+        "flags": [
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "suspend",
+        "usage": "sema-app app suspend [options]",
+        "flags": [
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "drain",
+        "usage": "sema-app app drain [options]",
+        "flags": [
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "worker",
+            "type": "string",
+            "usage": "app drain|replace: worker (allocation) ID"
+          }
+        ]
+      },
+      {
+        "name": "replace",
+        "usage": "sema-app app replace [options]",
+        "flags": [
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "worker",
+            "type": "string",
+            "usage": "app drain|replace: worker (allocation) ID"
+          }
+        ]
+      },
+      {
+        "name": "delete",
+        "usage": "sema-app app delete [options]",
+        "flags": [
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "app or tenant name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID for scoped app commands"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "wait",
+            "type": "duration",
+            "usage": "app delete: how long to wait for confirmed retirement (0 returns after the request)",
+            "default": "10m0s"
+          },
+          {
+            "name": "yes",
+            "usage": "app delete: delete without asking (required when not run in a terminal)"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "init",
+    "summary": "Scaffold a realtime app project",
+    "usage": "sema-app init [--template echo|llm] [--gpu TYPE] NAME",
+    "flags": [
+      {
+        "name": "dir",
+        "type": "string",
+        "usage": "new project directory (defaults to NAME)"
+      },
+      {
+        "name": "gpu",
+        "type": "string",
+        "usage": "run on this GPU type, one per replica (for example L40S); llm defaults to L40S"
+      },
+      {
+        "name": "template",
+        "type": "string",
+        "usage": "starter: echo (WebSocket, CPU) or llm (vLLM over HTTP streaming, GPU)",
+        "default": "echo"
+      }
+    ]
+  },
+  {
+    "name": "deploy",
+    "summary": "Build, upload weights, deploy and wait until the project's app is live",
+    "usage": "sema-app deploy",
+    "flags": [
+      {
+        "name": "new-build",
+        "usage": "with --remote-build, start another build after the saved operation has finished"
+      },
+      {
+        "name": "no-build",
+        "usage": "deploy the pinned image in app.json without building the Dockerfile"
+      },
+      {
+        "name": "org",
+        "type": "string",
+        "usage": "organization (default: the one chosen at sign-in)"
+      },
+      {
+        "name": "registry",
+        "type": "string",
+        "usage": "your own registry HOST/NAMESPACE to publish to (default: SEMA_REGISTRY, else the platform registry)"
+      },
+      {
+        "name": "remote-build",
+        "usage": "upload source and build on a disposable remote CPU worker; Docker is not required here"
+      },
+      {
+        "name": "report",
+        "type": "string",
+        "usage": "deployment timing report path (default: .sema/deployments/\u003cattempt\u003e.json)"
+      },
+      {
+        "name": "timeout",
+        "type": "duration",
+        "usage": "how long to wait for the app to go live; the deploy keeps running after it",
+        "default": "15m0s"
+      },
+      {
+        "name": "weights",
+        "type": "string",
+        "usage": "directory holding the files app.json declares (default: ./weights)"
+      }
+    ]
+  },
+  {
+    "name": "run",
+    "summary": "Build the project and run it on this machine behind a local gateway",
+    "usage": "sema-app run [options]",
+    "flags": [
+      {
+        "name": "listen",
+        "type": "string",
+        "usage": "local gateway address",
+        "default": "127.0.0.1:8080, or a free port when that is taken"
+      },
+      {
+        "name": "control",
+        "type": "string",
+        "usage": "local management address",
+        "default": "127.0.0.1:8097, or a free port when that is taken"
+      }
+    ]
+  },
+  {
+    "name": "connect",
+    "summary": "Try the deployed app once: send a message or request, print the reply and timings",
+    "usage": "sema-app connect",
+    "flags": [
+      {
+        "name": "app",
+        "type": "string",
+        "usage": "app name (default: the project's app.json)"
+      },
+      {
+        "name": "body",
+        "type": "string",
+        "usage": "HTTP streaming: the request body; @FILE reads a file"
+      },
+      {
+        "name": "content-type",
+        "type": "string",
+        "usage": "HTTP streaming: the body's content type",
+        "default": "application/json"
+      },
+      {
+        "name": "message",
+        "type": "string",
+        "usage": "WebSocket: the text message to send",
+        "default": "hello from sema-app connect"
+      },
+      {
+        "name": "org",
+        "type": "string",
+        "usage": "organization (default: the one chosen at sign-in)"
+      },
+      {
+        "name": "output",
+        "type": "value",
+        "usage": "machine-readable result format (json)"
+      },
+      {
+        "name": "path",
+        "type": "string",
+        "usage": "HTTP streaming: the app's path (default: app.json's path)"
+      },
+      {
+        "name": "timeout",
+        "type": "duration",
+        "usage": "how long to wait for admission and the full reply",
+        "default": "2m0s"
+      }
+    ]
+  },
+  {
+    "name": "image",
+    "summary": "Preview source snapshots, build and publish exact OCI images",
+    "actions": [
+      {
+        "name": "snapshot",
+        "usage": "sema-app image snapshot",
+        "flags": [
+          {
+            "name": "archive",
+            "type": "string",
+            "usage": "write captured source to this new tar file"
+          },
+          {
+            "name": "context",
+            "type": "string",
+            "usage": "local project directory",
+            "default": "."
+          },
+          {
+            "name": "file",
+            "type": "string",
+            "usage": "Dockerfile relative to the project",
+            "default": "Dockerfile"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "build",
+        "usage": "sema-app image build",
+        "flags": [
+          {
+            "name": "context",
+            "type": "string",
+            "usage": "local project directory",
+            "default": "."
+          },
+          {
+            "name": "file",
+            "type": "string",
+            "usage": "Dockerfile path relative to the project directory",
+            "default": "Dockerfile"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "secret",
+            "type": "value",
+            "usage": "BuildKit secret ID=ENV_VAR (repeatable)"
+          },
+          {
+            "name": "tag",
+            "type": "string",
+            "usage": "local image tag, including a registry host and explicit tag"
+          }
+        ]
+      },
+      {
+        "name": "publish",
+        "usage": "sema-app image publish",
+        "flags": [
+          {
+            "name": "ca-cert",
+            "type": "string",
+            "usage": "PEM certificate for the registry's private CA"
+          },
+          {
+            "name": "image",
+            "type": "string",
+            "usage": "existing OCI digest to verify without pushing"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "proof-out",
+            "type": "string",
+            "usage": "path for the verified image proof (must not exist)",
+            "default": "image-proof.json"
+          },
+          {
+            "name": "tag",
+            "type": "string",
+            "usage": "explicit local registry tag to push using Docker credentials"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "artifact",
+    "summary": "Upload and inspect verified artifact bundles",
+    "actions": [
+      {
+        "name": "upload",
+        "usage": "sema-app artifact upload",
+        "flags": [
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "report",
+            "type": "string",
+            "usage": "save upload payload counts and committed starting offsets, including on failure"
+          },
+          {
+            "name": "restart",
+            "usage": "resend all hosted chunks after correcting an integrity failure"
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "usage": "directory containing the declared files"
+          },
+          {
+            "name": "spec",
+            "type": "string",
+            "usage": "app spec containing the exact artifact manifest"
+          }
+        ]
+      },
+      {
+        "name": "status",
+        "usage": "sema-app artifact status",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name"
+          },
+          {
+            "name": "artifact",
+            "type": "string",
+            "usage": "artifact ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "import",
+        "usage": "sema-app artifact import",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app (default: current project)"
+          },
+          {
+            "name": "job",
+            "type": "string",
+            "usage": "import job ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization (default: chosen organization)"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "usage": "public source description (default: artifact-source.json)"
+          },
+          {
+            "name": "spec",
+            "type": "string",
+            "usage": "app spec (default: app.json)"
+          },
+          {
+            "name": "wait",
+            "type": "duration",
+            "usage": "maximum time to wait; timeout leaves the durable job running",
+            "default": "2h0m0s"
+          }
+        ]
+      },
+      {
+        "name": "import-status",
+        "usage": "sema-app artifact import-status",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app (default: current project)"
+          },
+          {
+            "name": "job",
+            "type": "string",
+            "usage": "import job ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization (default: chosen organization)"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "import-cancel",
+        "usage": "sema-app artifact import-cancel",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app (default: current project)"
+          },
+          {
+            "name": "job",
+            "type": "string",
+            "usage": "import job ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization (default: chosen organization)"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "deployment",
+    "summary": "Manage deployment revisions",
+    "actions": [
+      {
+        "name": "stage",
+        "usage": "sema-app deployment stage [options]",
+        "flags": [
+          {
+            "name": "artifact",
+            "type": "string",
+            "usage": "reuse a verified artifact bundle for deployment stage"
+          },
+          {
+            "name": "idempotency-key",
+            "type": "string",
+            "usage": "stable request key for a staged deployment or rollback"
+          },
+          {
+            "name": "image-proof",
+            "type": "string",
+            "usage": "exact registry document proof file for deployment stage"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "secret-versions",
+            "type": "string",
+            "usage": "comma-separated secret version IDs"
+          },
+          {
+            "name": "spec",
+            "type": "string",
+            "usage": "spec file for deployment stage"
+          }
+        ]
+      },
+      {
+        "name": "list",
+        "usage": "sema-app deployment list [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "status",
+        "usage": "sema-app deployment status [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "usage": "deployment operation ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "cancel",
+        "usage": "sema-app deployment cancel [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "usage": "deployment operation ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "promote",
+        "usage": "sema-app deployment promote [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "usage": "deployment operation ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "revision",
+        "usage": "sema-app deployment revision [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "usage": "app revision ID"
+          }
+        ]
+      },
+      {
+        "name": "rollback",
+        "usage": "sema-app deployment rollback [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "idempotency-key",
+            "type": "string",
+            "usage": "stable request key for a staged deployment or rollback"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "usage": "app revision ID"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "deploy-operation",
+    "summary": "Recover a remote deployment and replay build logs",
+    "actions": [
+      {
+        "name": "service",
+        "usage": "sema-app deploy-operation service",
+        "flags": [
+          {
+            "name": "after",
+            "type": "int",
+            "usage": "logs: last sequence already read",
+            "default": "-1"
+          },
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name"
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "usage": "find: operation key from the local receipt"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "usage": "durable deployment operation ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization"
+          },
+          {
+            "name": "timeout",
+            "type": "duration",
+            "usage": "maximum wait; operation continues after disconnect",
+            "default": "15m0s"
+          }
+        ]
+      },
+      {
+        "name": "find",
+        "usage": "sema-app deploy-operation find",
+        "flags": [
+          {
+            "name": "after",
+            "type": "int",
+            "usage": "logs: last sequence already read",
+            "default": "-1"
+          },
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name"
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "usage": "find: operation key from the local receipt"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "usage": "durable deployment operation ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization"
+          },
+          {
+            "name": "timeout",
+            "type": "duration",
+            "usage": "maximum wait; operation continues after disconnect",
+            "default": "15m0s"
+          }
+        ]
+      },
+      {
+        "name": "status",
+        "usage": "sema-app deploy-operation status",
+        "flags": [
+          {
+            "name": "after",
+            "type": "int",
+            "usage": "logs: last sequence already read",
+            "default": "-1"
+          },
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name"
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "usage": "find: operation key from the local receipt"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "usage": "durable deployment operation ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization"
+          },
+          {
+            "name": "timeout",
+            "type": "duration",
+            "usage": "maximum wait; operation continues after disconnect",
+            "default": "15m0s"
+          }
+        ]
+      },
+      {
+        "name": "wait",
+        "usage": "sema-app deploy-operation wait",
+        "flags": [
+          {
+            "name": "after",
+            "type": "int",
+            "usage": "logs: last sequence already read",
+            "default": "-1"
+          },
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name"
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "usage": "find: operation key from the local receipt"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "usage": "durable deployment operation ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization"
+          },
+          {
+            "name": "timeout",
+            "type": "duration",
+            "usage": "maximum wait; operation continues after disconnect",
+            "default": "15m0s"
+          }
+        ]
+      },
+      {
+        "name": "logs",
+        "usage": "sema-app deploy-operation logs",
+        "flags": [
+          {
+            "name": "after",
+            "type": "int",
+            "usage": "logs: last sequence already read",
+            "default": "-1"
+          },
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name"
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "usage": "find: operation key from the local receipt"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "usage": "durable deployment operation ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization"
+          },
+          {
+            "name": "timeout",
+            "type": "duration",
+            "usage": "maximum wait; operation continues after disconnect",
+            "default": "15m0s"
+          }
+        ]
+      },
+      {
+        "name": "cancel",
+        "usage": "sema-app deploy-operation cancel",
+        "flags": [
+          {
+            "name": "after",
+            "type": "int",
+            "usage": "logs: last sequence already read",
+            "default": "-1"
+          },
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name"
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "usage": "find: operation key from the local receipt"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "usage": "durable deployment operation ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization"
+          },
+          {
+            "name": "timeout",
+            "type": "duration",
+            "usage": "maximum wait; operation continues after disconnect",
+            "default": "15m0s"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "session",
+    "summary": "Manage session access and termination",
+    "actions": [
+      {
+        "name": "grant",
+        "usage": "sema-app session grant [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "max-duration-s",
+            "type": "int",
+            "usage": "maximum connected session duration for a session grant"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "end",
+        "usage": "sema-app session end [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "session",
+            "type": "string",
+            "usage": "session ID for termination"
+          },
+          {
+            "name": "wait",
+            "type": "duration",
+            "usage": "maximum wait for session and relay cleanup (e.g. 30s)"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "org",
+    "summary": "Manage organizations and membership",
+    "actions": [
+      {
+        "name": "create",
+        "usage": "sema-app org create [options]",
+        "flags": [
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "organization, service key or secret name"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "list",
+        "usage": "sema-app org list [options]",
+        "flags": [
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "use",
+        "usage": "sema-app org use",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "artifact",
+            "type": "string",
+            "usage": "reuse a verified artifact bundle for deployment stage"
+          },
+          {
+            "name": "email",
+            "type": "string",
+            "usage": "local identity or invite email"
+          },
+          {
+            "name": "idempotency-key",
+            "type": "string",
+            "usage": "stable request key for a staged deployment or rollback"
+          },
+          {
+            "name": "image-proof",
+            "type": "string",
+            "usage": "exact registry document proof file for deployment stage"
+          },
+          {
+            "name": "key",
+            "type": "string",
+            "usage": "service key ID for revocation"
+          },
+          {
+            "name": "max-duration-s",
+            "type": "int",
+            "usage": "maximum connected session duration for a session grant"
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "organization, service key or secret name"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "usage": "deployment operation ID"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "usage": "app revision ID"
+          },
+          {
+            "name": "role",
+            "type": "string",
+            "usage": "invite or member role (invite default: viewer)"
+          },
+          {
+            "name": "scopes",
+            "type": "string",
+            "usage": "comma-separated service key scopes"
+          },
+          {
+            "name": "secret-versions",
+            "type": "string",
+            "usage": "comma-separated secret version IDs"
+          },
+          {
+            "name": "session",
+            "type": "string",
+            "usage": "session ID for termination"
+          },
+          {
+            "name": "spec",
+            "type": "string",
+            "usage": "spec file for deployment stage"
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "usage": "local identity or organization member subject"
+          },
+          {
+            "name": "ttl-seconds",
+            "type": "int",
+            "usage": "service key lifetime, default one day"
+          },
+          {
+            "name": "version",
+            "type": "string",
+            "usage": "secret version ID to disable"
+          }
+        ]
+      },
+      {
+        "name": "members",
+        "usage": "sema-app org members [options]",
+        "flags": [
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "rename",
+        "usage": "sema-app org rename [options]",
+        "flags": [
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "organization, service key or secret name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "member-role",
+        "usage": "sema-app org member-role [options]",
+        "flags": [
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "role",
+            "type": "string",
+            "usage": "invite or member role (invite default: viewer)"
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "usage": "local identity or organization member subject"
+          }
+        ]
+      },
+      {
+        "name": "member-remove",
+        "usage": "sema-app org member-remove [options]",
+        "flags": [
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "usage": "local identity or organization member subject"
+          }
+        ]
+      },
+      {
+        "name": "transfer-ownership",
+        "usage": "sema-app org transfer-ownership [options]",
+        "flags": [
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "subject",
+            "type": "string",
+            "usage": "local identity or organization member subject"
+          }
+        ]
+      },
+      {
+        "name": "audit",
+        "usage": "sema-app org audit [options]",
+        "flags": [
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "archive",
+        "usage": "sema-app org archive [options]",
+        "flags": [
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "archive-status",
+        "usage": "sema-app org archive-status [options]",
+        "flags": [
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "invite",
+    "summary": "Manage organization invitations",
+    "actions": [
+      {
+        "name": "create",
+        "usage": "sema-app invite create [options]",
+        "flags": [
+          {
+            "name": "email",
+            "type": "string",
+            "usage": "local identity or invite email"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "role",
+            "type": "string",
+            "usage": "invite or member role (invite default: viewer)"
+          }
+        ]
+      },
+      {
+        "name": "redeem",
+        "usage": "sema-app invite redeem [options]",
+        "flags": [
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "org-key",
+    "summary": "Manage organization service keys",
+    "actions": [
+      {
+        "name": "create",
+        "usage": "sema-app org-key create [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "organization, service key or secret name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "scopes",
+            "type": "string",
+            "usage": "comma-separated service key scopes"
+          },
+          {
+            "name": "ttl-seconds",
+            "type": "int",
+            "usage": "service key lifetime, default one day"
+          }
+        ]
+      },
+      {
+        "name": "list",
+        "usage": "sema-app org-key list [options]",
+        "flags": [
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "revoke",
+        "usage": "sema-app org-key revoke [options]",
+        "flags": [
+          {
+            "name": "key",
+            "type": "string",
+            "usage": "service key ID for revocation"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "org-secret",
+    "summary": "Manage app secret versions",
+    "actions": [
+      {
+        "name": "create",
+        "usage": "sema-app org-secret create [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "usage": "organization, service key or secret name"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          }
+        ]
+      },
+      {
+        "name": "disable",
+        "usage": "sema-app org-secret disable [options]",
+        "flags": [
+          {
+            "name": "app",
+            "type": "string",
+            "usage": "app name allowed to reference the secret"
+          },
+          {
+            "name": "org",
+            "type": "string",
+            "usage": "organization ID"
+          },
+          {
+            "name": "output",
+            "type": "value",
+            "usage": "machine-readable result format (json)"
+          },
+          {
+            "name": "version",
+            "type": "string",
+            "usage": "secret version ID to disable"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "validate",
+    "summary": "Validate an app spec offline",
+    "usage": "sema-app validate [options]",
+    "flags": [
+      {
+        "name": "output",
+        "type": "value",
+        "usage": "machine-readable result format (json)"
+      },
+      {
+        "name": "spec",
+        "type": "string",
+        "usage": "app specification"
+      }
+    ]
+  },
+  {
+    "name": "console",
+    "summary": "Open the web console for the hosted origin, an organization or an app",
+    "usage": "sema-app console",
+    "flags": [
+      {
+        "name": "app",
+        "type": "string",
+        "usage": "app name (with --org)"
+      },
+      {
+        "name": "org",
+        "type": "string",
+        "usage": "organization ID"
+      },
+      {
+        "name": "print",
+        "usage": "print the page without opening a browser"
+      }
+    ]
+  },
+  {
+    "name": "doctor",
+    "summary": "Check the CLI, local runtime, and hosted API",
+    "usage": "sema-app doctor",
+    "flags": [
+      {
+        "name": "gpu",
+        "usage": "check NVIDIA GPU visibility with nvidia-smi"
+      },
+      {
+        "name": "json",
+        "usage": "write machine-readable checks"
+      },
+      {
+        "name": "origin",
+        "type": "string",
+        "usage": "hosted HTTPS origin (defaults to SEMA_API_URL when HTTPS)"
+      },
+      {
+        "name": "output",
+        "type": "value",
+        "usage": "machine-readable result format (json)"
+      },
+      {
+        "name": "port",
+        "type": "value",
+        "usage": "loopback TCP port to check (repeatable, defaults to 8080 and 8097)"
+      }
+    ]
+  },
+  {
+    "name": "version",
+    "summary": "Print the binary version and platform",
+    "usage": "sema-app version [options]",
+    "flags": [
+      {
+        "name": "output",
+        "type": "value",
+        "usage": "machine-readable result format (json)"
+      }
+    ]
+  },
+  {
+    "name": "upgrade",
+    "summary": "Install the latest verified sema-app release over this binary",
+    "usage": "sema-app upgrade",
+    "flags": [
+      {
+        "name": "check",
+        "usage": "report whether a newer version exists without installing it"
+      },
+      {
+        "name": "version",
+        "type": "string",
+        "usage": "install this exact version instead of the latest"
+      }
+    ]
+  },
+  {
+    "name": "completion",
+    "summary": "Generate shell completions",
+    "usage": "sema-app completion bash|zsh|fish"
+  }
+]

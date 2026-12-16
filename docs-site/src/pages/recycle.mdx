@@ -1,0 +1,74 @@
+---
+layout: ../layouts/Doc.astro
+title: Recycle & isolation
+heading: What happens <em>between</em> sessions
+lead: The recycle field decides whether your server stays loaded after a session ends or is restarted from the pinned image before the next user arrives.
+description: The recycle field in app.json, reuse versus restart_after_session, and when Semafore restarts a replica on its own.
+sources: ["pkg/appspec/appspec.go", "docs/adr/0089-warm-reuse-by-default.md", "pkg/directory/appdir/sessions.go", "pkg/agent/app_replica.go"]
+---
+import Callout from "../components/Callout.astro";
+
+## The recycle field
+
+`recycle` takes one of two values. If you leave it out, it is `reuse`.
+
+```json
+{ "recycle": "reuse" }
+```
+
+| Value | Between sessions | Who keeps sessions apart |
+| --- | --- | --- |
+| `reuse` (default) | The process stays running and loaded. | Your server. It must clear any per-session state itself. |
+| `restart_after_session` | The replica is restarted from the pinned image. | Semafore, without your server's help. |
+
+`sema-app app status` shows the serving revision's policy in `spec_summary.recycle`.
+
+## reuse
+
+The replica keeps serving after a session ends. The next session lands on the same process, with the model already loaded, so no time is spent reloading it.
+
+The trade-off: users of a `reuse` app share a warm process. Anything your server keeps in memory, on disk or on the GPU between sessions is visible to the next session unless your code clears it.
+
+Even under `reuse`, Semafore restarts the replica, without your server's cooperation, when a session did not end normally:
+
+- the session's setup never completed, or its handshake failed;
+- the session ended any way other than these normal ends: the client closed or disconnected, your server closed with code 1000 or 1001, the idle timeout, the maximum duration, a gateway shutdown, or your organization ending it.
+
+So an app that drops the connection, a lost connection to your server, or any unknown reason restarts the replica. When in doubt, it restarts.
+
+<Callout kind="note">
+Under `reuse`, Semafore does not run a health check or a GPU memory check between reused sessions. If a session can leave your server in a bad state, end that session from your server with a close code other than 1000 or 1001 (or drop the connection), so the replica restarts. Or use `restart_after_session`.
+</Callout>
+
+## restart_after_session
+
+After every session, the replica is torn down and started again before it takes another session:
+
+1. It stops taking new sessions. With `sessions_per_replica` above 1, it waits for its other sessions to end first.
+2. Your weights bundle is verified again, if the app has one.
+3. Your process is stopped. On a GPU replica, Semafore waits for device memory to return to the idle level it recorded before your server first started.
+4. The container is replaced with a fresh one from the pinned image, and runtime secrets are provided to the new process.
+5. Your server starts and must pass `health` and, if declared, `warmup` again, within `health.startup_timeout_s`.
+6. The gateway probes the new process before sending it sessions.
+
+This guarantees that no session sees another session's files, memory or GPU state. The cost is a full start, including loading your model, after every session. While a replica restarts, its slots are not available. Size `scaling.min_warm` for that; see [Scaling & warm replicas](/scaling).
+
+## Choosing
+
+- Choose **`reuse`** when your server resets its own session state, and start time matters more than platform-guaranteed isolation.
+- Choose **`restart_after_session`** when sessions must not share anything and your server cannot guarantee a clean reset, or when you are not sure.
+
+<Callout kind="warn" title="Resident reconnect">
+`session.resident_reconnect` requires `"recycle": "restart_after_session"` set explicitly, and separate data and lifecycle paths. `app.json` is rejected otherwise. `session.playback_accounting` in turn requires `resident_reconnect` and a `websocket` app.
+</Callout>
+
+## Related limits
+
+These `session` fields end a session, and both count as normal ends for `reuse`:
+
+| Field | Allowed values | Meaning |
+| --- | --- | --- |
+| `session.idle_timeout_s` | 5 to 3600 | A session with no traffic in either direction for this long ends. |
+| `session.max_duration_s` | 60 to 86400 | A session ends after this long, however active it is. |
+
+A [session grant](/sessions) can lower the maximum duration for one session. The close codes a client sees for these ends are on [Close codes](/close-codes).

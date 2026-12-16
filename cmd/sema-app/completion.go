@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/semaphoreinf/platform/cmd/sema-app/term"
 	"io"
 	"strings"
 )
@@ -89,6 +90,30 @@ compdef _sema_app sema-app
 	default:
 		return fmt.Errorf("unsupported completion shell %q", shell)
 	}
+	if m := writerMode(out); m.Interactive {
+		_, err := fmt.Fprintln(out, strings.Join(completionSetup(m, shell), "\n"))
+		return err
+	}
 	_, err := io.WriteString(out, script.String())
 	return err
+}
+
+// completionInstall is the one line that loads the script in each shell. Piped output
+// is the script itself, so these lines and a plain redirect both work.
+var completionInstall = map[string]struct{ command, then string }{
+	"bash": {`echo 'eval "$(sema-app completion bash)"' >> ~/.bashrc`, "Then open a new shell."},
+	"zsh":  {`echo 'source <(sema-app completion zsh)' >> ~/.zshrc`, "Then open a new shell. compinit must run first in ~/.zshrc."},
+	"fish": {"sema-app completion fish > ~/.config/fish/completions/sema-app.fish", "Then open a new shell."},
+}
+
+// completionSetup explains how to install the script instead of printing it at a terminal.
+func completionSetup(m term.Mode, shell string) []string {
+	how := completionInstall[shell]
+	return []string{
+		m.Header("completion", shell), "",
+		m.Next(how.command, ""), "",
+		"  " + m.Paint(term.ToneMuted, how.then),
+		"  " + m.Paint(term.ToneMuted, "Tab completes commands and their actions."),
+		"  " + m.Paint(term.ToneDim, "Piped, this command prints the script itself."),
+	}
 }

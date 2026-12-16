@@ -227,33 +227,33 @@ func (s *Server) orgReply(w http.ResponseWriter, code int, data any, err error) 
 	case errors.Is(err, appdir.ErrOrgConflict):
 		reply(w, http.StatusConflict, nil, "organization resource conflict")
 	case errors.Is(err, appdir.ErrStateConflict):
-		reply(w, http.StatusConflict, nil, "resource is no longer in a state that allows this action")
+		replyCode(w, codeResourceState, nil, "resource is no longer in a state that allows this action")
 	case errors.Is(err, appdir.ErrStagedDeploymentQuota):
-		reply(w, http.StatusTooManyRequests, nil, "organization staged deployment limit reached")
+		replyCode(w, codeStagedLimit, nil, "organization staged deployment limit reached")
 	case errors.Is(err, appdir.ErrRegistryPushRateLimited):
-		reply(w, http.StatusTooManyRequests, nil, err.Error())
+		replyCode(w, codePushRateLimited, nil, err.Error())
 	case errors.Is(err, appdir.ErrListRequiresPaging):
-		reply(w, http.StatusUnprocessableEntity, nil, "list requires page=1 and cursor pagination")
+		replyCode(w, codeListPaging, nil, "list requires page=1 and cursor pagination")
 	case errors.Is(err, appdir.ErrOrgImageProof), errors.Is(err, appdir.ErrInvalid):
 		reply(w, http.StatusBadRequest, nil, err.Error())
 	case errors.Is(err, appdir.ErrCostWindowInvalid), errors.Is(err, appdir.ErrCostBudgetInvalid), errors.Is(err, appdir.ErrWindowInvalid):
 		reply(w, http.StatusBadRequest, nil, err.Error())
 	case errors.Is(err, appdir.ErrInsufficientCredit):
-		reply(w, http.StatusPaymentRequired, nil, "your credit does not cover this request; add credit")
+		replyCode(w, codeInsufficientCredit, nil, "your credit does not cover this request; add credit")
 	case errors.Is(err, appdir.ErrSpendLimitReached):
-		reply(w, http.StatusPaymentRequired, nil, "this request would pass your monthly spending limit")
+		replyCode(w, codeSpendLimit, nil, "this request would pass your monthly spending limit")
 	case errors.Is(err, appdir.ErrCreditInvalid):
 		reply(w, http.StatusBadRequest, nil, "invalid credit amount")
 	case errors.Is(err, appdir.ErrOrgArchiving):
-		reply(w, http.StatusConflict, nil, "organization archive has started")
+		replyCode(w, codeOrgArchiving, nil, "organization archive has started")
 	case errors.Is(err, appdir.ErrOrgStageRequired):
-		reply(w, http.StatusConflict, nil, "stage replacements through the deployments endpoint")
+		replyCode(w, codeStageRequired, nil, "stage replacements through the deployments endpoint")
 	case errors.Is(err, appdir.ErrCandidateUnready):
-		reply(w, http.StatusConflict, nil, "candidate revision has no ready replica")
+		replyCode(w, codeCandidateUnready, nil, "candidate revision has no ready replica")
 	case errors.Is(err, appdir.ErrRevisionSecretsUnavailable):
-		reply(w, http.StatusConflict, nil, "a required secret version is unavailable")
+		replyCode(w, codeSecretsUnavailable, nil, "a required secret version is unavailable")
 	case errors.Is(err, appdir.ErrSuspensionPending):
-		reply(w, http.StatusConflict, nil, "wait for suspension to drain sessions and confirm worker stops before resuming")
+		replyCode(w, codeSuspensionPending, nil, "wait for suspension to drain sessions and confirm worker stops before resuming")
 	default:
 		s.fail(w, err)
 	}

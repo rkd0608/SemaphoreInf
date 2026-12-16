@@ -1,0 +1,50 @@
+---
+layout: ../layouts/Doc.astro
+title: Changelog
+heading: What's <em>new</em>
+lead: Changes to the platform, the sema-app CLI and the Runtime SDK. Entries begin with the first public release.
+description: How Semafore versions the sema-app CLI and the Runtime SDK, how to check your version and upgrade, and where release entries appear.
+sources: ["cmd/sema-app/cli.go", "cmd/sema-app/upgrade.go", "tools/build_cli_release.py", "sdk/RELEASING.md", "sdk/scripts/versions.py"]
+---
+import Callout from "../components/Callout.astro";
+
+<Callout kind="note" title="Entries">
+The changelog starts with the first public release. Each release then adds one entry here,
+newest first. Until then, the sections below describe how releases are numbered and installed.
+</Callout>
+
+## How versions are numbered
+
+The `sema-app` CLI uses semantic versions with a leading `v`: `vMAJOR.MINOR.PATCH`, optionally
+followed by a pre-release such as `v0.1.0-rc.1`. Each release is built for four platforms:
+
+<div class="pills"><span class="pill">macOS arm64</span><span class="pill">macOS amd64</span><span class="pill">Linux arm64</span><span class="pill">Linux amd64</span></div>
+
+Every release publishes a `SHA256SUMS` file beside its binaries.
+
+The Runtime SDK packages (`semafore` on PyPI, `@semafore-inc/runtime` and `@semafore-inc/client`
+on npm, and the Rust crates) are released together from one tag, all at the same version.
+
+## Check your version
+
+```bash
+sema-app version
+```
+
+It prints the version and platform, for example `sema-app v0.1.0 darwin/arm64`. A binary built
+from source without a release version reports `dev`.
+
+## Upgrade
+
+```bash
+sema-app upgrade --check
+sema-app upgrade
+```
+
+`--check` reports whether a newer version exists without installing it. `sema-app upgrade`
+installs the latest release over the running binary; `--version vX.Y.Z` installs that exact
+version instead.
+
+The upgrade downloads over HTTPS, checks the binary against the release's `SHA256SUMS`, runs it
+to confirm it reports the expected version, and only then replaces the installed binary. If any
+step fails, the installed binary is unchanged.

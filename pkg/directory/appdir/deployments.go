@@ -32,18 +32,24 @@ type OrgRevision struct {
 }
 
 type OrgDeployment struct {
-	ID             string          `json:"id"`
-	App            string          `json:"app"`
-	RevisionID     string          `json:"revision_id"`
-	RollbackSource string          `json:"rollback_source_revision_id,omitempty"`
-	State          string          `json:"state"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	ID             string    `json:"id"`
+	App            string    `json:"app"`
+	RevisionID     string    `json:"revision_id"`
+	RollbackSource string    `json:"rollback_source_revision_id,omitempty"`
+	State          string    `json:"state"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	// Image is the revision's exact image reference (repository@sha256:…), when it has one.
+	Image          string          `json:"image,omitempty"`
 	CandidateReady bool            `json:"candidate_ready,omitempty"`
 	StartupFailure *StartupFailure `json:"startup_failure,omitempty"`
 }
 
-const orgDeploymentColumns = `operation_id,app,revision_id,COALESCE(rollback_source_revision_id,''),state,created_at,updated_at`
+// The image reference is the revision's resolved digest; every query reads the operations
+// table unaliased, so the subquery names it in full.
+const orgDeploymentColumns = `operation_id,app,revision_id,COALESCE(rollback_source_revision_id,''),state,created_at,updated_at,
+  COALESCE((SELECT v.resolved_image->>'reference' FROM app_org_revisions v
+            WHERE v.revision_id=app_org_deployment_operations.revision_id),'')`
 
 func lockOrgApp(ctx context.Context, tx pgx.Tx, org, app string) (OrgApp, error) {
 	var name string
@@ -129,7 +135,7 @@ func resolveOrgImage(app string, spec json.RawMessage, digest string, proof *app
 
 func scanOrgDeployment(row pgx.Row) (OrgDeployment, error) {
 	var op OrgDeployment
-	err := row.Scan(&op.ID, &op.App, &op.RevisionID, &op.RollbackSource, &op.State, &op.CreatedAt, &op.UpdatedAt)
+	err := row.Scan(&op.ID, &op.App, &op.RevisionID, &op.RollbackSource, &op.State, &op.CreatedAt, &op.UpdatedAt, &op.Image)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OrgDeployment{}, ErrNotFound
 	}
@@ -205,7 +211,7 @@ AND (NOT EXISTS (SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=$1
 	err = tx.QueryRow(ctx, `
 SELECT request_hash,`+orgDeploymentColumns+`, app=$3 AND created_at>=`+incarnationStart("$1", "$3")+`
 FROM app_org_deployment_operations WHERE org_id=$1 AND idempotency_key=$2`,
-		org, key, app).Scan(&existingHash, &op.ID, &op.App, &op.RevisionID, &op.RollbackSource, &op.State, &op.CreatedAt, &op.UpdatedAt, &currentIncarnation)
+		org, key, app).Scan(&existingHash, &op.ID, &op.App, &op.RevisionID, &op.RollbackSource, &op.State, &op.CreatedAt, &op.UpdatedAt, &op.Image, &currentIncarnation)
 	if err == nil {
 		if existingHash != requestHash || !currentIncarnation {
 			return ErrOrgConflict

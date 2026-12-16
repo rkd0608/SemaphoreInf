@@ -1,0 +1,10 @@
+---
+// A boxed note. kind: note (blue), warn (amber), danger (red), soon (brand, for features
+// that are not available yet).
+const { kind = "note", title } = Astro.props;
+const marks = { note: "Note", warn: "Warning", danger: "Careful", soon: "Coming soon" };
+---
+<aside class={`callout ${kind}`} role="note">
+  <span class="callout-mark">{title ?? marks[kind]}</span>
+  <div><slot /></div>
+</aside>

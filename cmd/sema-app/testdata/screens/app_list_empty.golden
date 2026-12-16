@@ -1,0 +1,15 @@
+== nocolor
+■ Apps 0 apps
+
+  No apps yet.
+  › sema-app init my-app  then sema-app deploy
+== ascii
+# Apps 0 apps
+
+  No apps yet.
+  > sema-app init my-app  then sema-app deploy
+== color
+[38;5;215m■[0m [1mApps[0m [38;5;248m0 apps[0m
+
+  [38;5;248mNo apps yet.[0m
+  [38;5;245m›[0m [38;5;255msema-app init my-app[0m  [38;5;245mthen sema-app deploy[0m

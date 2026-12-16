@@ -1,0 +1,95 @@
+---
+layout: ../../layouts/Doc.astro
+title: Model APIs
+heading: Models we tune. <em>One key</em> to call them.
+lead: Models we tune and run on our own engines. Call them with an API key and pay per use from your organization's credit. No container, no deploy.
+description: The Semafore Model APIs catalog, its categories and statuses, and how to make a first request.
+sources: ["pkg/modelapi/catalog.go", "pkg/appapi/model_apis.go", "console/src/lib/modelapi.ts", "docs/model-apis.md"]
+---
+import Soon from "../../components/Soon.astro";
+import Callout from "../../components/Callout.astro";
+
+<Soon />
+
+## What the catalog is
+
+The catalog is the list of models Semafore offers through Model APIs. Semafore's operators maintain it. Every entry has an ID, a category, a status and, once it can be called, a price.
+
+Anyone can read the catalog. It needs no key:
+
+```bash
+curl https://api.semafore.app/v1/models
+```
+
+The answer is the usual API envelope, `{"ok": true, "data": [...]}`, with one object per model in catalog order. It may be cached for up to 60 seconds.
+
+## Categories
+
+Each model belongs to exactly one category.
+
+| Category | Console label | What you can do today |
+| --- | --- | --- |
+| `speech` | Speech | Text to speech over [`POST /v1/audio/speech`](/model-apis/voice). |
+| `speech_to_speech` | Speech to speech | Listed in the catalog. No request endpoint yet. |
+| `speech_recognition` | Speech recognition | Listed in the catalog. No request endpoint yet. |
+| `world_model` | World models | Listed in the catalog. No request endpoint yet. See [World models](/model-apis/world). |
+
+## Statuses
+
+| Status | Console label | Meaning |
+| --- | --- | --- |
+| `live` | Live | You can send requests and you are charged for them. |
+| `preview` | Preview | Shown in the catalog; requests are refused. |
+| `coming_soon` | Coming soon | Shown in the catalog; requests are refused. |
+
+A request for a model that is not `live` is refused with `409` and the message "… is not available yet". You are not charged.
+
+## Catalog fields
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | The model ID you send in requests. Lower-case letters, digits, dots and dashes, up to 64 characters. |
+| `name` | string | Display name. |
+| `category` | string | One of the categories above. |
+| `status` | string | One of the statuses above. |
+| `tagline` | string | A short description. |
+| `provider` | string | Who made the model. |
+| `price` | object or null | `{"unit": "1M characters", "micros_per_unit": …}`. Null until the model is priced. See [Pricing per use](/model-apis/pricing). |
+| `first_audio_p95_ms` | number | Optional. Time to first audio at p95, in milliseconds, as measured by Semafore. |
+| `latency_note` | string | Optional. The conditions the latency figure was measured under. |
+| `endpoint` | string | The request path for the model. Defaults to `/v1/audio/speech`. |
+| `engine` | string | Optional. The serving engine. |
+| `sample_rate_hz` | number | Sample rate of the audio the model returns. Set for every live model. |
+| `max_input_characters` | number | The longest input the model accepts. Set for every live model, at most 100,000. |
+| `voices` | array | Voices you can pick, each `{"id", "name"}`. Empty when the model has no voice choice. |
+| `languages` | array | Languages the model supports. Empty when it does not list any. |
+
+The catalog never includes where a model's engine runs.
+
+## Make your first request
+
+1. Create a service key with the `models:invoke` scope. See [Authentication](/model-apis/auth).
+2. Add credit to your organization. Requests draw from it. See [Pricing per use](/model-apis/pricing).
+3. Set `SEMAFORE_API_KEY` and send a request.
+
+```bash
+curl https://api.semafore.app/v1/audio/speech \
+  -H "Authorization: Bearer $SEMAFORE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"MODEL_ID","input":"Hello from Semafore.","voice":"VOICE_ID"}' \
+  --output speech.wav
+```
+
+Use a `live` model's `id` from the catalog for `MODEL_ID` and one of its `voices[].id` for `VOICE_ID`. [Realtime voice](/model-apis/voice) shows the full request and the Python and TypeScript versions.
+
+## How you are charged
+
+<div class="cards">
+  <a class="card" href="/model-apis/pricing"><strong>01 · Hold</strong><span>When a request starts, its cost is held against your credit.</span></a>
+  <a class="card" href="/model-apis/pricing"><strong>02 · Deliver</strong><span>The audio streams to you as it is made.</span></a>
+  <a class="card" href="/model-apis/pricing"><strong>03 · Charge</strong><span>Only a fully delivered response is charged. A request that fails or that you cancel costs nothing.</span></a>
+</div>
+
+<Callout kind="note">
+Model APIs are optional per deployment. When they are off, `GET /v1/orgs/{org}/capabilities` reports `model_apis: false` and the console hides them.
+</Callout>

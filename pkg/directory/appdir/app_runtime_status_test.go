@@ -2,7 +2,9 @@ package appdir
 
 import (
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 )
@@ -10,6 +12,22 @@ import (
 func TestPgAppRuntimeStatusShowsPreparationSlotsAndCleanup(t *testing.T) {
 	f := newPreparedFleet(t)
 	candidate := f.stage("runtime-candidate")
+	// Staged, listed and read deployments name their revision's exact image.
+	if !strings.Contains(candidate.Image, "@sha256:") {
+		t.Fatalf("staged deployment image %q", candidate.Image)
+	}
+	listed, err := f.s.OrgDeployments(f.ctx, f.key, f.org, fleetApp)
+	if err != nil || len(listed) == 0 {
+		t.Fatalf("deployments: %v %v", listed, err)
+	}
+	for _, op := range listed {
+		if !strings.Contains(op.Image, "@sha256:") {
+			t.Fatalf("listed deployment %s image %q", op.ID, op.Image)
+		}
+	}
+	if read, err := f.s.OrgDeployment(f.ctx, f.key, f.org, fleetApp, candidate.ID); err != nil || read.Image != candidate.Image {
+		t.Fatalf("read deployment image %q, want %q (%v)", read.Image, candidate.Image, err)
+	}
 	f.exec("UPDATE app_org_artifact_preparation SET prepared_at=NULL WHERE revision_id=$1", candidate.RevisionID)
 	readKey, err := f.s.IssueOrgServiceKey(f.ctx, f.key, f.org, "runtime-reader", []string{OrgReadApps}, 60)
 	if err != nil {
@@ -46,6 +64,24 @@ func TestPgAppRuntimeStatusShowsPreparationSlotsAndCleanup(t *testing.T) {
 	st := read()
 	if st.AvailableSlots != 1 || st.Runtime.Revisions[0].Readiness != "ready" || len(st.Runtime.RecentFailures) != 1 {
 		t.Fatalf("status should report a live slot and the failed candidate: %+v %+v", st, st.Runtime)
+	}
+	// The serving spec is summarized, and every replica on a worker carries its launch time:
+	// the allocation's created_at, as the console's worker list reports it.
+	if st.Spec == nil || st.Spec.Protocol == "" || st.Spec.SessionsPerReplica < 1 || st.Spec.MaxReplicas < 1 {
+		t.Fatalf("spec summary: %+v", st.Spec)
+	}
+	for _, replica := range st.Runtime.Replicas {
+		var created time.Time
+		if err := f.s.pool.QueryRow(f.ctx, "SELECT created_at FROM app_allocations WHERE allocation_id=$1", replica.AllocationID).Scan(&created); err != nil {
+			t.Fatal(err)
+		}
+		if replica.AllocationID == "" || replica.LaunchedAt == nil || !replica.LaunchedAt.Equal(created) {
+			t.Fatalf("replica %s launched_at %v, allocation created %v", replica.ReplicaID, replica.LaunchedAt, created)
+		}
+	}
+	page, err := f.s.OrgApps(f.ctx, readKey.Token, f.org, "")
+	if err != nil || len(page.Apps) != 1 || page.Apps[0].Spec == nil || *page.Apps[0].Spec != *st.Spec {
+		t.Fatalf("app list spec summary: %+v %v", page, err)
 	}
 	failure := st.Runtime.RecentFailures[0]
 	if failure.Revision != candidate.RevisionID || failure.Reason != "phase_failed" || failure.Output != "" {

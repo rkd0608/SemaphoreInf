@@ -1,0 +1,24 @@
+== nocolor
+■ Organizations 2 organizations
+
+  NAME        ID         ROLE     STATE
+  acme        org_3f9a   owner    active
+  acme-labs   org_77b1   viewer   archived
+
+  › sema-app org use ORG_ID  make one your default
+== ascii
+# Organizations 2 organizations
+
+  NAME        ID         ROLE     STATE
+  acme        org_3f9a   owner    active
+  acme-labs   org_77b1   viewer   archived
+
+  > sema-app org use ORG_ID  make one your default
+== color
+[38;5;215m■[0m [1mOrganizations[0m [38;5;248m2 organizations[0m
+
+  [38;5;245mNAME[0m        [38;5;245mID[0m         [38;5;245mROLE[0m     [38;5;245mSTATE[0m
+  [38;5;255macme[0m        [38;5;248morg_3f9a[0m   [38;5;215mowner[0m    [38;5;72mactive[0m
+  [38;5;255macme-labs[0m   [38;5;248morg_77b1[0m   [38;5;248mviewer[0m   [38;5;245marchived[0m
+
+  [38;5;245m›[0m [38;5;255msema-app org use ORG_ID[0m  [38;5;245mmake one your default[0m

@@ -736,7 +736,8 @@ func (s cliDeploySteps) putApp(ctx context.Context, org, app string, spec, proof
 	}
 	status, err := s.appRequest(ctx, http.MethodPut, org, app, "", payload)
 	var refused cliHTTPError
-	if errors.As(err, &refused) && refused.status == http.StatusConflict {
+	// stage_required names this refusal; a server too old to send codes sends a bare 409.
+	if errors.As(err, &refused) && (refused.code == "stage_required" || (refused.code == "" && refused.status == http.StatusConflict)) {
 		// The API takes a changed release only as a staged deployment; ordinary deploy does not
 		// stage yet (Plan 29 M3), so say what to run instead of a bare 409.
 		return status, usageError(fmt.Sprintf("%s is already deployed with a different app.json, and deploy does not update a running app yet.\n"+

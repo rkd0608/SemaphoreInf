@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -22,7 +23,18 @@ func printCLIError(out io.Writer, mode term.Mode, err error) {
 		failure.Why = strings.Join(dedent(lines[1:]), "\n  ")
 	}
 	fmt.Fprintln(out, mode.RenderFailure(failure))
+	var api cliHTTPError
+	if errors.As(err, &api) && api.code != "" {
+		// The code is what scripts and the error reference use; the message may change.
+		fmt.Fprintln(out, "  "+mode.Paint(term.ToneDim, "code "+api.code))
+	}
 }
+
+// shownError is a failure a screen has already explained; main exits with its code
+// without printing it again.
+type shownError struct{ error }
+
+func (e shownError) Unwrap() error { return e.error }
 
 // dedent removes the indent the lines share, keeping their indent relative to each other.
 func dedent(lines []string) []string {

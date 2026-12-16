@@ -121,12 +121,30 @@ type envelope struct {
 	OK    bool   `json:"ok"`
 	Data  any    `json:"data"`
 	Error string `json:"error,omitempty"`
+	// Code and Docs accompany every error: a stable machine code and its docs slug.
+	Code string `json:"code,omitempty"`
+	Docs string `json:"docs,omitempty"`
 }
 
-func reply(w http.ResponseWriter, code int, data any, msg string) {
+func reply(w http.ResponseWriter, status int, data any, msg string) {
+	if msg == "" {
+		writeEnvelope(w, status, envelope{OK: true, Data: data})
+		return
+	}
+	// The caller's status stands; the generic code only classifies it.
+	code := genericCode(status)
+	writeEnvelope(w, status, envelope{Data: data, Error: msg, Code: code.Code, Docs: code.Docs()})
+}
+
+// replyCode writes an error with a specific code; its status is the code's status.
+func replyCode(w http.ResponseWriter, code ErrorCode, data any, msg string) {
+	writeEnvelope(w, code.Status, envelope{Data: data, Error: msg, Code: code.Code, Docs: code.Docs()})
+}
+
+func writeEnvelope(w http.ResponseWriter, status int, body envelope) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(envelope{OK: msg == "", Data: data, Error: msg})
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // Handler routes the API.

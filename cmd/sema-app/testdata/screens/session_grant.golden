@@ -1,0 +1,21 @@
+== nocolor
+■ Session grant
+
+  sg_8f3Kq2Lm9VxT4bNcW7hY
+
+  Expires     in 1 min · one use · session up to 10 min
+  Browser     WebSocket subprotocol sema-grant.<token>
+== ascii
+# Session grant
+
+  sg_8f3Kq2Lm9VxT4bNcW7hY
+
+  Expires     in 1 min - one use - session up to 10 min
+  Browser     WebSocket subprotocol sema-grant.<token>
+== color
+[38;5;215m■[0m [1mSession grant[0m
+
+  [1m[38;5;215msg_8f3Kq2Lm9VxT4bNcW7hY[0m[0m
+
+  [38;5;245mExpires[0m     [38;5;255min 1 min[0m[38;5;245m · one use · session up to 10 min[0m
+  [38;5;245mBrowser[0m     [38;5;248mWebSocket subprotocol sema-grant.<token>[0m

@@ -1,0 +1,138 @@
+---
+layout: ../layouts/Doc.astro
+title: Install the CLI
+heading: Install <em>sema-app</em>
+lead: One script installs a verified sema-app binary on macOS or Linux. doctor checks your setup, upgrade replaces the binary in place, and completion adds tab completion to your shell.
+description: Install the sema-app CLI, check your machine with sema-app doctor, upgrade it and enable shell completion.
+sources: ["tools/install.sh", "cmd/sema-app/doctor.go", "cmd/sema-app/upgrade.go", "cmd/sema-app/completion.go"]
+---
+import Callout from "../components/Callout.astro";
+
+<div class="pills"><span class="pill">macOS · Linux</span><span class="pill">amd64 · arm64</span><span class="pill">Windows via WSL2</span></div>
+
+## Install
+
+```bash
+curl -fsSL https://get.semafore.app/install | bash
+```
+
+The script:
+
+1. Detects your system (`darwin` or `linux`) and architecture (`amd64` or `arm64`). In a shell
+   running under Rosetta on Apple silicon it picks the native `arm64` build.
+2. Reads the latest version, downloads that release's `SHA256SUMS` and the binary for your
+   platform.
+3. Checks the binary's SHA-256 against `SHA256SUMS`. On a mismatch it stops and installs nothing.
+4. Runs the downloaded binary's `version` command and checks it reports the expected version and
+   platform.
+5. Installs it as `~/.local/bin/sema-app`.
+6. Adds `~/.local/bin` to your `PATH` in your shell's startup file (`~/.zshrc`, `~/.bashrc` or
+   `~/.bash_profile` on macOS, `~/.config/fish/config.fish`, otherwise `~/.profile`), unless it is
+   already on your `PATH`.
+
+Open a new terminal afterwards, then sign in with `sema-app auth login`.
+
+The script needs `curl` or `wget`, and `sha256sum` or `shasum`. Everything runs inside one
+function, so a partially downloaded script does nothing.
+
+### Install options
+
+Set these environment variables for the `bash` that runs the script:
+
+| Variable | Effect |
+|---|---|
+| `SEMA_VERSION` | Install this exact version (for example `vX.Y.Z`) instead of the latest. |
+| `SEMA_INSTALL_DIR` | Install directory. Default: `$HOME/.local/bin`. |
+| `SEMA_NO_MODIFY_PATH=1` | Do not edit your shell startup file. The script tells you if the directory is not on your `PATH`. |
+
+```bash
+curl -fsSL https://get.semafore.app/install | SEMA_INSTALL_DIR="$HOME/bin" bash
+```
+
+Check what is installed:
+
+```bash
+sema-app version
+```
+
+It prints the version and platform, for example `sema-app vX.Y.Z darwin/arm64`.
+
+<Callout kind="note" title="Windows">
+sema-app runs on macOS and Linux. On Windows, run the install script inside WSL2.
+</Callout>
+
+## Check your setup with doctor
+
+```bash
+sema-app doctor
+```
+
+`doctor` runs a list of checks and prints one line per check with its status: `pass`, `warn`,
+`fail` or `skip`. It exits with an error when any check fails.
+
+| Check | What it looks at |
+|---|---|
+| `binary` | The running binary exists, is executable and is a released platform (`darwin` or `linux`, `amd64` or `arm64`). |
+| `docker` | The Docker CLI is on your `PATH` and its daemon answers as `linux/amd64` or `linux/arm64`. On `arm64`, running `linux/amd64` images needs emulation. Docker is needed for `sema-app run` and local builds. |
+| `port` | The local ports `sema-app run` uses, `8080` and `8097` by default, can be bound. A port already in use is a warning: `run` picks a free port instead. |
+| `gpu` | Only with `--gpu`: `nvidia-smi` is on your `PATH` and reports at least one NVIDIA device. |
+| `hosted-api` | The hosted API answers its session endpoint over HTTPS. Skipped when no hosted origin is set. |
+| `identity` | Your saved sign-in is still active. If `SEMA_API_KEY` is set, it checks the key's format instead. |
+
+Options:
+
+| Flag | Effect |
+|---|---|
+| `--gpu` | Also check NVIDIA GPU visibility with `nvidia-smi`. |
+| `--port PORT` | Check this loopback port instead of the defaults. Repeat it for several ports. |
+| `--origin URL` | Check this hosted HTTPS origin. Default: `SEMA_API_URL` when it is HTTPS. |
+| `--output json` | Write the checks as JSON. |
+
+## Upgrade
+
+```bash
+sema-app upgrade
+```
+
+`upgrade` reads the latest version and replaces the running binary with it. It downloads the
+new build next to the current one, checks it against the release's `SHA256SUMS`, asks it for
+its version and only then moves it into place. If any step fails, the installed binary is
+unchanged.
+
+```bash
+sema-app upgrade --check
+sema-app upgrade --version vX.Y.Z
+```
+
+`--check` reports whether a newer version exists without installing it. `--version` installs
+that exact version instead of the latest. If the version you ask for is already installed,
+`upgrade` says so and changes nothing.
+
+## Shell completion
+
+```bash
+sema-app completion zsh
+```
+
+Run at a terminal, `completion` prints the one line that loads completion in your shell. Piped
+or redirected, it prints the script itself. Supported shells are `bash`, `zsh` and `fish`.
+
+| Shell | Add completion |
+|---|---|
+| bash | `echo 'eval "$(sema-app completion bash)"' >> ~/.bashrc` |
+| zsh | `echo 'source <(sema-app completion zsh)' >> ~/.zshrc` (`compinit` must run first in `~/.zshrc`) |
+| fish | `sema-app completion fish > ~/.config/fish/completions/sema-app.fish` |
+
+Then open a new shell. Tab completes commands and their actions.
+
+## Environment variables the CLI reads
+
+| Variable | Use |
+|---|---|
+| `SEMA_API_KEY` | A scoped organization service key, for CI and scripts instead of `sema-app auth login`. |
+| `SEMA_API_URL` | The hosted HTTPS origin, when you do not use the one remembered at sign-in. |
+
+## Next
+
+Sign in and deploy your first app: follow the [Quickstart](/quickstart). For every command and
+flag, see the [CLI reference](/cli).

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -60,6 +61,8 @@ type cliHTTPError struct {
 	retryable bool
 	// reason is the API's own fixed error message, bounded and without control characters.
 	reason string
+	// code is the API's machine error code (for example stage_required), when it sent one.
+	code string
 }
 
 func (e cliHTTPError) Error() string {
@@ -74,13 +77,26 @@ const maxAPIErrorReason = 300
 // apiErrorReason reads the error field of an API error envelope for display. Control
 // characters become spaces so a response cannot rewrite the terminal.
 func apiErrorReason(body io.Reader) string {
+	reason, _ := apiErrorDetail(body)
+	return reason
+}
+
+// apiErrorCode accepts only the code shape the API defines, so a response cannot inject text.
+var apiErrorCode = regexp.MustCompile(`^[a-z][a-z_]{0,62}[a-z]$`)
+
+// apiErrorDetail reads an API error envelope's message and machine code.
+func apiErrorDetail(body io.Reader) (reason, code string) {
 	var envelope struct {
 		Error string `json:"error"`
+		Code  string `json:"code"`
 	}
 	if json.NewDecoder(io.LimitReader(body, 16<<10)).Decode(&envelope) != nil {
-		return ""
+		return "", ""
 	}
-	reason := strings.Map(func(r rune) rune {
+	if apiErrorCode.MatchString(envelope.Code) {
+		code = envelope.Code
+	}
+	reason = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
@@ -90,7 +106,7 @@ func apiErrorReason(body io.Reader) string {
 	if runes := []rune(reason); len(runes) > maxAPIErrorReason {
 		reason = string(runes[:maxAPIErrorReason]) + "…"
 	}
-	return reason
+	return reason, code
 }
 
 func cliExitCode(err error) int {

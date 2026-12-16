@@ -1,0 +1,27 @@
+== nocolor
+■ Apps 3 apps
+
+  APP           STATUS        REVISION          WORKERS              SESSIONS
+  my-app        ● serving     rev_13a9f0c2      2 / 4                1
+  voice-agent   ● deploying   rev_08 → rev_09   1 / 2 · 1 starting   0
+  world-demo    ○ suspended   rev_04            0                    0
+
+  › sema-app app list --after world-demo  more apps
+== ascii
+# Apps 3 apps
+
+  APP           STATUS        REVISION           WORKERS              SESSIONS
+  my-app        * serving     rev_13a9f0c2       2 / 4                1
+  voice-agent   * deploying   rev_08 -> rev_09   1 / 2 - 1 starting   0
+  world-demo    o suspended   rev_04             0                    0
+
+  > sema-app app list --after world-demo  more apps
+== color
+[38;5;215m■[0m [1mApps[0m [38;5;248m3 apps[0m
+
+  [38;5;245mAPP[0m           [38;5;245mSTATUS[0m        [38;5;245mREVISION[0m          [38;5;245mWORKERS[0m              [38;5;245mSESSIONS[0m
+  [38;5;255mmy-app[0m        [38;5;72m● serving[0m     [38;5;255mrev_13a9f0c2[0m      [38;5;255m2 / 4[0m                [38;5;255m1[0m
+  [38;5;255mvoice-agent[0m   [38;5;215m● deploying[0m   [38;5;255mrev_08 → rev_09[0m   [38;5;255m1 / 2 · 1 starting[0m   [38;5;255m0[0m
+  [38;5;255mworld-demo[0m    [38;5;245m○ suspended[0m   [38;5;255mrev_04[0m            [38;5;255m0[0m                    [38;5;255m0[0m
+
+  [38;5;245m›[0m [38;5;255msema-app app list --after world-demo[0m  [38;5;245mmore apps[0m

@@ -1,0 +1,12 @@
+== nocolor
+✓ Draining alloc_8c1e5d2a  requested just now
+  It takes no new sessions; it stops once its open sessions end.
+  › sema-app app status  watch it leave
+== ascii
++ Draining alloc_8c1e5d2a  requested just now
+  It takes no new sessions; it stops once its open sessions end.
+  > sema-app app status  watch it leave
+== color
+[38;5;72m✓[0m [38;5;255mDraining [0m[1malloc_8c1e5d2a[0m  [38;5;245mrequested just now[0m
+  [38;5;248mIt takes no new sessions; it stops once its open sessions end.[0m
+  [38;5;245m›[0m [38;5;255msema-app app status[0m  [38;5;245mwatch it leave[0m

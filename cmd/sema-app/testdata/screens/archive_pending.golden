@@ -1,0 +1,24 @@
+== nocolor
+■ Archive org_3f9a
+
+  ● Sessions              2 open sessions left
+  ✓ Workers               0 workers left
+  ✓ Allocations           0 allocations left
+
+  › sema-app org archive-status  check again; archiving finishes on its own
+== ascii
+# Archive org_3f9a
+
+  * Sessions              2 open sessions left
+  + Workers               0 workers left
+  + Allocations           0 allocations left
+
+  > sema-app org archive-status  check again; archiving finishes on its own
+== color
+[38;5;215m■[0m [1mArchive[0m [38;5;248morg_3f9a[0m
+
+  [38;5;215m●[0m [38;5;255mSessions[0m              [38;5;248m2 open sessions left[0m
+  [38;5;72m✓[0m [38;5;255mWorkers[0m               [38;5;248m0 workers left[0m
+  [38;5;72m✓[0m [38;5;255mAllocations[0m           [38;5;248m0 allocations left[0m
+
+  [38;5;245m›[0m [38;5;255msema-app org archive-status[0m  [38;5;245mcheck again; archiving finishes on its own[0m

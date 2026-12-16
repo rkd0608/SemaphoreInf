@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -39,6 +40,9 @@ const (
 // platform (when there is one), then serve the app behind the local gateway with fresh
 // development tokens, so editing server.py and running again is the whole loop.
 func runDevApp(args []string, out io.Writer) error {
+	if slices.ContainsFunc(args, helpFlag) {
+		return printDevRunHelp(out)
+	}
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
@@ -58,10 +62,13 @@ func runDevApp(args []string, out io.Writer) error {
 		return fmt.Errorf("sema-app run serves WebSocket and HTTP-stream apps on this machine; %s uses %s, so try it with sema-app deploy", spec.Name, spec.Protocol)
 	}
 	runArgs := []string{"--spec", project.path}
+	view := newRunView(out, spec.Name)
 	if _, err := os.Stat(filepath.Join(dir, "Dockerfile")); err == nil {
 		tag := "sema-local/" + spec.Name + ":dev"
-		say(out, "Building %s from the Dockerfile", tag)
-		if err := buildDevImage(dir, tag); err != nil {
+		if view == nil {
+			say(out, "Building %s from the Dockerfile", tag)
+		}
+		if err := view.build(tag, func(log io.Writer) error { return buildDevImage(dir, tag, log) }); err != nil {
 			return err
 		}
 		runArgs = append(runArgs, "--local-image", tag)
@@ -80,6 +87,11 @@ func runDevApp(args []string, out io.Writer) error {
 	for _, note := range moved {
 		say(out, "%s", note)
 	}
+	if view != nil {
+		stopWatch := view.watchReady(devControlAddress(args, listen), os.Getenv("SEMA_APP_CONTROL_TOKEN"), sessionURL, readyHint(spec.Protocol, dir, sessionURL))
+		defer stopWatch()
+		return runLocalApp(append(runArgs, args...))
+	}
 	say(out, "Running %s at %s", spec.Name, sessionURL)
 	if spec.Protocol == "http_stream" {
 		say(out, "When it says ready, stream from another terminal: cd %s && curl -N -H \"Authorization: Bearer $(cat %s)\" %s",
@@ -89,6 +101,25 @@ func runDevApp(args []string, out io.Writer) error {
 	}
 	say(out, "Press Ctrl-C to stop.")
 	return runLocalApp(append(runArgs, args...))
+}
+
+// printDevRunHelp answers `sema-app run --help` without needing a project: run forwards
+// its options to `sema-app app run`, so it points there for the full list.
+func printDevRunHelp(out io.Writer) error {
+	_, err := fmt.Fprintf(out, `Usage: sema-app run [options]
+
+Run inside a project folder (one with app.json). Builds the Dockerfile for linux/amd64,
+then serves the app behind a local gateway with development tokens. Ctrl-C stops it.
+
+Options:
+  -listen string
+    	local gateway address (default 127.0.0.1:%d, or a free port when that is taken)
+  -control string
+    	local management address (default 127.0.0.1:%d, or a free port when that is taken)
+
+Other options are passed to sema-app app run; see sema-app app run --help.
+`, devGatewayPort, devControlPort)
+	return err
 }
 
 func loadProjectSpecForRun(path string) (projectSpecFields, error) {
@@ -101,14 +132,17 @@ func loadProjectSpecForRun(path string) (projectSpecFields, error) {
 
 // buildDevImage builds linux/amd64, the platform deploy builds and workers run, so a local run
 // exercises the same image as production (Docker Desktop emulates it on Apple silicon).
-func buildDevImage(dir, tag string) error {
+func buildDevImage(dir, tag string, log io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, time.Hour)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "docker", "buildx", "build", "--load", "--platform", appspec.ExactImagePlatform,
 		"--progress=plain", "--tag", tag, "--", dir)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if log == nil {
+		log = os.Stderr
+	}
+	cmd.Stdout, cmd.Stderr = log, log
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
 		return imageCommandError(ctx, err, "the Dockerfile did not build")

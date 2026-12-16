@@ -1,0 +1,111 @@
+---
+layout: ../layouts/Doc.astro
+title: Core concepts
+heading: Core <em>concepts</em>
+lead: The handful of things Semafore keeps track of, from the organization that owns an app down to a single client session.
+description: Organizations, apps, app.json, images, revisions and deployments, replicas and workers, sessions, session grants and the gateway.
+sources: ["docs/adr/0056-black-box-realtime-app-contract.md", "docs/adr/0058-app-registry-and-deploy-api.md", "docs/adr/0063-organization-credentials-and-secret-references.md", "docs/adr/0064-revision-promotion-and-admission.md", "pkg/appspec/appspec.go", "pkg/directory/appdir/organizations.go", "pkg/directory/appdir/session_grants.go", "pkg/gateway/app_handshake.go", "pkg/gateway/app_webrtc.go"]
+---
+
+## The base contract: a black-box container
+
+Semafore runs your container as a black box. You declare the image, the command that starts
+your server, the port and protocol it serves, a health check, the GPU it needs and how many
+sessions one copy can serve. Semafore does not ask which model, engine or wire protocol is
+inside. Around that box it admits sessions, keeps capacity warm, proxies bytes, recycles
+processes and meters usage.
+
+## Organization
+
+An **organization** owns apps, service keys, secrets and usage. Its ID starts with `org_`.
+People join an organization with a role:
+
+| Role | Can |
+|---|---|
+| `owner` | Everything, including archiving the organization and transferring ownership. |
+| `admin` | Manage members, invites, service keys and secrets; deploy and bind secrets. |
+| `developer` | Read apps, logs and usage; deploy. |
+| `viewer` | Read apps, logs and usage. |
+
+Scripts and backends use **service keys** instead of a person's sign-in. A key has explicit
+scopes (for example `apps:read`, `deploy:write`, `logs:read`, `usage:read`, `secrets:bind`), a
+bounded lifetime and can be bound to one app. See [Organizations & keys](/organizations).
+
+## App
+
+An **app** is one realtime service with a name. The name is 1 to 63 lower-case letters, digits
+or internal hyphens. It forms the session URL, so app names are currently reserved globally.
+
+## app.json
+
+`app.json` is the **app spec**: the one file that tells Semafore how to run your app. It names
+the image and command, the `port`, `path` and `protocol`, the `health` check, the `gpu`, the
+session limits, the `recycle` policy and `scaling`. Specs are JSON objects of at most 64 KiB, and
+unknown fields are refused. See [The app.json file](/app-json).
+
+## Image
+
+Your container image is pinned by digest: `image` must end in `@sha256:` and 64 hex digits, so
+exactly what you tested is what runs. `sema-app deploy` builds your `Dockerfile`, pushes the
+image and writes the digest into `app.json` for you. Images run as Linux `amd64`.
+
+## Revision and deployment
+
+Each deploy records an immutable **revision**: the exact spec, its image and any secret versions
+it uses. An app has an **active** revision (the one serving) and a **desired** revision (the one
+it is moving to). A **deployment** operation stages a new revision, waits until it is ready and
+then promotes it to active. If the new revision fails to become ready, the active revision keeps
+serving. You can roll back to an earlier revision through the same path. See
+[Deploy](/deploy).
+
+## Replica, slot and worker
+
+A **replica** is one running copy of your container. It has `sessions_per_replica` **slots**;
+each admitted session holds one slot for its whole life, and Semafore never puts two sessions
+into one slot. A **worker** is the allocation that hosts a replica on a machine with the CPU or
+GPU your spec asks for. You can drain or replace a worker by its ID (`sema-app app drain
+--worker`, `sema-app app replace --worker`). See [Pause, drain, replace](/lifecycle).
+
+Semafore keeps `scaling.min_warm` replicas loaded and starts up to `scaling.max_replicas`. See
+[Scaling & warm replicas](/scaling).
+
+## Readiness
+
+A replica takes sessions only once it is ready: its process started, its `health.path` returned
+HTTP 200 within `health.startup_timeout_s`, an optional `warmup` call succeeded, and the gateway
+reached the health path through its own route. See [Health checks & warmup](/health).
+
+## Session
+
+A **session** is one client connection to your app: one WebSocket, one WebRTC session or one
+streaming HTTP request. It is pinned to one replica until it ends. It ends when either side
+closes, when no traffic flows either way for `session.idle_timeout_s`, or after
+`session.max_duration_s`. Each session has a 32-character ID, returned in the
+`X-Semaphore-Session-ID` response header. Usage is metered in session-minutes.
+
+After a session, `recycle` decides what happens to the process: `reuse` (the default) keeps it
+running; `restart_after_session` restarts it so no state leaks between users. See
+[Recycle & isolation](/recycle).
+
+## Session grant
+
+A **session grant** is a one-use credential for opening one session. Your backend mints it with
+an app-scoped service key that has the `sessions:mint` permission and hands it to your client.
+A grant carries its own expiry and maximum session duration. See [Session grants](/sessions).
+
+## Gateway
+
+The **gateway** is where clients connect. Its routes live under `/v1/apps/APP/`:
+`sessions` for WebSocket, `webrtc-sessions` for WebRTC admission and signaling, and `stream`
+for streaming HTTP. It checks the grant, picks a free slot on a ready replica, strips platform
+credentials and then passes bytes through without reading them. When no replica is free it
+waits briefly, then refuses with HTTP 503 and `Retry-After`. See
+[WebSocket, WebRTC, HTTP](/protocols) and [Capacity & 503s](/capacity).
+
+## Artifacts and secrets
+
+**Artifacts** are files such as model weights that Semafore stores, verifies and mounts
+read-only into your container. See [Weights & artifacts](/weights).
+
+**Org secrets** are encrypted, versioned values bound to one app. A revision pins exact secret
+versions, and your container reads them as files. See [Org secrets](/secrets).
