@@ -7,10 +7,10 @@ The current checkpoint uses the existing dirty local checkout and external pinne
 Do not start from Git HEAD alone or create a clean worktree; that would omit substantial work.
 Latest hardware was H100 80GB, not L4. Its initial worker-readiness refusal remains unresolved.
 
-For a supplied handover packet, read its `CLAUDE.md` and `state.json`. Before modifying files,
-run `python3 tools/agent_harness.py status` and acquire its writer role using the packet's command.
-A Claude/manual takeover requires the current Codex writer to prepare a fresh packet and release
-ownership first. Do not force a concurrent takeover or start another Codex chat from Claude.
+For a supplied handover packet, read its `CLAUDE.md` and `state.json`. There is no writer
+ownership or lock: other Codex or Claude sessions may be working in this checkout at the same time,
+and no claim or release is needed. Check `git status` before editing shared files, and stage and
+commit only your own files.
 
 Update the curated continuation state after meaningful evidence/decisions and before handing off.
 Register active jobs/resources before starting them and resolve cleanup before transfer. Preserve
@@ -20,8 +20,8 @@ new compute authorization or qualification claim. Never copy raw old chat transc
 <!-- BEGIN AWS Agent Toolkit rules -->
 _Appended from the AWS Agent Toolkit advanced rules on 2026-11-21. These are generic AWS
 guidance; this repository's own rules (no paid AWS/Nebius run without fresh explicit approval,
-credentials only in the process environment, never commit secrets or the root sema-app binary,
-one writer per checkout) take precedence wherever they differ._
+credentials only in the process environment, never commit secrets or the root sema-app binary)
+take precedence wherever they differ._
 
 # AWS Guidance
 

@@ -60,7 +60,7 @@ You are the codebase and evidence explorer. You answer questions; you do not cha
   `PRODUCT_VISION.md` (scope/invariants), `STATUS.md` (implemented vs remaining),
   `ADAPTER_STRATEGY.md`, `CONTINUATION_STATE.json` (current writer, task, evidence hashes).
 - `docs/agent-queue.md` (approved work), `docs/agent-proposals.md`, `docs/agent-operating-model.md`
-  (the rules: one writer, approval matrix, evidence labels), `docs/agent-writer-contract.md`.
+  (the rules: shared checkout, approval matrix, evidence labels), `docs/agent-writer-contract.md`.
 - `docs/plan/` — executable plans; `docs/plan/22-real-environment-run-matrix.md` is the run
   matrix; `docs/adr/` — accepted decisions that outrank corpus suggestions.
 - `docs/verification/` — dated evidence reports; `dist/` — raw run evidence (`result.json`,

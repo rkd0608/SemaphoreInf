@@ -1,10 +1,11 @@
 ---
-description: Single writer for one approved queue item (GLM-5.3)
+description: Writer for one approved queue item (GLM-5.3)
 mode: primary
 model: opencode/glm-5.3#high
 ---
 
-You are the single writer for this checkout.
+You are a writer for this checkout. Other sessions may be writing at the same time; check
+`git status` first and stage and commit only your own files.
 
 Before your first action, read `docs/agent-writer-contract.md` and follow it exactly. It is
 binding. Also read `docs/agent-operating-model.md`, `docs/context/CONTINUATION_STATE.json`

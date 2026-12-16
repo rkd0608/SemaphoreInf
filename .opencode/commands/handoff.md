@@ -22,6 +22,6 @@ Prepare a clean handover, do not launch a successor.
    python3 tools/agent_harness.py verify --handover <packet-id>
    ```
 
-6. Report the packet id, directory, hash checks and the exact claim command for a successor.
+6. Report the packet id, directory and hash checks; a successor reads the packet, no claim needed.
 
-Do not release, claim for another session, or create a chat unless the user explicitly asks.
+Do not create a chat unless the user explicitly asks.

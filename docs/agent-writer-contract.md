@@ -1,11 +1,13 @@
 # Writer contract
 
-You are the single writer for the SemaphoreInf checkout. This file is loaded as project
-instructions. It is binding for any agent that edits files.
+You are a writer for the SemaphoreInf checkout. Other sessions may be writing at the same time;
+there is no ownership lock. This file is loaded as project instructions. It is binding for any
+agent that edits files.
 
 ## Before you touch anything
 
-1. Run `python3 tools/agent_harness.py status`. If the owner is not your session, stop.
+1. Check `git status`. Leave files other sessions are changing alone, and stage and commit only
+   your own files.
 2. Read, in this order:
    - `AGENTS.md`
    - `docs/agent-operating-model.md`

@@ -28,23 +28,24 @@ Read `docs/context/CONTINUATION_STATE.json` and `docs/agent-harness.md` for the 
 and handover protocol. Keep that curated state current after meaningful decisions, failures,
 verification or resource changes; update evidence hashes when their referenced files change.
 Register active jobs before starting them, and mark `safe_to_handoff` false until they are resolved.
-Local test wrappers can call `settle-local` after confirming cleanup. When the user asks to
-continue an interrupted Codex chat, use the native status and `recover-current` protocol in the
-[harness runbook](docs/agent-harness.md) before editing the checkout.
+Local test wrappers can call `settle-local` after confirming cleanup.
+
+There is no writer ownership or lock: any number of sessions and agents may work in this checkout
+at the same time, with no claim, release or recovery step. Check `git status` before editing files
+another session may be changing, and stage and commit only your own files.
 
 The user authorizes automatic fresh Codex chats at native automatic compaction, using the same local
 checkout and default model. Trusted project hooks prepare immutable credential-free Codex/Claude
 packets and inject the native dispatch protocol immediately after compaction. A dispatch claim is
-single-use: no automatic retry after an ambiguous create-thread result. Register the returned real
-thread ID, stop work in the predecessor, and require the successor to claim ownership before edits.
-Never run two writers, create a worktree, copy raw transcripts/credentials, renew GPU authorization
-or bypass review/hook trust as part of handover. Claude/manual takeover requires writer release.
+single-use: no automatic retry after an ambiguous create-thread result. After launching, stop work in
+the predecessor and report the new chat. Never create a worktree, copy raw transcripts/credentials,
+renew GPU authorization or bypass review/hook trust as part of handover.
 
 <!-- BEGIN AWS Agent Toolkit rules -->
 _Appended from the AWS Agent Toolkit advanced rules on 2026-11-21. These are generic AWS
 guidance; this repository's own rules (no paid AWS/Nebius run without fresh explicit approval,
-credentials only in the process environment, never commit secrets or the root sema-app binary,
-one writer per checkout) take precedence wherever they differ._
+credentials only in the process environment, never commit secrets or the root sema-app binary)
+take precedence wherever they differ._
 
 # AWS Guidance
 

@@ -18,19 +18,14 @@ approvals and risk.**
 | `explore` / `general` (built-in subagents) | Read-only search and research | Edit anything |
 | user | Product decisions, approvals, paid runs, secrets, acceptance changes, deletions | Delegate final judgment to an agent |
 
-Only one writer may own the checkout. `writer-fast` is a different primary agent, not a
-second concurrent writer.
+There is no writer ownership or lock: several writer sessions may work in the checkout at once.
 
-## 2. Ownership
+## 2. Shared checkout
 
-1. Run `python3 tools/agent_harness.py status` before editing.
-2. If the owner is not your session, stop. Do not edit, do not "just prepare" files, do not
-   create a worktree or a second chat.
-3. Do not create worktrees, switch branches or copy the checkout unless the user asks.
-4. A subagent never edits. It reports to the parent session.
-
-The harness is the source of truth for ownership. If it disagrees with a document, the
-harness wins.
+1. Check `git status` before editing. Other sessions may be changing files at the same time;
+   do not overwrite or revert work you did not make, and stage and commit only your own files.
+2. Do not create worktrees, switch branches or copy the checkout unless the user asks.
+3. A subagent never edits. It reports to the parent session.
 
 ## 3. Work source
 
