@@ -414,4 +414,9 @@ fi
 
 systemctl daemon-reload
 systemctl restart sema-stage.service
-if [ "$role" = api ]; then systemctl restart sema-stage-api-proxy.socket; fi
+if [ "$role" = api ]; then
+  # On a rerun the proxy service still holds the socket, and systemd refuses to restart a
+  # socket whose service is active; stop the service first (the socket restarts it on demand).
+  systemctl stop sema-stage-api-proxy.service
+  systemctl restart sema-stage-api-proxy.socket
+fi
