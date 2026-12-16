@@ -68,7 +68,7 @@ const topActive = (label) =>
       ))}
     </aside>
     <div class="main">
-      <article class="art" data-pagefind-body>
+      <article class="art" data-pagefind-body={slug === "404" ? undefined : ""}>
         {place && <div class="crumb">{place.group.title} <span>/</span> {place.item.label}</div>}
         <h1 set:html={fm.heading ?? fm.title} />
         {fm.lead && <p class="lead">{fm.lead}</p>}

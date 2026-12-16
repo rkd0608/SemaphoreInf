@@ -18,4 +18,6 @@ Rules for pages:
 - Every Model APIs page starts with `<Soon />`: the product is not available yet.
 - The sidebar lives in `src/nav.ts`; the check fails on a page missing from it or an entry without a page.
 
+Publish with `AWS_PROFILE=<profile> infra/terraform/dns/deploy-docs.sh` (hosting: `infra/terraform/dns/docs.tf`).
+
 The site makes no third-party requests: fonts are bundled and search runs on the static index.

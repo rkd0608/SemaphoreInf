@@ -229,3 +229,28 @@ tests skipped; the local database was stopped).
 `infra/terraform/dns/site.tf`) needs the user's approval. CLI error messages do not link to docs
 pages yet; per the plan they get links once the site is live. The changelog has no entries:
 the repository has no releases yet.
+
+## docs.semafore.app is live (2026-12-16)
+
+Approved by the user. `infra/terraform/dns/docs.tf` gives the docs their own private S3 bucket,
+ACM certificate, CloudFront function and distribution, and A/AAAA alias records; `site.tf` (the
+landing page and get.semafore.app) is unchanged. The plan was additive only: 14 to add, 0 to
+change, 0 to destroy. Applied with the user's `w0-console` sign-in, after confirming it reaches
+the account in the existing state. Published with `infra/terraform/dns/deploy-docs.sh`, which
+runs `npm ci` and `npm run verify` before the upload.
+
+The docs security headers are the landing page's, plus inline style attributes (syntax
+highlighting) and `wasm-unsafe-eval` (Pagefind). Inline scripts stay blocked. Before applying,
+the routing function's own code was run against all 39 built pages, and the built site was
+served locally with the exact headers: search, highlighting and fonts worked with no console
+errors.
+
+Checked live over HTTPS: every page returns 200 (`/`, `/quickstart`, `/cli`, `/sdk/python`,
+`/model-apis`, `/app-json/reference`, `/errors`); `/quickstart/` returns 301 to `/quickstart`;
+an unknown path returns 404 with the site's 404 page. The CSP, HSTS, `X-Frame-Options: DENY` and
+`nosniff` headers are present. Pages are `no-cache`, and hashed assets are cached for a year as
+immutable. The search index lists 38 pages. semafore.app and get.semafore.app/install still
+return 200.
+
+Note: Terraform's AWS provider does not read `aws login` sessions; the apply exported the
+session into that one process with `aws configure export-credentials`.
