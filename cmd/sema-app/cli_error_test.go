@@ -42,7 +42,7 @@ func TestPrintCLIErrorShowsCode(t *testing.T) {
 	err := fmt.Errorf("deploy: %w", cliHTTPError{api: "organization API", status: 409, reason: "stage replacements", code: "stage_required"})
 	var tty strings.Builder
 	printCLIError(&tty, term.Mode{Interactive: true, Unicode: true}, err)
-	if !strings.HasSuffix(tty.String(), "\n  code stage_required\n") {
+	if !strings.HasSuffix(tty.String(), "\n  code stage_required\n  docs https://docs.semafore.app/errors#stage_required\n") {
 		t.Fatalf("terminal = %q", tty.String())
 	}
 	var plain strings.Builder

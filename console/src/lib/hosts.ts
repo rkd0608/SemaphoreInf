@@ -18,6 +18,8 @@ export function consoleHref(path: string, hostname: string): string {
 }
 
 export const MARKETING_ORIGIN = "https://semafore.app";
+/** The docs site, its own host (docs-site/, infra/terraform/dns/docs.tf). */
+export const DOCS_ORIGIN = "https://docs.semafore.app";
 const LOCAL_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** A local dev server previews the landing page at /welcome; a hosted console never shows it. */

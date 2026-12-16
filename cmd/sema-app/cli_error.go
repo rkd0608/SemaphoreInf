@@ -27,6 +27,7 @@ func printCLIError(out io.Writer, mode term.Mode, err error) {
 	if errors.As(err, &api) && api.code != "" {
 		// The code is what scripts and the error reference use; the message may change.
 		fmt.Fprintln(out, "  "+mode.Paint(term.ToneDim, "code "+api.code))
+		fmt.Fprintln(out, "  "+mode.Paint(term.ToneDim, "docs "+errorDocsURL(api.code)))
 	}
 }
 
@@ -57,3 +58,9 @@ func dedent(lines []string) []string {
 	}
 	return out
 }
+
+// docsOrigin is the docs site; every API error code has an entry on its error reference.
+const docsOrigin = "https://docs.semafore.app"
+
+// errorDocsURL is the error reference entry for an API error code (appapi.ErrorCode.Docs).
+func errorDocsURL(code string) string { return docsOrigin + "/errors#" + code }

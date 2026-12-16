@@ -3,6 +3,7 @@ import { ConsoleLink } from "../../components/marketing/ConsoleLink";
 import { BrandMark } from "../../components/Icon";
 import { Glyph, type GlyphName } from "../../components/marketing/glyphs";
 import { Skyline, type SkylineLayout } from "../../components/marketing/Skyline";
+import { DOCS_ORIGIN } from "../../lib/hosts";
 import { BRAND, SALES_EMAIL } from "../../lib/marketing";
 import { useReducedMotion, useReveal } from "../../lib/motion";
 import "../../styles/marketing.css";
@@ -35,7 +36,7 @@ const FAQ = [
 const FOOTER: readonly [string, readonly [string, string][]][] = [
   ["Product", [["Platform", "#platform"], ["Pricing", "#pricing"], ["Security", "#security"]]],
   ["Use cases", [["Voice agents", "#top"], ["World models", "#top"], ["Realtime video", "#top"], ["Robotics", "#top"]]],
-  ["Developers", [["Quickstart", "#journey"], ["Sign in", "/login"], ["Console", "/"]]],
+  ["Developers", [["Docs", DOCS_ORIGIN], ["Quickstart", `${DOCS_ORIGIN}/quickstart`], ["CLI reference", `${DOCS_ORIGIN}/cli`], ["Sign in", "/login"], ["Console", "/"]]],
   ["Company", [["About", "#faq"], ["Contact", "#faq"]]],
   ["Legal", [["Terms of Service", "#faq"], ["Privacy Policy", "#faq"]]],
 ];
@@ -51,7 +52,7 @@ function Nav() {
         <nav className="mk-links" aria-label="Main">
           <a href="#platform">Product</a>
           <a href="#pricing">Pricing</a>
-          <a href="#journey">Docs</a>
+          <a href={DOCS_ORIGIN}>Docs</a>
           <a href="#security">Security</a>
           <a href="#faq">FAQ</a>
         </nav>

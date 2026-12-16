@@ -369,3 +369,12 @@ func TestExitCodeTableMatchesCLIExitCode(t *testing.T) {
 		t.Errorf("403 gives %d", got)
 	}
 }
+
+// The CLI's error links must land on the entries the error reference renders.
+func TestErrorDocsURLMatchesAPISlugs(t *testing.T) {
+	for _, c := range appapi.ErrorCodes {
+		if got, want := errorDocsURL(c.Code), docsOrigin+"/"+c.Docs(); got != want {
+			t.Errorf("%s: CLI links %s, API slug is %s", c.Code, got, want)
+		}
+	}
+}
