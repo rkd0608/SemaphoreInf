@@ -532,7 +532,7 @@ func (r *sharedAllocationRuntime) Run(ctx context.Context, d appapi.HostDelegati
 	defer stop()
 	directory, err = appapi.NewPreparedWorkerClientWith(r.base, a.Allocation, d.Credential.Token, appapi.PreparedWorkerOptions{HTTP: httpClient, Ingress: front, SetLinkGateways: links.SetEpochGateways, ExpectedHostAssignment: &a, AfterJoin: func(call context.Context, _ appdir.Member) error {
 		api := artifactClient{http: httpClient, base: strings.TrimRight(r.base, "/") + "/v1/worker-enrollment/" + a.Allocation, token: d.Credential.Token}
-		_, err := prepareWorkerArtifactFrom(call, store, a.Allocation, api)
+		_, err := prepareWorkerArtifactFrom(call, store, a.Allocation, api, nil)
 		return err
 	}})
 	if err != nil {

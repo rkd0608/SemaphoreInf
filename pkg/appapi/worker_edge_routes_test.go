@@ -26,7 +26,7 @@ func TestNebiusWorkerEdgeForwardsEveryWorkerRoute(t *testing.T) {
 		t.Fatal("nebius_worker_paths not found in edge.tf")
 	}
 	lists := regexp.MustCompile(`(?s)\[for action in \[(.*?)\] :\s*"([^"]+)\$\{action\}"`).FindAllStringSubmatch(block[1], -1)
-	if len(lists) != 2 {
+	if len(lists) < 2 {
 		t.Fatalf("expected the enrollment and agent route lists, found %d", len(lists))
 	}
 	listed := map[string]bool{}

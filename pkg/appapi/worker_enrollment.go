@@ -83,6 +83,7 @@ type workerEnrollmentStore interface {
 	MarkWorkerArtifactGrantsIssued(context.Context, string, string) error
 	RecordWorkerArtifactVerification(context.Context, string, string, appdir.ArtifactPreparationResult) error
 	RecordWorkerWeightProgress(context.Context, string, string, int64, int64) error
+	RecordWorkerImagePull(context.Context, string, string, string) error
 	JoinPreparedWorker(context.Context, string, string, string, time.Duration) (appdir.PreparedWorker, error)
 	PreparedWorkerStatus(context.Context, string) (appdir.PreparedWorkerStatus, error)
 }
@@ -356,6 +357,19 @@ func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollme
 			return
 		}
 		err := store.RecordWorkerWeightProgress(r.Context(), r.PathValue("allocation"), bearer(r), body.DownloadedBytes, body.TotalBytes)
+		s.preparationReply(w, http.StatusOK, nil, err)
+	})
+	// The worker reports the image pull it runs beside the weight download (ADR-150).
+	mux.HandleFunc("POST "+root+"/image_pull", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		var body struct {
+			State string `json:"state"`
+		}
+		if !decodeOrgBody(r, &body) {
+			reply(w, http.StatusBadRequest, nil, "valid image pull state required")
+			return
+		}
+		err := store.RecordWorkerImagePull(r.Context(), r.PathValue("allocation"), bearer(r), body.State)
 		s.preparationReply(w, http.StatusOK, nil, err)
 	})
 	mux.HandleFunc("POST "+root+"/artifacts/verified", func(w http.ResponseWriter, r *http.Request) {

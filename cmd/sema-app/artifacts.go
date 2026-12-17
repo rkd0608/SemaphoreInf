@@ -430,7 +430,7 @@ func prepareArtifacts(args []string) error {
 		if *job != "" {
 			digest, err = prepareArtifactJob(ctx, store, *job)
 		} else {
-			digest, err = prepareWorkerArtifact(ctx, store, *allocation, os.Getenv("SEMA_WORKER_ARTIFACT_TOKEN"))
+			digest, err = prepareWorkerArtifact(ctx, store, *allocation, os.Getenv("SEMA_WORKER_ARTIFACT_TOKEN"), nil)
 		}
 		if err != nil {
 			return err
@@ -497,7 +497,11 @@ func prepareArtifactJob(ctx context.Context, store *appartifact.LocalStore, id s
 	return api.materialize(ctx, store, input.Job.Organization, input.Job.App, input.Spec, input.Grants, expected, input.Job.ExpiresAt, "/complete")
 }
 
-func prepareWorkerArtifact(ctx context.Context, store *appartifact.LocalStore, id, token string) (string, error) {
+// startImage, when set, is given the revision's verified image as soon as the worker knows it,
+// so its pull can run beside the weight download (ADR-150).
+type startImage func(image *appspec.ResolvedImage, source string)
+
+func prepareWorkerArtifact(ctx context.Context, store *appartifact.LocalStore, id, token string, start startImage) (string, error) {
 	if token == "" {
 		return "", errors.New("SEMA_WORKER_ARTIFACT_TOKEN is required")
 	}
@@ -506,10 +510,10 @@ func prepareWorkerArtifact(ctx context.Context, store *appartifact.LocalStore, i
 		return "", err
 	}
 	defer api.http.CloseIdleConnections()
-	return prepareWorkerArtifactFrom(ctx, store, id, api)
+	return prepareWorkerArtifactFrom(ctx, store, id, api, start)
 }
 
-func prepareWorkerArtifactFrom(ctx context.Context, store *appartifact.LocalStore, id string, api artifactClient) (string, error) {
+func prepareWorkerArtifactFrom(ctx context.Context, store *appartifact.LocalStore, id string, api artifactClient, start startImage) (string, error) {
 	var input appapi.WorkerArtifactDelivery
 	if err := api.request(ctx, http.MethodPost, "/artifacts", nil, -1, &input); err != nil {
 		return "", err
@@ -521,6 +525,9 @@ func prepareWorkerArtifactFrom(ctx context.Context, store *appartifact.LocalStor
 	spec, err := appspec.Parse(input.Spec)
 	if err != nil {
 		return "", err
+	}
+	if start != nil && input.Image != nil {
+		start(input.Image, spec.Image)
 	}
 	if spec.Artifacts == nil {
 		digest, err := spec.Digest()

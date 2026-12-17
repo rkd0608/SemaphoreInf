@@ -373,7 +373,7 @@ func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, re
 	if err != nil {
 		return fmt.Errorf("agent container limits: %w", err)
 	}
-	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts, agentMetrics, limits, nil, nil)
+	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts, agentMetrics, limits, nil, nil, nil)
 }
 
 type remoteRuntimeSecrets interface {
@@ -402,7 +402,7 @@ func (p agentPorts) iceBinding(spec appspec.Spec, advertise string, slot int) (*
 // isolateEgress confines each exact replica to its own internal network (prepared workers).
 func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id, advertise string, ports agentPorts, isolateEgress bool,
 	layout []slotPlan, ttl time.Duration, artifacts *appartifact.LocalStore, agentMetrics *appdir.AgentMetrics, limits agent.ContainerLimits,
-	placementAuth agent.PlacementRegistryAuth, serving *appdir.ServingSet,
+	placementAuth agent.PlacementRegistryAuth, serving *appdir.ServingSet, prefetch *agent.ImagePrefetch,
 ) error {
 	basePort, claimPort := ports.base, ports.claim
 	if basePort < 1 || basePort+len(layout)-1 > 65535 {
@@ -430,7 +430,7 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 			}
 			return ports.iceBase + slot
 		},
-		Pull: agentPull(secret, placementAuth, agent.PullWithAuth),
+		Pull: agentPullWith(secret, placementAuth, prefetch, agent.PullWithAuth),
 		NewReplica: func(_ context.Context, slot int, spec appspec.Spec) (appcontrol.ManagedReplica, error) {
 			ice, err := ports.iceBinding(spec, advertise, slot)
 			if err != nil {
@@ -1341,10 +1341,22 @@ func workerVerifiers(listen string, getenv func(string) string) (appapi.WorkerId
 func agentPull(secret []byte, placementAuth agent.PlacementRegistryAuth,
 	pull func(context.Context, string, string, appsecret.RegistryAuth) error,
 ) func(context.Context, appdir.AppRecord, appspec.Spec) error {
+	return agentPullWith(secret, placementAuth, nil, pull)
+}
+
+// agentPullWith is agentPull that first joins the worker's image prefetch (ADR-150): when the
+// verified mirror reference was already pulled beside the weight download, it is not pulled
+// again. A failed or missing prefetch falls through to the ordinary pull.
+func agentPullWith(secret []byte, placementAuth agent.PlacementRegistryAuth, prefetch *agent.ImagePrefetch,
+	pull func(context.Context, string, string, appsecret.RegistryAuth) error,
+) func(context.Context, appdir.AppRecord, appspec.Spec) error {
 	return func(ctx context.Context, rec appdir.AppRecord, spec appspec.Spec) error {
 		if rec.ResolvedImage != nil && rec.ResolvedImage.PullReference != "" && placementAuth != nil {
 			if err := rec.ResolvedImage.ValidateFor(spec.Image); err != nil {
 				return err
+			}
+			if prefetch.Ready(ctx, rec.ResolvedImage.Pull()) {
+				return nil
 			}
 			auth, ok, err := placementAuth(rec.ResolvedImage.Pull())
 			if err != nil {

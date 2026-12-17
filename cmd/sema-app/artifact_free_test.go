@@ -38,7 +38,16 @@ func TestArtifactFreeWorkerVerifiesSpecWithoutMaterializing(t *testing.T) {
 			case "unexpected-grant":
 				input.Grants = []appartifact.ObjectGrant{{}}
 			}
-			verified := false
+			image := &appspec.ResolvedImage{Reference: "registry.example.test/team/echo@sha256:feed", PullReference: "cr.example.test/echo@sha256:feed"}
+			input.Image = image
+			verified, started := false, false
+			start := func(got *appspec.ResolvedImage, source string) {
+				// The pull starts from the delivered image before the bundle is verified.
+				if got == nil || got.PullReference != image.PullReference || source != spec.Image || verified {
+					t.Errorf("image start %+v %q verified=%v", got, source, verified)
+				}
+				started = true
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/v1/worker-enrollment/worker/artifacts":
@@ -57,9 +66,9 @@ func TestArtifactFreeWorkerVerifiesSpecWithoutMaterializing(t *testing.T) {
 			}))
 			defer server.Close()
 			t.Setenv("SEMA_API_URL", server.URL)
-			_, err := prepareWorkerArtifact(t.Context(), nil, "worker", "aw_fixture")
+			_, err := prepareWorkerArtifact(t.Context(), nil, "worker", "aw_fixture", start)
 			if mode == "valid" {
-				if err != nil || !verified {
+				if err != nil || !verified || !started {
 					t.Fatalf("artifact-free verification: %v verified=%v", err, verified)
 				}
 			} else if err == nil || verified {

@@ -80,6 +80,10 @@ type WorkerArtifactInput struct {
 	ArtifactSHA256 string          `json:"artifact_sha256"`
 	Spec           json.RawMessage `json:"spec"`
 	ExpiresAt      time.Time       `json:"expires_at"`
+	// Image is the revision's verified image with its placement's pull reference, the one a
+	// replica claim carries, so the worker can pull it while its weights download (ADR-150).
+	// Only the artifact access read sets it.
+	Image *appspec.ResolvedImage `json:"image,omitempty"`
 }
 
 type workerAllocation struct {
@@ -305,6 +309,8 @@ UPDATE app_worker_enrollment SET artifact_verified_at=COALESCE(artifact_verified
 		if _, err := tx.Exec(ctx, `UPDATE app_worker_enrollment SET artifact_grants_issued_at=COALESCE(artifact_grants_issued_at,clock_timestamp()) WHERE allocation_id=$1`, id); err != nil {
 			return WorkerArtifactInput{}, err
 		}
+	} else if a.Image, err = deliveredImage(ctx, tx, a); err != nil {
+		return WorkerArtifactInput{}, err
 	}
 	return a.WorkerArtifactInput, tx.Commit(ctx)
 }
