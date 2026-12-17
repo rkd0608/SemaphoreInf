@@ -59,6 +59,7 @@ func runDurable(command string, args []string) error {
 	ttl := flags.Duration("ttl", 10*time.Second, "member lease")
 	listen := flags.String("listen", "127.0.0.1:8080", "listen address")
 	sessionGrants := flags.Bool("session-grants", false, "enable app-scoped session grants (WebSocket sessions and WebRTC admission) on the durable gateway")
+	realtimeFront := flags.Bool("realtime", false, "durable-gateway: serve the /v1/realtime front door (ADR-151); needs --session-grants and a build with Plan 39 R4")
 	turnControl := flags.String("turn-control-url", "", "gateway: WebRTC relay control API (with SEMA_TURN_CONTROL_TOKEN); needs --session-grants")
 	allowedOrigins := flags.String("allowed-origins", "", "gateway: comma-separated browser origins (https://app.example.com) allowed besides the gateway's own")
 	localOrganizations := flags.Bool("local-organizations", false, "enable the loopback-only organization API for local test identities")
@@ -307,6 +308,9 @@ func runDurable(command string, args []string) error {
 	if relays != nil && !*sessionGrants {
 		return errors.New("--turn-control-url needs --session-grants")
 	}
+	if *realtimeFront && !*sessionGrants {
+		return errors.New("--realtime needs --session-grants")
+	}
 	drain := drainBounds{readinessWait: *readinessWait, drain: *drainTimeout}
 	if err := drain.validate(); err != nil {
 		return err
@@ -323,7 +327,7 @@ func runDurable(command string, args []string) error {
 		return err
 	}
 	store.SetAdmissionTimeouts(appdir.AdmissionTimeouts{Lock: *admissionLock, Statement: *admissionStatement})
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout, concurrency: *admissionConcurrency, waiting: *admissionQueue, capacityWakeups: *capacityWakeups}, drain, *sessionGrants, *serverTiming, splitOrigins(*allowedOrigins), relays, gatewayMetrics, links)
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout, concurrency: *admissionConcurrency, waiting: *admissionQueue, capacityWakeups: *capacityWakeups}, drain, *sessionGrants, *serverTiming, splitOrigins(*allowedOrigins), relays, gatewayMetrics, links, *realtimeFront)
 }
 
 type slotPlan struct {
@@ -1098,9 +1102,13 @@ func (d drainBounds) validate() error {
 	return nil
 }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants, serverTiming bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer, links workerPathConfig) (result error) {
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants, serverTiming bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer, links workerPathConfig, realtimeFront bool) (result error) {
 	if err := gateway.ValidateAllowedOrigins(allowedOrigins); err != nil {
 		return err
+	}
+	if realtimeFront && realtimeServices == nil {
+		// Refused before the gateway joins the directory.
+		return errRealtimeUnavailable
 	}
 	var appMetrics *gateway.AppMetrics
 	if reg != nil {
@@ -1157,6 +1165,14 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	if err != nil {
 		return err
 	}
+	var served drainingProxy = proxy
+	if realtimeFront {
+		front, err := newRealtimeFrontDoor(store, proxy)
+		if err != nil {
+			return err
+		}
+		served = realtimeRouter{drainingProxy: proxy, front: front}
+	}
 	// The directory lease outlives the signal: a draining gateway must keep renewing it, or the
 	// directory would sweep the sessions it is still relaying as gateway_lost (ADR-094).
 	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -1172,7 +1188,7 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 		result = errors.Join(result, authority.Leave(cleanup))
 	}()
 	readiness := gateway.NewReadiness(authority.Serving)
-	return serveDraining(ctx, listen, proxy, readiness, drain, "durable app gateway ready")
+	return serveDraining(ctx, listen, served, readiness, drain, "durable app gateway ready")
 }
 
 // drainingProxy is the part of the proxy a planned stop uses.
