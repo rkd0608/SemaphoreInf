@@ -52,6 +52,21 @@ What carries which ID:
 The server-side `error` field holds the real cause (for example the S3 error code); it never reaches
 the customer.
 
+## App output when a replica fails to start
+
+A replica that exits or times out during start stores the last 64 KiB of its own stdout and
+stderr with the failure (`org_start_tail`). It is shown by
+`GET /v1/orgs/{org}/apps/{app}/revisions/{rev}/startup-log`, `sema-app app logs` and
+`sema-app app diagnostics`. The worker keeps that tail in memory from the attached container
+stream (`pkg/agent/output_tail.go`), so it no longer depends on `docker logs` answering within
+the report's 5 s limit, or on the replica's lock, which a start holds for up to
+`health.startup_timeout_s`. Live logs during a start come from the same buffer and from
+following the container already created. Before 2026-12-16 both returned "busy" during a start
+and the failure report dropped the error silently, which is why a crash-looping vLLM replica
+showed `reason: process_exited` with an empty `tail`. The worker now logs
+`startup failure output unavailable` at WARN when it still has nothing to attach.
+Apps with runtime secrets still capture no output (ADR-067).
+
 ## Alarms
 
 `infra/terraform/staging/observability.tf` adds, for each of api, controller and gateway, a metric

@@ -447,6 +447,8 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 			call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			if tail, logErr := a.cfg.Logs(call, replica); logErr == nil {
 				report.Tail = boundedReplicaLog(tail)
+			} else {
+				a.cfg.Logger.Warn("startup failure output unavailable", "replica", row.ID, "error", logErr)
 			}
 			cancel()
 		}

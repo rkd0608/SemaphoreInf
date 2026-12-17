@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appartifact"
@@ -81,6 +82,12 @@ type AppReplica struct {
 	// runningImage is the image ID Docker reported for the current container after it matched
 	// the verified identity; the control plane checks it again before readiness (ADR-112).
 	runningImage string
+	// output is the process's recent stdout and stderr (nil for secret-bearing replicas, whose
+	// output is never captured: ADR-067).
+	output *outputTail
+	// started is the verified container ID while one exists, readable without mu so output
+	// can be followed during a long start or recycle.
+	started atomic.Pointer[string]
 }
 
 func NewAppReplica(spec appspec.Spec, opts AppReplicaOptions) (*AppReplica, error) {
@@ -195,6 +202,10 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 	}
 	u := url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.HostPort)), Path: spec.Health.Path}
 	r.supervisor = &EngineSupervisor{Launch: EngineLaunch{Argv: spec.Command, Env: spec.Env, HealthURL: u.String(), GPUs: opts.GPUs, CPUOnly: spec.GPU.Count == 0, StartupTimeoutS: spec.Health.StartupTimeoutS, BaselineToleranceMiB: opts.BaselineToleranceMiB, BaselineWaitS: opts.BaselineWaitS, ReleaseMode: "process_restart"}, Sample: opts.Sample, Processes: opts.Processes, Poll: 50 * time.Millisecond}
+	if opts.LoadSecrets == nil {
+		r.output = newOutputTail(appcontrol.MaxReplicaLogBytes)
+		r.supervisor.Output = r.output
+	}
 	if !opts.DevCommand && !contained {
 		r.supervisor.AfterStop = r.stopContainer
 		r.supervisor.Environment = dockerCommandEnvironment
@@ -354,6 +365,8 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		r.container = r.name
 		return errors.New("app replica: invalid create receipt; cleanup required")
 	}
+	id := r.container
+	r.started.Store(&id)
 	r.runningImage = ""
 	if r.opts.ResolvedImage != nil {
 		if err := observe(ctx, appcontrol.StartupImage); err != nil {
@@ -422,6 +435,7 @@ func (r *AppReplica) replaceContainer(ctx context.Context) error {
 		return fmt.Errorf("app replica: remove for recycle: %w", err)
 	}
 	r.container = ""
+	r.started.Store(nil)
 	return r.createContainer(ctx, func(context.Context, appcontrol.StartupPhase) error { return nil }, false)
 }
 
@@ -587,6 +601,7 @@ func (r *AppReplica) Close(ctx context.Context) error {
 			return fmt.Errorf("app replica: remove: %w", err)
 		}
 		r.container = ""
+		r.started.Store(nil)
 	}
 	if err := r.removeRuntimeSecrets(ctx); err != nil {
 		return err
@@ -678,20 +693,21 @@ func (r *AppReplica) docker(ctx context.Context, args ...string) (string, error)
 	return string(out), nil
 }
 
-// Logs returns the replica's recent container output for log shipping.
+// Logs returns the replica's recent container output for log shipping and failure reports.
+// While a start or recycle holds the replica, or when the runtime cannot return its logs (the
+// container is gone, the call timed out), it returns the output kept from the attached process.
 func (r *AppReplica) Logs(ctx context.Context) (string, error) {
-	// Start and Recycle hold the lock for long periods; never block log shipping on them.
-	if !r.mu.TryLock() {
-		return "", errors.New("app replica: busy")
-	}
-	container := r.container
-	secretBearing := r.opts.LoadSecrets != nil
-	r.mu.Unlock()
-	if secretBearing {
+	if r.opts.LoadSecrets != nil {
 		return "", errors.New("app replica: log capture is disabled for local secret-bearing containers")
 	}
+	// Start and Recycle hold the lock for long periods; never block log shipping on them.
+	if !r.mu.TryLock() {
+		return r.keptOutput(errors.New("app replica: busy"))
+	}
+	container := r.container
+	r.mu.Unlock()
 	if container == "" {
-		return "", errors.New("app replica: no container")
+		return r.keptOutput(errors.New("app replica: no container"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -701,9 +717,20 @@ func (r *AppReplica) Logs(ctx context.Context) (string, error) {
 	output := replicaLogTail(make([]byte, 0, appcontrol.MaxReplicaLogBytes))
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("container log operation failed: %w", err)
+		return r.keptOutput(fmt.Errorf("container log operation failed: %w", err))
+	}
+	if len(output) == 0 {
+		return r.keptOutput(nil)
 	}
 	return string(output), nil
+}
+
+// keptOutput returns the attached process's output, or cause when none was kept.
+func (r *AppReplica) keptOutput(cause error) (string, error) {
+	if kept := r.output.String(); kept != "" {
+		return kept, nil
+	}
+	return "", cause
 }
 
 // Keep the most recent bytes even when a single container log line exceeds the limit.
