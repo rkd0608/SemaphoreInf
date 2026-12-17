@@ -349,7 +349,37 @@ install -m 0644 "$scratch/sema-stage.service" /etc/systemd/system/sema-stage.ser
 if [ -n "${SERVICE_LOG_GROUP:-}" ]; then
   [ "$SERVICE_LOG_GROUP" = "/semaphore/staging/$RUN_ID/$role" ] ||
     { echo 'invalid staging service log group' >&2; exit 2; }
-  dnf install -y amazon-cloudwatch-agent
+  dnf install -y amazon-cloudwatch-agent logrotate
+  # The agent's journald input wraps each entry as {"body":{"MESSAGE":"..."}}, which hides the
+  # service's own JSON from metric filters ($.msg, $.level, $.gpu_allocations_unready). Ship the
+  # service's lines unwrapped instead: follow its journal with -o cat (the message only) into a
+  # size-rotated file. The cursor file resumes exactly where it stopped, so a restart neither
+  # loses nor repeats lines. The journal keeps its own copy for journalctl on the host.
+  install -d -m 0750 /var/log/sema /var/lib/sema-log
+  cat >/etc/systemd/system/sema-log-export.service <<'UNIT'
+[Unit]
+Description=Copy sema-stage.service log lines, unwrapped, for the CloudWatch agent
+After=systemd-journald.service
+
+[Service]
+ExecStart=/bin/sh -c 'exec journalctl -u sema-stage.service -f -o cat --cursor-file=/var/lib/sema-log/cursor >>/var/log/sema/service.log'
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  cat >/etc/logrotate.d/sema-service <<'ROTATE'
+/var/log/sema/service.log {
+  size 100M
+  rotate 2
+  copytruncate
+  missingok
+  notifempty
+}
+ROTATE
+  systemctl daemon-reload
+  systemctl enable --now sema-log-export.service
   python3 - "$scratch/cloudwatch.json" <<'PY'
 import json
 import os
@@ -358,9 +388,8 @@ import sys
 
 config = {
     "agent": {"region": os.environ["REGION"]},
-    "logs": {"logs_collected": {"journald": {"collect_list": [{
-        "units": ["sema-stage.service"],
-        "priority": "info",
+    "logs": {"logs_collected": {"files": {"collect_list": [{
+        "file_path": "/var/log/sema/service.log",
         "log_group_name": os.environ["SERVICE_LOG_GROUP"],
         "log_stream_name": os.environ["NODE_NAME"] + "-{instance_id}",
     }]}}},
