@@ -162,6 +162,11 @@
       "doc": "PlaybackAccounting counts audio playback toward the session; it requires WebSocket resident reconnect."
     },
     {
+      "path": "session.realtime_adapter",
+      "type": "string",
+      "doc": "RealtimeAdapter declares that the app speaks the realtime adapter contract of this protocol version (a YYYY-MM-DD date), so it is reachable through /v1/realtime, receives session claims and control messages, and its idle timer counts client frames only. WebSocket or WebRTC apps only. Omit it for every other app."
+    },
+    {
       "path": "recycle",
       "type": "string",
       "doc": "Recycle is what happens to a replica after a session: reuse keeps it serving; restart_after_session restarts the container so no state carries to the next session.",
