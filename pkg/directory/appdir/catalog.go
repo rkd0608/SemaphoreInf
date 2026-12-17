@@ -41,7 +41,7 @@ var (
 	// ErrCatalogNotConfigured is a catalog action that needs the Semafore org to be set.
 	ErrCatalogNotConfigured = errors.New("appdir: the catalog owner org is not set")
 	// ErrCatalogAppReserved refuses a catalog-* app name to every org but the catalog's.
-	ErrCatalogAppReserved = errors.New("appdir: app names starting with catalog- are reserved")
+	ErrCatalogAppReserved = fmt.Errorf("%w: app names starting with catalog- are reserved", ErrInvalid)
 )
 
 func catalogInvalid(format string, args ...any) error {
