@@ -131,6 +131,9 @@ func artifactEndpoint(endpoint string) error {
 	return nil
 }
 
+// expectContinueBytes makes the S3 client send Expect: 100-continue on any body of 1 byte or more.
+const expectContinueBytes = 1
+
 // s3ArtifactStore builds an object store from an endpoint and a credential prefix.
 func s3ArtifactStore(endpoint, region, bucket, prefix string) (*appartifact.ObjectStore, error) {
 	if err := artifactEndpoint(endpoint); err != nil || region == "" {
@@ -140,7 +143,13 @@ func s3ArtifactStore(endpoint, region, bucket, prefix string) (*appartifact.Obje
 	if err != nil {
 		return nil, err
 	}
-	client := s3.New(s3.Options{Region: region, BaseEndpoint: &endpoint, UsePathStyle: true, Credentials: credentials})
+	client := s3.New(s3.Options{
+		Region: region, BaseEndpoint: &endpoint, UsePathStyle: true, Credentials: credentials,
+		// Every write with a body asks before sending it. Nebius evaluates If-None-Match before
+		// reading the body and documents unexpected errors for clients that send it unasked;
+		// S3 accepts the header too. The quota's conditional writes depend on a clean refusal.
+		ContinueHeaderThresholdBytes: expectContinueBytes,
+	})
 	return appartifact.NewObjectStore(client, bucket)
 }
 

@@ -74,17 +74,17 @@ func (s *ObjectStore) verifyQuotaStorage(ctx context.Context) (result error) {
 		return errors.As(err, &api) && api.ErrorCode() == "PreconditionFailed"
 	}
 	if _, err = put([]byte("b"), aws.String("*"), nil); !refused(err) {
-		return errors.New("artifact store did not enforce If-None-Match")
+		return fmt.Errorf("artifact store did not enforce If-None-Match (%s)", probeOutcome(err))
 	}
 	if _, err = put(nil, nil, aws.String("\"not-the-current-etag\"")); !refused(err) {
-		return errors.New("artifact store did not enforce If-Match")
+		return fmt.Errorf("artifact store did not enforce If-Match (%s)", probeOutcome(err))
 	}
 	version, err := s.tombstone(ctx, key)
 	if err != nil {
 		return err
 	}
 	if _, err = put([]byte("c"), aws.String("*"), nil); !refused(err) {
-		return errors.New("artifact store allowed a payload past its deletion fence")
+		return fmt.Errorf("artifact store allowed a payload past its deletion fence (%s)", probeOutcome(err))
 	}
 	head, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: &key})
 	if err != nil {
@@ -94,4 +94,33 @@ func (s *ObjectStore) verifyQuotaStorage(ctx context.Context) (result error) {
 		return errors.New("artifact deletion fence did not retain its immutable identity")
 	}
 	return nil
+}
+
+// probeOutcome describes what the store answered instead of a precondition refusal: an
+// accepted write, a service error code with its HTTP status, or a transport failure. It never
+// includes request content or credentials.
+func probeOutcome(err error) string {
+	if err == nil {
+		return "write accepted"
+	}
+	status := 0
+	var response interface{ HTTPStatusCode() int }
+	if errors.As(err, &response) {
+		status = response.HTTPStatusCode()
+	}
+	var api smithy.APIError
+	if errors.As(err, &api) {
+		return fmt.Sprintf("code %q, HTTP %d", api.ErrorCode(), status)
+	}
+	if status != 0 {
+		return fmt.Sprintf("HTTP %d without a service error code", status)
+	}
+	return "no HTTP response: " + truncateProbeError(err.Error())
+}
+
+func truncateProbeError(text string) string {
+	if len(text) > 200 {
+		return text[:200]
+	}
+	return text
 }
