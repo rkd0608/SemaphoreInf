@@ -90,8 +90,26 @@ data "aws_iam_policy_document" "canary" {
     }
   }
   statement {
-    sid       = "CloneSource"
-    actions   = ["codestar-connections:UseConnection", "codeconnections:UseConnection"]
+    sid = "ConnectionListActions"
+    # CodeBuild also calls list-level connection actions when it validates a CODECONNECTIONS
+    # source. They accept no resource ARN, so a statement scoped to the connection never matches.
+    actions = [
+      "codestar-connections:ListConnections", "codestar-connections:ListInstallationTargets",
+      "codestar-connections:ListTagsForResource", "codeconnections:ListConnections",
+      "codeconnections:ListInstallationTargets", "codeconnections:ListTagsForResource",
+    ]
+    resources = ["*"]
+  }
+  statement {
+    sid = "CloneSource"
+    # CodeBuild checks the service role for GetConnectionToken when a project's source uses
+    # CODECONNECTIONS auth; without it CreateProject fails with OAuthProviderException.
+    actions = [
+      "codestar-connections:UseConnection", "codeconnections:UseConnection",
+      "codestar-connections:GetConnectionToken", "codeconnections:GetConnectionToken",
+      "codestar-connections:GetConnection", "codeconnections:GetConnection",
+      "codestar-connections:PassConnection", "codeconnections:PassConnection",
+    ]
     resources = [aws_codestarconnections_connection.github.arn]
   }
   statement {
@@ -114,8 +132,10 @@ resource "aws_cloudwatch_log_group" "canary" {
 }
 
 resource "aws_codebuild_project" "canary" {
-  for_each     = local.environments
-  name         = "semafore-canary-${each.key}"
+  for_each = local.environments
+  name     = "semafore-canary-${each.key}"
+  # The role's connection permissions must exist before CodeBuild validates the source.
+  depends_on   = [aws_iam_role_policy.canary]
   description  = "Release canary for ${each.key}: hourly sweep, nightly run"
   service_role = aws_iam_role.canary[each.key].arn
   # Longer than the longest canary run at its worst case (~232 min) plus set-up.

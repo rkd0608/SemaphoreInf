@@ -21,6 +21,7 @@ module "platform" {
 
   environment            = "stage"
   persistent             = true
+  alarm_email            = "rakshit@semafore.app"
   run_id                 = "stage"
   account_id             = "014498623375"
   region                 = "eu-north-1"

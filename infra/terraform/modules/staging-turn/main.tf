@@ -174,6 +174,13 @@ resource "aws_instance" "relay" {
 
   tags        = local.tags
   volume_tags = local.tags
+
+  lifecycle {
+    # The relay is reached on its Elastic IP. Once that is attached, AWS reports the instance
+    # as having a public address, so this field always reads true and would otherwise replace
+    # the relay (and wipe its first-boot setup) on every apply.
+    ignore_changes = [associate_public_ip_address]
+  }
 }
 
 resource "aws_eip" "relay" {
