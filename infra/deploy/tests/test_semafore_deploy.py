@@ -104,11 +104,18 @@ class FakeBucketEnv:
         self.outputs = {"artifact_bucket": "bucket"}
         self.files, self.parameters = files, parameters
 
-    def aws(self, service, verb, *args, **_kwargs):
+    def aws(self, service, verb, *args, **kwargs):
         assert (service, verb) == ("s3", "cp")
         source, target = args[-2], args[-1]
         if source.startswith("s3://"):
-            Path(target).write_text(self.files[source.rsplit("/", 1)[1]])
+            name = source.rsplit("/", 1)[1]
+            if name not in self.files:
+                raise RuntimeError(f"An error occurred (404) when calling HeadObject: Not Found ({name})")
+            if target == "-":
+                return self.files[name]
+            Path(target).write_text(self.files[name])
+        elif source == "-":
+            self.files[target.rsplit("/", 1)[1]] = kwargs["stdin"].decode()
         else:
             self.files[target.rsplit("/", 1)[1]] = Path(source).read_text()
         return ""
@@ -164,3 +171,118 @@ def test_a_binary_without_disk_type_gets_a_catalog_without_it():
         assert "disk_type" not in config and config["disk_gib"] == 465 and config["agent_sha256"] == "c" * 64
     pinned = _json.loads(env.parameters["api-runtime"])["fleet"]
     assert pinned["nebius_profile_sha256"] == hashlib.sha256(env.files["nebius-profile.json"].encode()).hexdigest()
+
+
+# -- GPU worker images and catalog CUDA facts (ADR-148) -----------------------------------------
+
+import json as _json
+
+import pytest
+import worker_images
+
+R575 = "fb85f3d4b8757346d7168440c9aebb49b77711368ee1c3324bc89d769ae0de8b"
+R595 = "d33a0aab91cac2d421a658bfce58240bc4ad1ce21befae8799507893b3029309"
+
+
+def h100(sha=R575, image="computeimage-e00q00k3ynmtj8rs8k"):
+    return {"gpu": {"type": "H100", "count": 1}, "gpu_profile_sha256": sha, "image_id": image,
+            "agent_sha256": "a" * 64, "agent_url": "https://old"}
+
+
+def fleet(cuda=None):
+    profile = {"name": "nebius-h100", "provider": "nebius", "config": h100()}
+    if cuda:
+        profile["cuda"] = cuda
+    return {"profiles": [profile]}
+
+
+def baked_images():
+    images = worker_images.load_images()
+    images["h100-r595"] = dict(images["h100-r595"], image_id="computeimage-e00new595img", status="baked")
+    return images
+
+
+def test_pin_fleet_checks_declared_facts_and_derives_missing_ones():
+    # A Nebius GPU profile without a fact gets its pinned driver's, so the ADR-145 preflight
+    # stays on (main ad0e7b3); a driver this checkout does not hold falls back to the current
+    # worker image's NEBIUS_DRIVER_CUDA_MAX.
+    catalog, nebius, saved = deploy.pin_fleet(fleet(), h100(), "b" * 64, "https://new",
+                                              features=deploy.CATALOG_FEATURES, saved_cuda={})
+    assert catalog["profiles"][0]["cuda"] == {"driver_max": "12.9"} and saved == {}
+    unknown, _, _ = deploy.pin_fleet({"profiles": [{"name": "n", "provider": "nebius", "config": h100(sha="0" * 64)}]},
+                                     h100(), "b" * 64, "u", features=deploy.CATALOG_FEATURES, saved_cuda={})
+    assert unknown["profiles"][0]["cuda"] == {"driver_max": deploy.NEBIUS_DRIVER_CUDA_MAX}
+    cpu, _, _ = deploy.pin_fleet({"profiles": [{"name": "c", "provider": "aws-cpu", "config": {"agent_sha256": "a" * 64}}]},
+                                 h100(), "b" * 64, "u", features=deploy.CATALOG_FEATURES, saved_cuda={})
+    assert "cuda" not in cpu["profiles"][0]
+    assert catalog["profiles"][0]["config"]["agent_sha256"] == "b" * 64 and nebius["agent_url"] == "https://new"
+    catalog, _, _ = deploy.pin_fleet(fleet({"driver_max": "12.9"}), h100(), "b" * 64, "u",
+                                     features=deploy.CATALOG_FEATURES, saved_cuda={})
+    assert catalog["profiles"][0]["cuda"] == {"driver_max": "12.9"}
+    with pytest.raises(worker_images.WorkerImageMismatch):
+        deploy.pin_fleet(fleet({"driver_max": "13.2"}), h100(), "b" * 64, "u",
+                         features=deploy.CATALOG_FEATURES, saved_cuda={})
+
+
+def test_rollback_to_an_older_binary_sets_facts_aside_and_the_next_release_restores_them():
+    catalog, _, saved = deploy.pin_fleet(fleet({"driver_max": "12.9"}), h100(), "c" * 64, "u",
+                                         features=("disk_type",), saved_cuda={})
+    assert "cuda" not in catalog["profiles"][0]
+    assert saved == {"nebius-h100": {"driver_max": "12.9"}}
+    restored, _, left = deploy.pin_fleet(catalog, h100(), "d" * 64, "u",
+                                         features=deploy.CATALOG_FEATURES, saved_cuda=saved)
+    assert restored["profiles"][0]["cuda"] == {"driver_max": "12.9"} and left == {}
+
+
+def test_switch_worker_image_moves_image_profile_and_cuda_together_and_back():
+    images = baked_images()
+    catalog, nebius, summary = deploy.switch_worker_image(fleet({"driver_max": "12.9"}), h100(),
+                                                                   "nebius-h100", "h100-r595", images)
+    config = catalog["profiles"][0]["config"]
+    assert config["image_id"] == "computeimage-e00new595img" and config["gpu_profile_sha256"] == R595
+    assert catalog["profiles"][0]["cuda"] == {"driver_max": "13.2"}
+    assert nebius == config and summary["nebius_profile_file"] == "updated"
+    assert config["agent_sha256"] == "a" * 64  # nothing else moves
+    back, nebius_back, _ = deploy.switch_worker_image(catalog, nebius, "nebius-h100", "h100-r575", images)
+    assert back == fleet({"driver_max": "12.9"}) and nebius_back == h100()
+
+
+def test_switch_worker_image_refuses_unbaked_unknown_or_ambiguous_targets():
+    with pytest.raises(worker_images.WorkerImageMismatch, match="pending_bake"):
+        deploy.switch_worker_image(fleet(), h100(), "nebius-h100", "h100-r595")
+    with pytest.raises(SystemExit):
+        deploy.switch_worker_image(fleet(), h100(), "nebius-l40s", "h100-r575", baked_images())
+    forward = fleet({"driver_max": "12.9", "forward_compatible_major": 13})
+    with pytest.raises(SystemExit, match="forward-compatible"):
+        deploy.switch_worker_image(forward, h100(), "nebius-h100", "h100-r595", baked_images())
+
+
+def test_fleet_image_subcommand_is_registered_and_dry_run_by_default():
+    args = deploy.build_parser().parse_args(
+        ["fleet-image", "--env", "stage", "--placement", "nebius-h100", "--image", "h100-r595"])
+    assert args.func is deploy.cmd_fleet_image and not args.apply
+    _json.dumps(vars(args), default=str)
+
+
+def test_fleet_image_record_keeps_the_release_features_and_other_placements():
+    live = {"version": "v1", "agent_sha256": "a" * 64, "deployed_at": "t",
+            "catalog_features": [], "worker_image": {"nebius-h100": "h100-r595", "nebius-l40s": "l40s"}}
+    extra = deploy.fleet_image_record(live, "nebius-h100", "h100-r575")
+    assert extra["catalog_features"] == [] and "version" not in extra
+    assert extra["worker_image"] == {"nebius-h100": "h100-r575", "nebius-l40s": "l40s"}
+    # A second switch merges instead of passing worker_image twice.
+    again = deploy.fleet_image_record({**live, **extra}, "nebius-h100", "h100-r595")
+    assert again["worker_image"]["nebius-h100"] == "h100-r595"
+    # An old record without features gets none: the gate then refuses a cuda catalog.
+    assert deploy.fleet_image_record({"version": "v0"}, "p", "i")["catalog_features"] == []
+
+
+def test_rollback_records_the_previous_release_features(monkeypatch):
+    written = {}
+    monkeypatch.setattr(deploy.release_gate, "write_json", lambda env, key, body: written.update(body))
+    env = type("E", (), {"config": type("C", (), {"name": "stage"})()})()
+    release = deploy.Release(Path("/x"), "v-old", "b" * 64, "")
+    deploy.record(env, release, catalog_features=[])
+    assert written["catalog_features"] == []
+    deploy.record(env, release)
+    assert written["catalog_features"] == ["disk_type", "cuda"]

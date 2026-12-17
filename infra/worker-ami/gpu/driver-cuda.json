@@ -1,0 +1,9 @@
+{
+  "source": "NVIDIA CUDA toolkit release notes, minimum Linux driver per toolkit (CUDA 13.2: R595, 595.45.04+). Mirrors pkg/appspec.DriverCUDA; TestDriverCUDATableMatchesImageTooling keeps them equal.",
+  "branches": {
+    "575": "12.9",
+    "580": "13.0",
+    "590": "13.1",
+    "595": "13.2"
+  }
+}

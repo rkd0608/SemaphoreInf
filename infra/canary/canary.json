@@ -81,6 +81,7 @@
     "gpu-8b": {
       "name": "canary-llm-8b",
       "template": "llm",
+      "engine": "vllm@0.10-cu128",
       "build": "inline",
       "gpu": {
         "type": "H100",

@@ -19,7 +19,8 @@
     "User-only: authorize CodeStar semafore-github; Tier 2 infra cleanup OK (dist/infra-audit-20261216.md).",
     "Use docs/verification/audit-release-gates-20261215.md to review the complete supported release/source/configuration delta and prepare the next prerequisite-ready qualification packet.",
     "Run applicable optional MinIO/Docker/compiled-worker checks on a suitable isolated environment; do not equate their skips with the passing local PG/TLS checks.",
-    "Retain M0 admission/failover/gateway failures, real GPU/isolation/restart, Reality Quest/voice application, real-payment and independent-user gates until their exact acceptance executes with the required authorization."
+    "Retain M0 admission/failover/gateway failures, real GPU/isolation/restart, Reality Quest/voice application, real-payment and independent-user gates until their exact acceptance executes with the required authorization.",
+    "CUDA/engine images (branch claude/engine-images-driver-917cd4, commits 2508419 and c65e822, not merged): after it is released, declare today's facts with fleet-image --image h100-r575 on stage and then prod; then, each with fresh approval: fetch the R595 artifacts, bake h100-r595 (1 H100, at most 2 h, $10 envelope), switch stage, run the GPU canary, then prod (ADR-148). Build the vllm@0.32-cu129 fix layer in a Semafore public repository and smoke-test the engines (ADR-149)."
   ],
   "constraints": [
     "User 2026-12-16: assume multi-GPU replicas (2-8 GPUs on one host) are the default for real customer workloads. As of 2026-12-16 the dedicated worker path is single-GPU only (prepared_worker.go gpuSlotLayout, worker_preflight.go); the Plan 35 shared-host path carries GPU sets but never ran on real multi-GPU hardware; no TP/NCCL engine has run through the platform; multi-node is Plan 31 M8 (not started). Plan 37 now treats a GPU set as its unit and G1 = multi-GPU warm host qualification.",
@@ -659,6 +660,16 @@
       "path": "docs/plan/38-multi-gpu-first-class.md",
       "claim": "Plan 38 multi-GPU first-class, adopted 2026-12-16, with audit, M1 to M4 status and M5 progress",
       "sha256": "a343b1dd7b9fe62013fafad3104eb7051abf5a24e75b108d2a85144348d2083c"
+    },
+    {
+      "path": "docs/adr/0148-r595-worker-image-and-cuda-routing.md",
+      "claim": "R595 worker image prepared (not baked), CUDA facts from the pinned driver, revision CUDA routing, rollout plan and review gaps",
+      "sha256": "56051a9c7aad5a974077ce1c1f652286785dfc53ff1bfaf9c3322f33dcebfdba"
+    },
+    {
+      "path": "docs/adr/0149-engine-catalog.md",
+      "claim": "Engine catalog, client-side engine resolution and pre-upload CUDA warning; no engine image built and no GPU smoke run",
+      "sha256": "c9bb534687aa8c451714b340bb7846fa9a020e2c9d59c60a234fff0e10d2122f"
     }
   ]
 }

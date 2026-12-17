@@ -27,6 +27,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import worker_images
+
 AWS_PROFILE = "aws-cpu"
 NEBIUS_PROFILE = "nebius-cpu"
 L40S_PROFILE = "nebius-l40s"
@@ -143,7 +145,6 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
                 "provider": "nebius",
                 "pricing": {"instance_micros_per_hour": nebius["price_micros"]},
                 "max_allocations": nebius["cap"],
-                **({"cuda": {"driver_max": NEBIUS_DRIVER_CUDA_MAX}} if gpu else {}),
                 "artifacts": {
                     "endpoint": f"https://storage.{store['region']}.nebius.cloud",
                     "region": store["region"],
@@ -215,6 +216,19 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
                 ),
             }
         )
+    return declare_cuda(catalog)
+
+
+def declare_cuda(catalog):
+    """Give each GPU profile the CUDA maximum its pinned driver supports (ADR-145/146).
+
+    The value comes from the profile's pinned runtime (worker_images.placement_cuda), so a
+    catalog never declares a driver fact its image does not have; a disagreement raises.
+    """
+    for profile in catalog["profiles"]:
+        cuda = worker_images.placement_cuda(profile["config"], profile.get("cuda"))
+        if cuda:
+            profile["cuda"] = cuda
     return catalog
 
 

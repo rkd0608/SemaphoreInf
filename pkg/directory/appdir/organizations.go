@@ -472,16 +472,17 @@ func (s *Store) DeployOrgAppWithImageProof(ctx context.Context, token, org, app 
 	var result OrgApp
 	err = s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
 		// After authorisation, so only the org's deployers learn the fleet's driver facts.
-		if err := s.checkImageCUDA(app, spec, proof); err != nil {
+		imageCUDA, err := s.checkImageCUDA(app, spec, proof)
+		if err != nil {
 			return err
 		}
-		return deployOrgAppTx(ctx, tx, actor, org, app, spec, digest, refs, image, &result)
+		return deployOrgAppTx(ctx, tx, actor, org, app, spec, digest, refs, image, imageCUDA, &result)
 	})
 	return result, err
 }
 
 // deployOrgAppTx applies the existing initial/identical release transaction.
-func deployOrgAppTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app string, spec json.RawMessage, digest string, refs []string, image *appspec.ResolvedImage, result *OrgApp) error {
+func deployOrgAppTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app string, spec json.RawMessage, digest string, refs []string, image *appspec.ResolvedImage, imageCUDA string, result *OrgApp) error {
 	if err := refuseReservedBuildTarget(ctx, tx, app); err != nil {
 		return err
 	}
@@ -529,7 +530,7 @@ func deployOrgAppTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app str
 	if _, err := openIncarnation(ctx, tx, org, app); err != nil {
 		return err
 	}
-	revision, err := insertOrgRevision(ctx, tx, org, app, spec, digest, refs, image)
+	revision, err := insertOrgRevision(ctx, tx, org, app, spec, digest, refs, image, imageCUDA)
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@
 package appstarter
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/engines"
 )
 
 //go:embed examples/echo.json echo/server.py starters/websocket/* starters/llm/*
@@ -94,10 +96,13 @@ func Echo(name string, opts Options) ([]File, error) {
 	return files, nil
 }
 
-// LLM pins the public vLLM image and serves ./weights with the OpenAI-compatible API over
-// HTTP streaming. The weights manifest starts empty; deploy fills it from ./weights.
+// LLM names a Semafore-tested vLLM engine (ADR-149) and serves ./weights with the
+// OpenAI-compatible API over HTTP streaming. The CLI resolves the engine to its pinned image
+// and verified image proof at validate and deploy time. The weights manifest starts empty;
+// deploy fills it from ./weights.
 const (
-	llmImage     = "docker.io/vllm/vllm-openai@sha256:df2607b26bdda2875de4832f4d08da0055b4b6e3570347f3a849bcc652771dd6"
+	// LLMEngine is the catalog engine new LLM projects use: the one proven on the fleet.
+	LLMEngine    = "vllm@0.10-cu128"
 	llmModelPath = appspec.ArtifactMountRoot + "/model"
 	llmPort      = 8000
 	defaultGPU   = "L40S"
@@ -107,9 +112,17 @@ func LLM(name string, opts Options) ([]File, error) {
 	if opts.GPUType == "" {
 		opts.GPUType = defaultGPU
 	}
+	catalog, err := engines.Load()
+	if err != nil {
+		return nil, err
+	}
+	engine, err := catalog.Resolve(LLMEngine)
+	if err != nil {
+		return nil, err
+	}
 	spec := appspec.Spec{
 		Name:  name,
-		Image: llmImage,
+		Image: engine.Image,
 		Command: []string{
 			"python3", "-m", "vllm.entrypoints.openai.api_server",
 			"--model", llmModelPath, "--served-model-name", name,
@@ -142,6 +155,12 @@ func LLM(name string, opts Options) ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The project names the engine, not its digest: the CLI resolves it on every validate and
+	// deploy, so a fixed catalog entry reaches the project with the next CLI.
+	data = bytes.Replace(data, []byte(`"image": "`+engine.Image+`",`), nil, 1)
+	if data, err = engines.WithEngine(compactBlankLines(data), LLMEngine); err != nil {
+		return nil, err
+	}
 	files := []File{{Name: "app.json", Data: append(data, '\n')}}
 	for _, file := range []string{"README.md", "fetch-weights.sh", "request.sh"} {
 		data, err := templates.ReadFile("starters/llm/" + file)
@@ -166,4 +185,16 @@ func orderedSpec(fields map[string]any) any {
 	_ = json.Unmarshal(raw, &out.Spec)
 	out.Artifacts = fields["artifacts"]
 	return out
+}
+
+// compactBlankLines drops lines left empty by removing a field.
+func compactBlankLines(data []byte) []byte {
+	lines := bytes.Split(data, []byte("\n"))
+	out := lines[:0]
+	for _, line := range lines {
+		if len(bytes.TrimSpace(line)) > 0 {
+			out = append(out, line)
+		}
+	}
+	return bytes.Join(out, []byte("\n"))
 }

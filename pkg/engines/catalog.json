@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "note": "Semafore engine catalog (ADR-149). Each entry pins an upstream digest whose registry documents are in proofs/ and verified by tests; fixes are applied as a thin layer built from infra/engines/<slug>/Dockerfile. An entry resolves only once it has an image. status: proven (served on the real fleet), published (image fixed, smoke pending), pending_build (fix layer not built yet).",
+  "smoke_model": {
+    "repository": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775"
+  },
+  "engines": [
+    {
+      "ref": "vllm@0.35-cu13",
+      "engine": "vllm",
+      "version": "0.35.0",
+      "cuda": "13.2",
+      "gpu_types": ["H100"],
+      "upstream": {
+        "image": "docker.io/vllm/vllm-openai@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56",
+        "tag": "vllm/vllm-openai:v0.35.0",
+        "proof": "proofs/vllm-openai-v0.35.0.image-proof.json"
+      },
+      "fixes": [],
+      "image": "docker.io/vllm/vllm-openai@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56",
+      "proof": "proofs/vllm-openai-v0.35.0.image-proof.json",
+      "status": "published",
+      "requires": "GPU workers with an R580 or newer driver (CUDA 13); the h100-r595 worker image (ADR-148)",
+      "evidence": ""
+    },
+    {
+      "ref": "vllm@0.32-cu129",
+      "engine": "vllm",
+      "version": "0.32.0",
+      "cuda": "12.9",
+      "gpu_types": ["H100", "L40S", "L4", "A10G"],
+      "upstream": {
+        "image": "docker.io/vllm/vllm-openai@sha256:bc0445dac61accbf1c3b17fbb524a71eee0b1b32f55ba45952095e3be8991c3f",
+        "tag": "vllm/vllm-openai:v0.32.0-cu129",
+        "proof": "proofs/vllm-openai-v0.32.0-cu129.image-proof.json"
+      },
+      "fixes": [
+        {
+          "id": "torchcodec-cu129",
+          "why": "v0.32.0-cu129 installs PyPI torchcodec 0.17.0, built for CUDA 13; its library needs libnvrtc.so.13, so on a CUDA 12.x driver vLLM dies at import (2026-12-17). The layer replaces it with torchcodec 0.16.0+cu129 from PyTorch's cu129 index, hash-pinned with --no-deps, and check_cuda12.py fails the build unless the CUDA 12 build took. The same fix, built as one organization's image, serves in prod (sha256:893ad97e...)."
+        }
+      ],
+      "build": "infra/engines/vllm-0.32-cu129",
+      "image": "",
+      "proof": "",
+      "status": "pending_build",
+      "requires": "",
+      "evidence": ""
+    },
+    {
+      "ref": "vllm@0.10-cu128",
+      "engine": "vllm",
+      "version": "0.10.2",
+      "cuda": "12.8",
+      "gpu_types": ["H100", "L40S"],
+      "upstream": {
+        "image": "docker.io/vllm/vllm-openai@sha256:df2607b26bdda2875de4832f4d08da0055b4b6e3570347f3a849bcc652771dd6",
+        "tag": "vllm/vllm-openai:v0.10.2-x86_64",
+        "proof": "proofs/vllm-openai-v0.10.2-x86_64.image-proof.json"
+      },
+      "fixes": [],
+      "image": "docker.io/vllm/vllm-openai@sha256:df2607b26bdda2875de4832f4d08da0055b4b6e3570347f3a849bcc652771dd6",
+      "proof": "proofs/vllm-openai-v0.10.2-x86_64.image-proof.json",
+      "status": "proven",
+      "requires": "",
+      "evidence": "docs/verification/m0-campaign-20261214.md (http_llm on H100, driver 575.57.08, 2026-12-14)"
+    }
+  ]
+}

@@ -175,6 +175,7 @@ def test_published_cli_is_checked_against_sha256sums(tmp_path, monkeypatch):
 
 def test_shipped_config_is_valid_and_disabled():
     config = canary_config.load()
+    assert config.apps["gpu-8b"].engine == "vllm@0.10-cu128"
     assert not config.environment("prod").enabled and not config.environment("stage").enabled
     assert "api-restart" not in config.environment("prod").faults
     assert all(app.name.startswith("canary-") for app in config.apps.values())
@@ -204,6 +205,18 @@ def test_shipped_config_is_valid_and_disabled():
         ),
         (lambda r: r["apps"]["gpu-8b"].update(build="docker"), "no Dockerfile"),
         (lambda r: r["apps"]["cpu"].update(slo={"ready_s": {"max": 0}}), "max > 0"),
+        # ADR-149: a canary engine is a published catalog entry for the app's GPU.
+        (lambda r: r["apps"]["gpu-8b"].update(engine="vllm@9.9-cu13"), "not in the engine catalog"),
+        (lambda r: r["apps"]["gpu-8b"].update(engine="vllm@0.32-cu129"), "not published"),
+        (lambda r: r["apps"]["gpu-8b"].update(gpu={"type": "A10G", "count": 1}), "not tested on"),
+        (
+            lambda r: r["apps"]["gpu-8b"].update(deploy_with=["candidate", "published"]),
+            "candidate CLI",
+        ),
+        (
+            lambda r: r["apps"]["gpu-8b"]["spec_overrides"].update(image="x@sha256:" + "1" * 64),
+            "no image",
+        ),
     ],
 )
 def test_config_rejects_unsafe_settings(mutate, message):

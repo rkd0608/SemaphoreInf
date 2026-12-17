@@ -1,0 +1,5 @@
+# torchcodec 0.16 supports torch >= 2.11 (torchcodec README compatibility table); the base has
+# torch 2.13.0+cu129 and vLLM 5df63a7 requires torchcodec >= 0.14. The base ships PyPI's 0.17.0
+# (CUDA 13); 0.16.0 is the newest cu129 build PyTorch publishes. Hash from the cu129 index.
+torchcodec==0.16.0+cu129 \
+    --hash=sha256:1d103c30631a2c04b2acd1602a56af7762d41051700d2077c2b6a964dbcf7f2c

@@ -72,7 +72,7 @@ func runArtifact(action string, args []string, out io.Writer) (resultErr error) 
 			return usageError("artifact upload requires --spec and --source")
 		}
 		var err error
-		spec, err = appspec.Load(specPath)
+		spec, err = loadAppSpec(specPath)
 		if err != nil {
 			return err
 		}

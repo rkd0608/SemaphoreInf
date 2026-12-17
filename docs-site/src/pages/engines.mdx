@@ -1,0 +1,73 @@
+---
+layout: ../layouts/Doc.astro
+title: Engines
+heading: Pick a tested <em>engine</em>
+lead: Name a serving engine in app.json instead of a raw image digest. Semafore pins each engine's image, records the CUDA it needs, fixes known problems in the upstream image and resolves it for you at validate and deploy time.
+description: The Semafore engine catalog, how app.json names an engine, and what each entry needs from the GPU workers.
+sources: ["pkg/engines/catalog.json", "pkg/engines/engines.go", "pkg/engines/spec.go", "cmd/sema-app/engine_spec.go", "infra/engines/", "docs/adr/0149-engine-catalog.md"]
+---
+import Callout from "../components/Callout.astro";
+
+## Name an engine
+
+```json
+{
+  "name": "chat",
+  "engine": "vllm@0.10-cu128",
+  "command": ["python3", "-m", "vllm.entrypoints.openai.api_server", "--model", "/semaphore/artifacts/model"],
+  "gpu": {"type": "H100", "count": 1}
+}
+```
+
+`engine` replaces `image`. `sema-app validate` and `sema-app deploy` look the name up in the
+catalog built into the CLI, put the engine's pinned image in the spec and send the image's
+registry documents as its proof. Nothing is pulled to your machine. An app may name an engine
+or an image, not two different ones; `sema-app init --template llm` writes an engine.
+
+An engine name says the engine, its version and the CUDA it is built for:
+`vllm@0.35-cu13` is vLLM 0.35 built for CUDA 13.
+
+## The catalog
+
+| Engine | Upstream image | CUDA | GPU types | Status |
+|---|---|---|---|---|
+| `vllm@0.10-cu128` | `vllm/vllm-openai:v0.10.2-x86_64` | 12.8 | H100, L40S | Proven on the GPU fleet |
+| `vllm@0.35-cu13` | `vllm/vllm-openai:v0.35.0` | 13.2 | H100 | Published; needs CUDA 13 workers |
+| `vllm@0.32-cu129` | `vllm/vllm-openai:v0.32.0-cu129` with a CUDA 12.9 `torchcodec` | 12.9 | H100, L40S, L4, A10G | Being built; not deployable yet |
+
+Every entry pins its upstream image by digest. The CLI carries the image's registry documents
+and checks them against that digest, and the image's own configuration must declare the CUDA
+the entry records. A catalog that disagrees with itself does not build.
+
+**Proven** means the engine served real traffic on the platform's GPU workers. **Published**
+means the image is fixed and verified, but its GPU smoke test (start, `/health`, one
+completion from a tiny model) has not run on the platform yet. **Being built** means a fix layer
+is written but not published: naming it fails at `validate` and names an engine to use meanwhile.
+
+### Fixes
+
+Some upstream images do not start as published. Semafore adds a thin layer that changes only
+what is broken. It is built from the pinned upstream digest, and the only thing it may download
+is a hash-pinned wheel:
+
+- `vllm@0.32-cu129`, **torchcodec-cu129**: `v0.32.0-cu129` ships a `torchcodec` built for CUDA
+  13. Its import fails with `libnvrtc.so.13` missing and vLLM exits at start-up. The layer
+  replaces it with `torchcodec` 0.16.0 built for CUDA 12.9, pinned by SHA-256, and the build
+  fails unless the CUDA 12 build is the one Python imports.
+
+## CUDA and the GPU workers
+
+An image built for a newer CUDA major than a worker's driver supports exits at start-up. Each
+GPU placement declares the newest CUDA its driver supports, and Semafore checks your image
+against it:
+
+- **Before upload**, `sema-app deploy` warns when every GPU placement that could run your app has
+  an older driver, and names the engine that runs there.
+- **At deploy**, the API refuses the same image with the same message.
+- **When placing a replica**, a revision only goes to workers whose driver runs its image, so an
+  app keeps running while the fleet moves to a newer driver.
+
+<Callout>
+`vllm@0.35-cu13` needs workers with an R580 or newer driver. Until your placement runs one, the
+deploy is refused with a message that names `vllm@0.10-cu128`.
+</Callout>

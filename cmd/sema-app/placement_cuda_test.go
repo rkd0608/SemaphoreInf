@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/provider/dockerprov"
+	"github.com/semaphoreinf/platform/pkg/provider/registry"
 )
 
 func TestPlacementCUDAFactsReadTheCatalog(t *testing.T) {
@@ -49,5 +51,22 @@ func TestPlacementCUDAFactsReadTheCatalog(t *testing.T) {
 	if _, err := parseProviderPlacements(strings.NewReader(broken), nil, "", controllerProviderAdapters(dockerprov.Config{}, nil), true); err == nil ||
 		!strings.Contains(err.Error(), "driver_max") {
 		t.Fatalf("controller accepted a malformed CUDA fact: %v", err)
+	}
+}
+
+// ADR-148: the controller keeps each selected placement's driver fact for its allocator.
+func TestControllerPlacementsCarryTheirDriverFact(t *testing.T) {
+	cpu := `{"name":"aws-cpu","provider":"ec2","pricing":{"instance_micros_per_hour":1},"cuda":{"driver_max":"13.2","forward_compatible_major":14},"config":{}}`
+	catalog := `{"profiles":[` + cpu + `]}`
+	adapters := controllerProviderAdapters(dockerprov.Config{}, nil)
+	ec2 := adapters["ec2"]
+	ec2.Configure = func(json.RawMessage) (registry.Factory, error) { return nil, nil }
+	adapters["ec2"] = ec2
+	placements, err := parseProviderPlacements(strings.NewReader(catalog), nil, "", adapters, true)
+	if err != nil || len(placements) != 1 {
+		t.Fatalf("%+v %v", placements, err)
+	}
+	if got := placements[0].cuda; got.driverMax != (appspec.CUDAVersion{Major: 13, Minor: 2}) || got.forward != 14 {
+		t.Fatalf("driver fact %+v", got)
 	}
 }

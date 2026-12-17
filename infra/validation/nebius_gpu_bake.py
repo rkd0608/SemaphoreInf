@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import staging_nebius as sn
+import worker_images as wi
 from ec2_run import ROOT, blocking_resources, plan_digest
 from r7_authorization import claim
 from staging_boot import digest
@@ -126,9 +127,15 @@ def validate(plan):
     if plan["runner"] != str(Path(__file__).resolve().relative_to(ROOT.resolve())):
         raise ValueError("the executing bake runner must be pinned")
     profile = json.loads((ROOT / plan["profile"]).read_text())
-    if profile != json.loads((ROOT / f"infra/worker-ami/gpu/{gpu_type.lower()}.json").read_text()):
-        raise ValueError("bake profile differs from the accepted GPU runtime profile")
     artifacts = json.loads((ROOT / plan["artifact_manifest"]).read_text())
+    variant = plan.get("worker_image")
+    if variant is None:
+        # Legacy plans bake the GPU type's original profile.
+        accepted = ROOT / f"infra/worker-ami/gpu/{gpu_type.lower()}.json"
+        if profile != json.loads(accepted.read_text()):
+            raise ValueError("bake profile differs from the accepted GPU runtime profile")
+    else:
+        check_worker_image(plan, gpu_type, profile, artifacts)
     directory = Path(plan["artifact_manifest"]).parent
     for artifact in artifacts.values():
         path = str(directory / artifact["file"])
@@ -137,6 +144,45 @@ def validate(plan):
             or (ROOT / path).stat().st_size != artifact["size"]
         ):
             raise ValueError("bake runtime artifact is not frozen")
+
+
+def check_worker_image(plan, gpu_type, profile, artifacts):
+    """A named image variant (ADR-148): its profile, its manifest and its driver table agree.
+
+    The image's driver (manifest installer = profile driver_version, which the worker preflight
+    enforces at boot) must have a recorded CUDA maximum equal to the variant's declared one, so
+    the catalog's cuda.driver_max can never disagree with what the image actually runs.
+    """
+    images = wi.load_images()
+    name = plan["worker_image"]
+    image = images.get(name)
+    if image is None or image["gpu_type"] != gpu_type or image["status"] != "pending_bake":
+        raise ValueError(f"worker image {name!r} is not a pending {gpu_type} variant")
+    if plan["profile"] != image["gpu_profile"] or plan["files"][plan["profile"]] != image["gpu_profile_sha256"]:
+        raise ValueError("bake profile differs from the worker image's pinned profile")
+    if plan["artifact_manifest"] != image["artifact_manifest"]:
+        raise ValueError("bake manifest is not the worker image's manifest")
+    if artifacts != json.loads((ROOT / image["manifest_source"]).read_text()):
+        raise ValueError("bake manifest differs from the reviewed manifest in the repository")
+    if artifacts["driver"]["file"] != f"NVIDIA-Linux-x86_64-{profile['driver_version']}.run":
+        raise ValueError("manifest driver differs from the profile's driver")
+    if wi.driver_cuda_max(profile["driver_version"]) != image["cuda_driver_max"]:
+        raise ValueError("the driver's CUDA maximum differs from the image's declared one")
+    if (profile.get("gpu_count") or 1) > 1 and not {"fabricmanager", "nscq"} <= set(artifacts):
+        raise ValueError("a multi-GPU image needs the pinned fabric manager and NSCQ")
+    if plan.get("driver_cuda") != str(wi.DRIVER_CUDA_PATH.relative_to(wi.ROOT)) or plan["driver_cuda"] not in plan["files"]:
+        raise ValueError("a worker image bake pins the driver CUDA table it checks against")
+
+
+CUDA_LINE = re.compile(r"CUDA Version:\s*([0-9]{1,3}\.[0-9]{1,3})")
+
+
+def reported_cuda(nvidia_smi_output):
+    """The driver's CUDA maximum from nvidia-smi's banner."""
+    match = CUDA_LINE.search(nvidia_smi_output)
+    if not match:
+        raise RuntimeError("nvidia-smi did not report a CUDA version")
+    return match.group(1)
 
 
 def inventory(cli, project, run_id, kind):
@@ -459,6 +505,8 @@ class Bake:
                 timeout=300,
             )
             uploads = [ROOT / p[key] for key in ("artifact_manifest", "agent", "provision")]
+            if p.get("driver_cuda"):
+                uploads.append(ROOT / p["driver_cuda"])
             self.command("scp", *opts, *map(str, uploads), target + ":/tmp/r7-build/", timeout=600)
             self.command(
                 "scp", *opts, str(ROOT / p["profile"]),
@@ -507,6 +555,11 @@ class Bake:
                 self.command("ssh", *opts, target, "nvidia-smi " + query).stdout.decode().strip()
             )
             gpu_uuid = host_gpu.split(",")[0].strip()
+            # The driver must report exactly the CUDA maximum the catalog will declare for it.
+            cuda = reported_cuda(self.command("ssh", *opts, target, "nvidia-smi").stdout.decode())
+            profile_driver = json.loads((ROOT / p["profile"]).read_text())["driver_version"]
+            if cuda != wi.driver_cuda_max(profile_driver):
+                raise RuntimeError(f"driver {profile_driver} reports CUDA {cuda}, not its recorded maximum")
             if not re.fullmatch(r"GPU-[0-9a-fA-F-]{36}", gpu_uuid):
                 raise RuntimeError("invalid host GPU UUID")
             helper = (
@@ -540,6 +593,9 @@ class Bake:
                 "profile_sha256": profile_sha,
                 "agent_sha256": agent_sha,
                 "gpu_type": json.loads((ROOT / p["profile"]).read_text())["gpu_type"],
+                "driver_version": profile_driver,
+                "cuda_driver_max": cuda,
+                **({"worker_image": p["worker_image"]} if p.get("worker_image") else {}),
             }
             self.save()
             self.command(
