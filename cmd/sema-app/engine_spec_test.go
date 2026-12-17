@@ -206,7 +206,7 @@ func TestDeployWarnsAboutAKnownBrokenUpstreamImage(t *testing.T) {
 	if _, err := runDeployFlow(context.Background(), plan, &fakeDeploySteps{statuses: []deployedStatus{readyStatus()}}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "remove-torchcodec") || !strings.Contains(out.String(), `"vllm@0.10-cu128"`) {
+	if !strings.Contains(out.String(), "torchcodec-cu129") || !strings.Contains(out.String(), `"vllm@0.10-cu128"`) {
 		t.Fatalf("no known-broken warning:\n%s", out.String())
 	}
 }

@@ -669,7 +669,7 @@
     {
       "path": "docs/adr/0149-engine-catalog.md",
       "claim": "Engine catalog, client-side engine resolution and pre-upload CUDA warning; no engine image built and no GPU smoke run",
-      "sha256": "bef65205a0c66f8e1d2be0d976d352858c96881b9e7bdb0b6a297fc314c1ba04"
+      "sha256": "c9bb534687aa8c451714b340bb7846fa9a020e2c9d59c60a234fff0e10d2122f"
     }
   ]
 }

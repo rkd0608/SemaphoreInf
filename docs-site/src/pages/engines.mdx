@@ -33,7 +33,7 @@ An engine name says the engine, its version and the CUDA it is built for:
 |---|---|---|---|---|
 | `vllm@0.10-cu128` | `vllm/vllm-openai:v0.10.2-x86_64` | 12.8 | H100, L40S | Proven on the GPU fleet |
 | `vllm@0.35-cu13` | `vllm/vllm-openai:v0.35.0` | 13.2 | H100 | Published; needs CUDA 13 workers |
-| `vllm@0.32-cu129` | `vllm/vllm-openai:v0.32.0-cu129` with `torchcodec` removed | 12.9 | H100, L40S, L4, A10G | Being built; not deployable yet |
+| `vllm@0.32-cu129` | `vllm/vllm-openai:v0.32.0-cu129` with a CUDA 12.9 `torchcodec` | 12.9 | H100, L40S, L4, A10G | Being built; not deployable yet |
 
 Every entry pins its upstream image by digest. The CLI carries the image's registry documents
 and checks them against that digest, and the image's own configuration must declare the CUDA
@@ -50,9 +50,10 @@ Some upstream images do not start as published. Semafore adds a thin layer that 
 what is broken. It is built from the pinned upstream digest, and the only thing it may download
 is a hash-pinned wheel:
 
-- `vllm@0.32-cu129`, **remove-torchcodec**: `v0.32.0-cu129` ships a `torchcodec` built for CUDA
+- `vllm@0.32-cu129`, **torchcodec-cu129**: `v0.32.0-cu129` ships a `torchcodec` built for CUDA
   13. Its import fails with `libnvrtc.so.13` missing and vLLM exits at start-up. The layer
-  removes `torchcodec`; vLLM treats it as optional, so only video decoding through it is lost.
+  replaces it with `torchcodec` 0.16.0 built for CUDA 12.9, pinned by SHA-256, and the build
+  fails unless the CUDA 12 build is the one Python imports.
 
 ## CUDA and the GPU workers
 

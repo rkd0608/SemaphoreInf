@@ -37,8 +37,8 @@
       },
       "fixes": [
         {
-          "id": "remove-torchcodec",
-          "why": "v0.32.0-cu129 ships a torchcodec wheel built for CUDA 13; importing it fails with libnvrtc.so.13 missing and vLLM exits at start-up (2026-12-17). vLLM guards torchcodec's ImportError, so removing the package restores start-up; video decoding through torchcodec is unavailable."
+          "id": "torchcodec-cu129",
+          "why": "v0.32.0-cu129 installs PyPI torchcodec 0.17.0, built for CUDA 13; its library needs libnvrtc.so.13, so on a CUDA 12.x driver vLLM dies at import (2026-12-17). The layer replaces it with torchcodec 0.16.0+cu129 from PyTorch's cu129 index, hash-pinned with --no-deps, and check_cuda12.py fails the build unless the CUDA 12 build took. The same fix, built as one organization's image, serves in prod (sha256:893ad97e...)."
         }
       ],
       "build": "infra/engines/vllm-0.32-cu129",

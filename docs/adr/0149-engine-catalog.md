@@ -44,16 +44,14 @@ images they have already tested on their fleet.
    - that Dockerfile's only `FROM` is the upstream digest, and it names each fix;
    - the Dockerfile fetches nothing except a wheel installed with `--require-hashes` and
      `--no-deps` from `https://download.pytorch.org/whl/`, in the same instruction. There is no
-     `curl`, `wget`, `apt-get install`, `ADD` of a URL or unpinned `pip install`. (Another
-     session is building a `torchcodec` cu129 replacement this way. It is an alternative to
-     removing `torchcodec`, and it keeps video decoding.);
+     `curl`, `wget`, `apt-get install`, `ADD` of a URL or unpinned `pip install`;
    - a `pending_build` entry has no image and cannot resolve.
 3. **Today's entries.**
    - `vllm@0.10-cu128`: `v0.10.2-x86_64` (CUDA 12.8). This is the image the M0 campaign served
      on H100 with driver 575 (2026-12-14), so it is `proven` and the starter's default.
    - `vllm@0.35-cu13`: `v0.35.0` (CUDA 13.2). It is `published`: no fix needed, but it needs
      R580+ workers (ADR-148) and its GPU smoke test.
-   - `vllm@0.32-cu129`: `v0.32.0-cu129` with **remove-torchcodec**. It is `pending_build`. vLLM
+   - `vllm@0.32-cu129`: `v0.32.0-cu129` with **torchcodec-cu129**. It is `pending_build`. vLLM
      publishes no `v0.35` CUDA 12.9 build (Docker Hub, read 2026-12-17), so this is the newest
      vLLM for CUDA 12.9 workers.
    - SGLang is not added. It needs the same smoke run before it is worth an entry.
@@ -100,18 +98,20 @@ On 2026-12-17 a separate session (branch `claude/vllm-cu129-image-31d0c0`, commi
 its own ADR-146) built `v0.32.0-cu129` with `torchcodec 0.16.0+cu129`. It is installed from
 PyTorch's cu129 index, hash-pinned and `--no-deps`. The image is serving one organization's app
 in prod (`…/reality-quest-vision@sha256:893ad97e…`). This is a better fix than removing
-`torchcodec`, because video decoding keeps working. To adopt it as `vllm@0.32-cu129`'s fix
-(`torchcodec-cu129`):
+`torchcodec`, because video decoding keeps working.
 
-- rebuild it into the Semafore public repository, because its current home is one
+That session then committed the fix in the catalog's layout (commit `feb572c`). This branch takes
+its files unchanged: `infra/engines/vllm-0.32-cu129/` (Dockerfile, hash-pinned requirements,
+build-time check) and `infra/engines/{codebuild.py,buildspec.yml,README.md}`. The Dockerfile
+builds `FROM` the index digest and carries the engine labels. The catalog's fix is now
+`torchcodec-cu129`. What remains:
+
+- create the Semafore public repository (needs approval), because the prod image lives in one
   organization's app repository, which the tenant check refuses to every other organization;
-- `FROM` the upstream index digest (`bc0445…`), or relax the catalog test to accept the
-  upstream proof's amd64 manifest digest (`be7326dd…`, which that build uses);
-- add the `ai.semafore.engine` and `ai.semafore.engine.upstream` labels;
-- publish its proof into `pkg/engines/proofs/` and mark the entry `published`. Running in prod
-  is evidence toward `proven`.
-
-Until then the entry stays `pending_build`, with the remove-torchcodec layer as its written fix.
+- build there with `python3 infra/engines/codebuild.py vllm-0.32-cu129 --repository <public
+  repo> --tag …`. The CodeBuild role's policy must allow that repository;
+- publish its proof into `pkg/engines/proofs/`, set the image and mark the entry `published`.
+  Its prod run is evidence toward `proven`.
 
 ## Smoke test
 
@@ -129,10 +129,11 @@ An entry moves to `proven` only after the check passes on the platform's own GPU
 The image is several GB. Build it on a remote builder, never on a laptop with little disk:
 
 ```bash
-# On an approved builder (CodeBuild or one EC2 build host; no GPU needed). REPO is the
+# In CodeBuild (project semafore-engine-images; it builds only committed files). REPO is the
 # Semafore public repository, for example public.ecr.aws/<alias>/semafore-engines/vllm.
-sema-app image build --context infra/engines/vllm-0.32-cu129 --tag "$REPO:0.32-cu129-20261217"
-sema-app image publish --tag "$REPO:0.32-cu129-20261217" \
+python3 infra/engines/codebuild.py vllm-0.32-cu129 --repository "$REPO" --tag 0.32-cu129-20261217
+# Verify the pushed digest and write the proof the catalog embeds (no push):
+sema-app image publish --image "$REPO@sha256:<digest the build reports>" \
   --proof-out pkg/engines/proofs/semafore-vllm-0.32-cu129.image-proof.json
 # Then set image, proof and status "published" in catalog.json; go test ./pkg/engines checks it.
 ```
