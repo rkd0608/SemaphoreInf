@@ -1,0 +1,543 @@
+package gateway
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/realtime"
+)
+
+// RealtimeCredentials authenticates /v1/realtime credentials (ADR-151 §2). Legacy tenant keys
+// are never accepted here: they have no credit account.
+type RealtimeCredentials interface {
+	// InvokeKey resolves an organization service key with the models:invoke scope to its org.
+	// Any other key is realtime.ErrInvalidAPIKey.
+	InvokeKey(ctx context.Context, key string) (orgID string, err error)
+	// GrantTerms reads an unused, unexpired, unrevoked realtime client secret without
+	// redeeming it; redemption is atomic with the capacity slot (AcquireGrant). Anything else is
+	// realtime.ErrInvalidGrant.
+	GrantTerms(ctx context.Context, grant string) (realtime.GrantTerms, error)
+}
+
+// RealtimeConfig configures the /v1/realtime front door. It is off unless a binary builds one.
+type RealtimeConfig struct {
+	// Proxy is the app proxy whose admission, dial, relay, drain and metrics are reused.
+	Proxy       *AppProxy
+	Credentials RealtimeCredentials
+	Resolver    realtime.Resolver
+	// Billing is required to serve metered (catalog) sessions; without it they answer 503.
+	Billing realtime.SessionBilling
+	// ClientSecrets, when set, serves POST /v1/realtime/client_secrets and …/revoke.
+	ClientSecrets http.Handler
+	Logger        *slog.Logger
+
+	// Timing; zero values take ADR-151's.
+	FirstEventTimeout time.Duration // 10 s
+	AccrualInterval   time.Duration // 60 s
+	DrainNotice       time.Duration // 120 s, urgent drains
+	MaxDurationNotice time.Duration // 60 s
+	ShutdownNotice    time.Duration // time_left sent on a gateway drain, 30 s
+	BillingTimeout    time.Duration // one ledger call, 5 s
+}
+
+// RealtimeProxy serves /v1/realtime (WebSocket) and /v1/realtime/calls (WebRTC SDP) as a
+// payload-blind front door over the app proxy (ADR-151, ADR-056).
+type RealtimeProxy struct {
+	cfg   RealtimeConfig
+	proxy *AppProxy
+
+	mu       sync.Mutex
+	sessions map[*realtimeSession]struct{}
+}
+
+// NewRealtimeProxy validates cfg and registers the proxy's drain notice.
+func NewRealtimeProxy(cfg RealtimeConfig) (*RealtimeProxy, error) {
+	if cfg.Proxy == nil || cfg.Credentials == nil || cfg.Resolver == nil {
+		return nil, errors.New("realtime proxy: proxy, credentials and resolver required")
+	}
+	defaults := []struct {
+		value *time.Duration
+		def   time.Duration
+	}{
+		{&cfg.FirstEventTimeout, 10 * time.Second}, {&cfg.AccrualInterval, time.Minute},
+		{&cfg.DrainNotice, 120 * time.Second}, {&cfg.MaxDurationNotice, time.Minute},
+		{&cfg.ShutdownNotice, 30 * time.Second}, {&cfg.BillingTimeout, 5 * time.Second},
+	}
+	for _, d := range defaults {
+		if *d.value == 0 {
+			*d.value = d.def
+		}
+		if *d.value < 0 {
+			return nil, errors.New("realtime proxy: timings must be positive")
+		}
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = cfg.Proxy.cfg.Logger
+	}
+	rp := &RealtimeProxy{cfg: cfg, proxy: cfg.Proxy, sessions: map[*realtimeSession]struct{}{}}
+	cfg.Proxy.onDrain(func() { rp.notifyShutdown(cfg.ShutdownNotice) })
+	return rp, nil
+}
+
+// IsRealtimePath reports whether path belongs to the /v1/realtime front door. The legacy
+// session route lives at /v1/legacy-realtime/{session} (ADR-151 §12).
+func IsRealtimePath(path string) bool {
+	return path == "/v1/realtime" || strings.HasPrefix(path, "/v1/realtime/")
+}
+
+func (rp *RealtimeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/v1/realtime":
+		rp.serveSocket(w, r)
+	case "/v1/realtime/calls":
+		rp.serveCalls(w, r)
+	case "/v1/realtime/client_secrets", "/v1/realtime/client_secrets/revoke":
+		if rp.cfg.ClientSecrets == nil {
+			writeRealtimeError(w, errRealtimeNotFound)
+			return
+		}
+		rp.cfg.ClientSecrets.ServeHTTP(w, r)
+	default:
+		writeRealtimeError(w, errRealtimeNotFound)
+	}
+}
+
+// UrgentDrain gives every live session on app (and on replica, when set) a 120 s going-away
+// notice, then ends it as drain (ADR-151 §8.2). Only urgent events call it: host failure in
+// progress, a security patch, an operator force-drain. Routine drains never do. It returns how
+// many sessions were notified on this gateway.
+func (rp *RealtimeProxy) UrgentDrain(app, replicaID string) int {
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	n := 0
+	for s := range rp.sessions {
+		if s.lease.App == app && (replicaID == "" || s.lease.ReplicaID == replicaID) {
+			s.urgentDrain()
+			n++
+		}
+	}
+	return n
+}
+
+func (rp *RealtimeProxy) notifyShutdown(notice time.Duration) {
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	for s := range rp.sessions {
+		s.gatewayShutdown(notice)
+	}
+}
+
+func (rp *RealtimeProxy) track(s *realtimeSession) {
+	rp.mu.Lock()
+	rp.sessions[s] = struct{}{}
+	rp.mu.Unlock()
+}
+
+func (rp *RealtimeProxy) untrack(s *realtimeSession) {
+	rp.mu.Lock()
+	delete(rp.sessions, s)
+	rp.mu.Unlock()
+}
+
+var (
+	errRealtimeNotFound    = &realtime.Error{Status: http.StatusNotFound, Code: "not_found", Message: "no such route"}
+	errRealtimeUnavailable = &realtime.Error{Status: http.StatusServiceUnavailable, Code: "server_error", Message: "the service is temporarily unavailable", RetryAfter: time.Second}
+)
+
+// writeRealtimeError answers with OpenAI's error shape (ADR-151 §7.1). An error that is not a
+// *realtime.Error is internal and its text is never sent.
+func writeRealtimeError(w http.ResponseWriter, err error) {
+	var e *realtime.Error
+	if !errors.As(err, &e) {
+		e = errRealtimeUnavailable
+	}
+	if e.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(e.RetryAfter.Seconds())))))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(e.Status)
+	body := map[string]any{"type": e.Type(), "code": e.Code, "message": e.Message, "param": nil}
+	if e.Param != "" {
+		body["param"] = e.Param
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": body})
+}
+
+// realtimeAdmissionError maps an app admission refusal to ADR-151's codes. Owner-side held
+// caps (app_org_session_limits) are the payer's concurrency limit only when the payer is the
+// owner; for a catalog session they are our capacity.
+func realtimeAdmissionError(err error, metered bool) error {
+	var refusal *appcontrol.CapacityRefusal
+	var admitted *appcontrol.AdmittedRefusal
+	switch {
+	case errors.As(err, &refusal):
+		base := realtime.ErrCapacityBusy
+		switch refusal.Code {
+		case appcontrol.CapacityStarting:
+			base = realtime.ErrCapacityStarting
+		case appcontrol.AdmissionOverloaded:
+			base = realtime.ErrOverloaded
+		}
+		e := *base
+		if refusal.RetryAfter > 0 {
+			e.RetryAfter = refusal.RetryAfter
+		}
+		return &e
+	case errors.Is(err, appcontrol.ErrOverloaded), errors.As(err, &admitted):
+		return realtime.ErrOverloaded
+	case errors.Is(err, appcontrol.ErrQueueFull):
+		return realtime.ErrQueueFull
+	case errors.Is(err, appcontrol.ErrSessionQuota):
+		if metered {
+			return realtime.ErrCapacityBusy
+		}
+		return realtime.ErrConcurrencyLimit
+	case errors.Is(err, appcontrol.ErrSessionGrant), errors.Is(err, errUnauthorized):
+		return realtime.ErrInvalidGrant
+	case errors.Is(err, appcontrol.ErrUnknownApp):
+		return realtime.ErrModelNotFound
+	case errors.Is(err, appcontrol.ErrWrongTransport), errors.Is(err, appcontrol.ErrUnsupportedProtocol):
+		return realtime.ErrModelNotRealtime.With("the model does not serve this transport", "model")
+	case errors.Is(err, appcontrol.ErrAppPaused), errors.Is(err, appcontrol.ErrAppSuspended), errors.Is(err, appcontrol.ErrCapacity):
+		return realtime.ErrCapacityBusy
+	}
+	return err
+}
+
+const openAIKeySubprotocol = "openai-insecure-api-key."
+
+// validGrantToken is a session grant's exact shape: sg_ and 64 hex.
+func validGrantToken(token string) bool {
+	rest, ok := strings.CutPrefix(token, appcontrol.SessionGrantPrefix)
+	if !ok || len(rest) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(rest)
+	return err == nil
+}
+
+// realtimeRequest prepares a /v1/realtime upgrade for the shared handshake: the OpenAI-named
+// subprotocol becomes the reserved grant element, and the model parameter is removed so it
+// never reaches the app (ADR-151 §2). It returns the element the client offered, answered when
+// the app selects none.
+func realtimeRequest(r *http.Request) (*http.Request, string, error) {
+	var offered string
+	var lines []string
+	for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {
+		parts := strings.Split(line, ",")
+		for i, part := range parts {
+			part = strings.TrimSpace(part)
+			value, ok := cutPrefixFold(part, openAIKeySubprotocol)
+			if !ok {
+				parts[i] = part
+				continue
+			}
+			if !validGrantToken(value) {
+				return nil, "", realtime.ErrAPIKeyInBrowser
+			}
+			if offered != "" {
+				return nil, "", realtime.ErrInvalidGrant.With("more than one credential subprotocol", "")
+			}
+			offered, parts[i] = part, grantSubprotocolPrefix+value
+		}
+		lines = append(lines, strings.Join(parts, ", "))
+	}
+	clone := r.Clone(r.Context())
+	if lines != nil {
+		clone.Header.Del("Sec-WebSocket-Protocol")
+		for _, line := range lines {
+			clone.Header.Add("Sec-WebSocket-Protocol", line)
+		}
+	}
+	clone.URL.RawQuery = withoutQueryName(r.URL.RawQuery, "model")
+	return clone, offered, nil
+}
+
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return "", false
+	}
+	return s[len(prefix):], true
+}
+
+// withoutQueryName removes every parameter called name, keeping the rest byte for byte.
+func withoutQueryName(raw, name string) string {
+	if raw == "" {
+		return raw
+	}
+	parts := strings.Split(raw, "&")
+	kept := parts[:0]
+	for _, part := range parts {
+		key, _, _ := strings.Cut(part, "=")
+		if decoded, err := url.QueryUnescape(key); err == nil && decoded == name {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, "&")
+}
+
+// queryModel is the one model parameter; required unless a grant names it.
+func queryModel(r *http.Request, grant bool) (realtime.ModelRef, bool, error) {
+	values, ok := r.URL.Query()["model"]
+	if !ok {
+		if grant {
+			return realtime.ModelRef{}, false, nil
+		}
+		return realtime.ModelRef{}, false, realtime.ErrInvalidModel
+	}
+	if len(values) != 1 {
+		return realtime.ModelRef{}, false, realtime.ErrInvalidModel
+	}
+	ref, err := realtime.ParseModelRef(values[0])
+	return ref, err == nil, err
+}
+
+// realtimeCaller authenticates the credential and returns the caller, the reference to
+// resolve and, for a grant, its terms.
+func (rp *RealtimeProxy) realtimeCaller(ctx context.Context, r *http.Request, key, grant string) (realtime.Caller, realtime.ModelRef, *realtime.GrantTerms, error) {
+	asked, given, err := queryModel(r, grant != "")
+	if err != nil {
+		return realtime.Caller{}, realtime.ModelRef{}, nil, err
+	}
+	if grant == "" {
+		org, err := rp.cfg.Credentials.InvokeKey(ctx, key)
+		if err != nil {
+			return realtime.Caller{}, realtime.ModelRef{}, nil, credentialError(err, realtime.ErrInvalidAPIKey)
+		}
+		return realtime.Caller{OrgID: org, Purpose: realtime.PurposeAPI}, asked, nil, nil
+	}
+	terms, err := rp.cfg.Credentials.GrantTerms(ctx, grant)
+	if err != nil {
+		return realtime.Caller{}, realtime.ModelRef{}, nil, credentialError(err, realtime.ErrInvalidGrant)
+	}
+	ref, err := terms.ConnectRef()
+	if err != nil {
+		return realtime.Caller{}, realtime.ModelRef{}, nil, realtime.ErrInvalidGrant
+	}
+	if given && asked.Raw != terms.ModelRef && asked.Raw != ref.Raw {
+		return realtime.Caller{}, realtime.ModelRef{}, nil, realtime.ErrInvalidModel.With("the client secret was minted for another model", "model")
+	}
+	purpose := terms.Purpose
+	if purpose == "" {
+		purpose = realtime.PurposeAPI
+	}
+	return realtime.Caller{OrgID: terms.PayerOrgID, Purpose: purpose}, ref, &terms, nil
+}
+
+// credentialError keeps a typed credential refusal and hides every other failure.
+func credentialError(err, refusal error) error {
+	var e *realtime.Error
+	if errors.As(err, &e) {
+		return e
+	}
+	if errors.Is(err, appcontrol.ErrSessionGrant) || errors.Is(err, errUnauthorized) {
+		return refusal
+	}
+	return fmt.Errorf("realtime credential: %w", err)
+}
+
+// resolve resolves ref for caller and checks a grant still opens the app it was minted for.
+func (rp *RealtimeProxy) resolve(ctx context.Context, ref realtime.ModelRef, caller realtime.Caller, terms *realtime.GrantTerms) (realtime.Resolution, error) {
+	res, err := rp.cfg.Resolver.Resolve(ctx, ref, caller)
+	if err != nil {
+		return realtime.Resolution{}, err
+	}
+	if res.AdapterVersion == "" {
+		return realtime.Resolution{}, realtime.ErrModelNotRealtime
+	}
+	if terms != nil && (res.App != terms.App || res.OwnerOrgID != terms.OwnerOrgID) {
+		return realtime.Resolution{}, realtime.ErrInvalidGrant
+	}
+	if res.Metered && (res.PriceMicrosPerMinute <= 0 || rp.cfg.Billing == nil) {
+		return realtime.Resolution{}, errRealtimeUnavailable
+	}
+	return res, nil
+}
+
+// newSession prepares the session clock and claims for an admitted lease, and admits the
+// payer when the session is metered. On error the caller releases the lease.
+func (rp *RealtimeProxy) newSession(ctx context.Context, lease *appcontrol.Lease, res realtime.Resolution, caller realtime.Caller, terms *realtime.GrantTerms, transport realtime.Transport) (*realtimeSession, error) {
+	maxSeconds := res.MaxSessionSeconds
+	if terms != nil && terms.MaxSessionSeconds > 0 && (maxSeconds <= 0 || terms.MaxSessionSeconds < maxSeconds) {
+		maxSeconds = terms.MaxSessionSeconds
+	}
+	if maxSeconds > 0 {
+		lease.MaxDuration = min(lease.MaxDuration, time.Duration(maxSeconds)*time.Second)
+	}
+	idle := time.Duration(res.IdleTimeoutSeconds) * time.Second
+	if idle <= 0 {
+		idle = 120 * time.Second
+	}
+	lease.IdleTimeout = idle
+	s := &realtimeSession{
+		rp: rp, resolution: res, payer: caller.OrgID, metered: res.Metered, lease: *lease,
+		idle: idle, clientIdle: transport == realtime.TransportWebSocket,
+	}
+	if transport == realtime.TransportWebSocket {
+		s.firstEvent = rp.cfg.FirstEventTimeout
+	}
+	token, err := realtime.NewControlToken()
+	if err != nil {
+		return nil, err
+	}
+	s.controlToken = token
+	claims := realtime.Claims{
+		SessionID: lease.SessionID, ModelRef: res.Ref.Raw, ResolvedModel: res.ResolvedModel,
+		Credential: realtime.CredentialAPIKey, Purpose: caller.Purpose, Transport: transport,
+		Limits: realtime.Limits{
+			MaxSessionSeconds: int(lease.MaxDuration / time.Second), IdleTimeoutSeconds: int(idle / time.Second),
+			FirstEventTimeoutSeconds: int(rp.cfg.FirstEventTimeout / time.Second),
+			EndsAt:                   time.Now().Add(lease.MaxDuration).UTC().Truncate(time.Second),
+		},
+		Billing: realtime.Billing{Metered: res.Metered},
+	}
+	if terms != nil {
+		claims.ModelRef = terms.ModelRef
+		claims.Credential = realtime.CredentialGrant
+		if terms.Purpose == realtime.PurposePlayground {
+			claims.Credential = realtime.CredentialPlayground
+		}
+		claims.EndUserID, claims.Preset, claims.Locked = terms.EndUserID, terms.Preset, terms.Locked
+		s.maxSpend = terms.MaxSpendMicros
+	}
+	if s.claimsHeader, err = realtime.EncodeClaims(claims); err != nil {
+		return nil, err
+	}
+	if !res.Metered {
+		return s, nil
+	}
+	admission := realtime.BillingAdmission{
+		SessionID: lease.SessionID, PayerOrgID: caller.OrgID, OwnerOrgID: res.OwnerOrgID, App: res.App,
+		ModelRef: res.Ref.Raw, Revision: res.Revision, PriceMicrosPerMinute: res.PriceMicrosPerMinute,
+		MaxSessionSeconds: int(lease.MaxDuration / time.Second), MaxSpendMicros: s.maxSpend, Purpose: caller.Purpose,
+	}
+	if terms != nil {
+		admission.ModelRef, admission.EndUserID, admission.PlaygroundUserID = terms.ModelRef, terms.EndUserID, terms.PlaygroundUserID
+	}
+	call, done := context.WithTimeout(ctx, rp.cfg.BillingTimeout)
+	defer done()
+	account, err := rp.cfg.Billing.Admit(call, admission)
+	if err != nil {
+		return nil, err
+	}
+	s.admitted, s.admission = true, account
+	return s, nil
+}
+
+// releaseRefused releases an admitted lease that never reached the app.
+func (rp *RealtimeProxy) releaseRefused(lease appcontrol.Lease) {
+	cleanup, done := context.WithTimeout(context.Background(), rp.proxy.cfg.CleanupTimeout)
+	defer done()
+	if err := rp.proxy.cfg.Authority.Release(cleanup, lease, "handshake_failed", false); err != nil {
+		rp.proxy.cfg.Metrics.unconfirmedRelease()
+		rp.cfg.Logger.Error("realtime session release unconfirmed", "session", lease.SessionID, "error", err)
+	}
+}
+
+// admissionContext bounds the capacity wait as the app routes do (ADR-090).
+func (rp *RealtimeProxy) admissionContext(ctx context.Context, maxWait time.Duration) (context.Context, context.CancelFunc) {
+	waiting := ctx
+	if maxWait > 0 {
+		waiting = appcontrol.WithMaxWait(ctx, maxWait)
+	}
+	if rp.proxy.cfg.AdmissionTimeout > 0 {
+		return context.WithTimeout(waiting, rp.proxy.cfg.AdmissionTimeout)
+	}
+	return context.WithCancel(waiting)
+}
+
+func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
+	p := rp.proxy
+	done, closed := p.enter()
+	if closed != "" {
+		writeRealtimeError(w, realtime.ErrOverloaded.With(closed, ""))
+		return
+	}
+	defer done()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(p.ctx, cancel)
+	defer stop()
+	upgrade, offered, err := realtimeRequest(r)
+	if err != nil {
+		writeRealtimeError(w, err)
+		return
+	}
+	handshake, refused := parseAppHandshake(upgrade, p.allowed)
+	if refused != nil {
+		p.cfg.Metrics.refusedRequest(transportWebSocket, refused.status)
+		code := "invalid_request"
+		if refused.status == http.StatusUnauthorized {
+			code = realtime.ErrInvalidAPIKey.Code
+		}
+		writeRealtimeError(w, &realtime.Error{Status: refused.status, Code: code, Message: refused.reason})
+		return
+	}
+	if handshake.ticket != "" {
+		writeRealtimeError(w, realtime.ErrInvalidGrant)
+		return
+	}
+	if offered != "" {
+		// Answer with the element the client offered; the rewritten one was for parsing only.
+		handshake.reserved = offered
+		upgrade.Header.Del("Sec-WebSocket-Protocol")
+		for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {
+			upgrade.Header.Add("Sec-WebSocket-Protocol", line)
+		}
+	}
+	// The model is read from the client's own query; upgrade no longer carries it.
+	caller, ref, terms, err := rp.realtimeCaller(ctx, r, handshake.key, handshake.grant)
+	if err != nil {
+		writeRealtimeError(w, err)
+		return
+	}
+	res, err := rp.resolve(ctx, ref, caller, terms)
+	if err != nil {
+		writeRealtimeError(w, err)
+		return
+	}
+	waiting, stopWaiting := rp.admissionContext(ctx, handshake.maxWait)
+	defer stopWaiting()
+	requested := p.cfg.Metrics.startAdmission()
+	var lease appcontrol.Lease
+	if terms != nil {
+		if p.cfg.GrantAuthority == nil {
+			err = errUnauthorized
+		} else {
+			lease, err = p.cfg.GrantAuthority.AcquireGrant(waiting, handshake.grant, res.App)
+		}
+	} else {
+		lease, err = p.cfg.Authority.Acquire(waiting, res.OwnerOrgID, res.App)
+	}
+	setup := newSessionSetup(requested)
+	setup.record(setupAdmission, time.Since(requested))
+	p.cfg.Metrics.admitted(transportWebSocket, err, requested)
+	if err != nil {
+		p.logAdmissionRefusal(res.App, transportWebSocket, requested, err)
+		writeRealtimeError(w, realtimeAdmissionError(err, res.Metered))
+		return
+	}
+	session, err := rp.newSession(ctx, &lease, res, caller, terms, realtime.TransportWebSocket)
+	if err != nil {
+		rp.releaseRefused(lease)
+		writeRealtimeError(w, err)
+		return
+	}
+	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
+	defer admitDone()
+	p.serveAdmitted(ctx, admit, w, upgrade, appRoute{kind: routeSessions, app: res.App}, transportWebSocket, handshake, lease, setup, session)
+}

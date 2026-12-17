@@ -24,6 +24,7 @@ import (
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/ingress"
+	"github.com/semaphoreinf/platform/pkg/realtime"
 )
 
 // AppAuthority is the control-plane contract; the gateway never launches replicas.
@@ -168,6 +169,8 @@ type AppProxy struct {
 	closed         bool
 	draining       bool
 	wg             sync.WaitGroup
+	// drainListeners run once when Drain begins (realtime going-away notices, ADR-151 §8.2).
+	drainListeners []func()
 }
 
 func NewAppProxy(cfg AppProxyConfig) (*AppProxy, error) {
@@ -240,8 +243,37 @@ func (p *AppProxy) Close(ctx context.Context) error {
 // already in progress, including relayed sessions, continue (ADR-094).
 func (p *AppProxy) Drain() {
 	p.mu.Lock()
+	first := !p.draining
 	p.draining = true
+	listeners := append([]func(){}, p.drainListeners...)
 	p.mu.Unlock()
+	if first {
+		for _, listener := range listeners {
+			listener()
+		}
+	}
+}
+
+// onDrain registers f to run when Drain begins.
+func (p *AppProxy) onDrain(f func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.drainListeners = append(p.drainListeners, f)
+}
+
+// enter registers one request with the proxy's drain and close accounting. It refuses when
+// the proxy is closed or draining; done must be called when the request ends.
+func (p *AppProxy) enter() (done func(), refused string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, "gateway closed"
+	}
+	if p.draining {
+		return nil, "gateway draining"
+	}
+	p.wg.Add(1)
+	return p.wg.Done, ""
 }
 
 // Idle waits until no request is in progress, or ctx ends. Call it after Drain or Close, so
@@ -336,6 +368,15 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAdmissionError(w, err, err.Error())
 		return
 	}
+	p.serveAdmitted(ctx, admit, w, r, route, transport, handshake, lease, setup, nil)
+}
+
+// serveAdmitted dials the app for an admitted lease, accepts the client and relays until the
+// session ends, then releases it. rt, when set, is a /v1/realtime session: it adds the claims
+// headers, its own timers and billing, and settles after the release (ADR-151).
+func (p *AppProxy) serveAdmitted(ctx, admit context.Context, w http.ResponseWriter, r *http.Request, route appRoute, transport string, handshake appHandshake, lease appcontrol.Lease, setup *sessionSetup, rt *realtimeSession) {
+	admit, admitDone := context.WithCancel(admit)
+	defer admitDone()
 	if watcher, ok := p.cfg.Authority.(AppSessionWatcher); ok {
 		var stopWatch context.CancelFunc
 		ctx, stopWatch = watcher.Watch(ctx, lease)
@@ -363,7 +404,9 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := p.cfg.Authority.Release(cleanup, lease, reason, touched); err != nil {
 			p.cfg.Metrics.unconfirmedRelease()
 			p.cfg.Logger.Error("app session release unconfirmed", "session", lease.SessionID, "app", lease.App, "error", err)
+			return
 		}
+		rt.settle(cleanup)
 	}()
 	// A dial that never reached the app moves a new session once to another replica, inside
 	// the same handshake deadline (ADR-093).
@@ -372,6 +415,10 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rerouted := false
 	for {
 		var failure *upstreamFailure
+		if rt != nil {
+			// Claims name the session, so a moved session keeps them; only the lease changes.
+			handshake.upstreamHeaders = rt.upstreamHeaders()
+		}
 		upstream, upstreamElapsed, failure = p.dialUpstream(admit, r, handshake, lease, &touched, setup)
 		if failure == nil {
 			break
@@ -437,7 +484,12 @@ func (p *AppProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}()
 		}
 	}
-	reason, lease.PlaybackBoundary = p.relay(ctx, client, upstream, lease, timeline)
+	var hooks *relayHooks
+	if rt != nil {
+		hooks = rt.begin(ctx, lease)
+		defer rt.stop()
+	}
+	reason, lease.PlaybackBoundary = p.relay(ctx, client, upstream, lease, timeline, hooks)
 	p.cfg.Metrics.sessionEnded(reason, timeline)
 }
 
@@ -574,7 +626,7 @@ const statusUpstreamUnavailable = websocket.StatusBadGateway
 // session. Memory per session is bounded by the read limit and one copy buffer per direction;
 // a slow reader applies backpressure instead of growing a queue. A peer's close frame (code
 // and reason) is forwarded to the other side; platform endings send a close with the reason.
-func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Conn, lease appcontrol.Lease, timeline *relayTimeline) (string, *appcontrol.ResidentPlaybackBoundary) {
+func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Conn, lease appcontrol.Lease, timeline *relayTimeline, hooks *relayHooks) (string, *appcontrol.ResidentPlaybackBoundary) {
 	// Cancelling a read context drops a coder/websocket connection without a close frame, so
 	// the copiers run on their own context and stop only after the close handshakes.
 	copyCtx, stopCopy := context.WithCancel(context.WithoutCancel(parent))
@@ -617,6 +669,7 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 			} else {
 				timeline.appMessage(time.Now())
 			}
+			hooks.frame(side)
 		}
 		for {
 			kind, reader, err := source.Reader(copyCtx)
@@ -671,7 +724,7 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 	copiers.Add(2)
 	go copyMessages("client", client, "upstream", upstream)
 	go copyMessages("upstream", upstream, "client", client)
-	reason, end := p.awaitRelayEnd(parent, done, activity, &last, started, lease)
+	reason, end := p.awaitRelayEnd(parent, done, activity, &last, started, lease, hooks)
 	if end != nil {
 		if end.write {
 			// A failed write usually means the destination's own reader just saw its close
@@ -687,6 +740,10 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 		var code websocket.StatusCode
 		var text string
 		reason, code, text = peerClose(*end)
+		if end.side == "upstream" && hooks.upstreamReason(code, text) {
+			// An adapter app names its own ending (ADR-151 §8.3), recorded as given.
+			reason = text
+		}
 		if lease.AttachmentEpoch > 0 && parent.Err() == nil && end.side == "client" && !end.write &&
 			(errors.Is(end.err, io.EOF) || errors.Is(end.err, net.ErrClosed) || errors.Is(end.err, syscall.ECONNRESET)) {
 			reason = appcontrol.ResidentClientLost
@@ -701,9 +758,9 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 		switch reason {
 		case appcontrol.EndedByOrg:
 			code = websocket.StatusNormalClosure
-		case "idle_timeout", "max_duration":
+		case "idle_timeout", "max_duration", realtime.ReasonInsufficientCredit, realtime.ReasonUnjoined:
 			code = websocket.StatusPolicyViolation
-		case "gateway_shutdown":
+		case "gateway_shutdown", realtime.ReasonDrain:
 			code = websocket.StatusGoingAway
 		}
 		p.closeWithin(stopCopy, closeFrame{client, code, reason}, closeFrame{upstream, websocket.StatusGoingAway, reason})
@@ -719,9 +776,15 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 }
 
 // awaitRelayEnd returns the first direction to end, or the platform reason that ended it.
-func (p *AppProxy) awaitRelayEnd(ctx context.Context, done <-chan relayEnd, activity <-chan struct{}, last *atomic.Int64, started time.Time, lease appcontrol.Lease) (string, *relayEnd) {
+func (p *AppProxy) awaitRelayEnd(ctx context.Context, done <-chan relayEnd, activity <-chan struct{}, last *atomic.Int64, started time.Time, lease appcontrol.Lease, hooks *relayHooks) (string, *relayEnd) {
 	idle := time.NewTimer(lease.IdleTimeout)
 	defer idle.Stop()
+	idleFired := idle.C
+	if hooks.ownsIdle() {
+		// A realtime session's idle timer counts client frames only; its hooks enforce it.
+		idle.Stop()
+		idleFired = nil
+	}
 	maxDuration := lease.MaxDuration
 	if !lease.ResidentExpiresAt.IsZero() {
 		maxDuration = min(maxDuration, time.Until(lease.ResidentExpiresAt))
@@ -733,6 +796,9 @@ func (p *AppProxy) awaitRelayEnd(ctx context.Context, done <-chan relayEnd, acti
 		case end := <-done:
 			return "", &end
 		case <-activity:
+			if idleFired == nil {
+				continue
+			}
 			if !idle.Stop() {
 				select {
 				case <-idle.C:
@@ -740,7 +806,9 @@ func (p *AppProxy) awaitRelayEnd(ctx context.Context, done <-chan relayEnd, acti
 				}
 			}
 			idle.Reset(lease.IdleTimeout)
-		case <-idle.C:
+		case reason := <-hooks.ended():
+			return reason, nil
+		case <-idleFired:
 			remaining := lease.IdleTimeout - (time.Since(started) - time.Duration(last.Load()))
 			if remaining <= 0 {
 				remaining = p.externalIdleRemaining(ctx, lease)
@@ -877,7 +945,7 @@ func (p *AppProxy) dialUpstream(admit context.Context, r *http.Request, handshak
 	}
 	upstreamURL.RawQuery = withoutPlatformQuery(r.URL.RawQuery)
 	// Only the app's own offer travels upstream: no Authorization, cookie or reserved element.
-	dialOptions := &websocket.DialOptions{Subprotocols: handshake.offered}
+	dialOptions := &websocket.DialOptions{Subprotocols: handshake.offered, HTTPHeader: handshake.upstreamHeaders.Clone()}
 	if lease.Ingress != nil {
 		// Never fall back to plaintext or to an unverified worker for a bound replica.
 		if p.cfg.Ingress == nil || upstreamURL.Scheme != "wss" {
@@ -886,10 +954,11 @@ func (p *AppProxy) dialUpstream(admit context.Context, r *http.Request, handshak
 		transport, release := p.ingressTransport(lease.Ingress.Identity)
 		defer release()
 		dialOptions.HTTPClient = &http.Client{Transport: transport}
-		dialOptions.HTTPHeader = http.Header{
-			ingress.ReplicaHeader:    {lease.Ingress.Replica},
-			ingress.GenerationHeader: {strconv.FormatInt(lease.Ingress.Generation, 10)},
+		if dialOptions.HTTPHeader == nil {
+			dialOptions.HTTPHeader = http.Header{}
 		}
+		dialOptions.HTTPHeader.Set(ingress.ReplicaHeader, lease.Ingress.Replica)
+		dialOptions.HTTPHeader.Set(ingress.GenerationHeader, strconv.FormatInt(lease.Ingress.Generation, 10))
 	}
 	dialTimeout := upstreamDialTimeout
 	if deadline, ok := admit.Deadline(); ok {

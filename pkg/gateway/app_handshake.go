@@ -43,6 +43,9 @@ type appHandshake struct {
 	// maxWait is the client's admission deadline (ADR-090), from the Sema-Max-Wait-Ms header
 	// or the sema_max_wait_ms query parameter, which is not forwarded to the app.
 	maxWait time.Duration
+	// upstreamHeaders are platform headers set on the upstream dial (ADR-151 §9.1 claims).
+	// Client headers are never copied upstream, so a client cannot supply these.
+	upstreamHeaders http.Header
 }
 
 const (
