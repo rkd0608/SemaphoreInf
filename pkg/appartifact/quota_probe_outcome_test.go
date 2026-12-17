@@ -23,3 +23,25 @@ func TestProbeOutcomeNamesWhatTheStoreAnswered(t *testing.T) {
 		t.Fatalf("transport error: %q", got)
 	}
 }
+
+func TestPreconditionRefusalAcceptsHTTP412UnderAnyName(t *testing.T) {
+	status := func(code int, name string) error {
+		return &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: code}}, Err: &smithy.GenericAPIError{Code: name}}
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"s3", status(412, "PreconditionFailed"), true},
+		{"nebius", status(412, "KeyAlreadyExists"), true},
+		{"accepted write", nil, false},
+		{"conflict", status(409, "ConditionalRequestConflict"), false},
+		{"server error", status(500, "InternalError"), false},
+		{"transport", errors.New("connection reset"), false},
+	} {
+		if got := preconditionRefused(tc.err); got != tc.want {
+			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
+		}
+	}
+}

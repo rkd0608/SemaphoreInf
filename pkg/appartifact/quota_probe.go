@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -69,10 +70,7 @@ func (s *ObjectStore) verifyQuotaStorage(ctx context.Context) (result error) {
 	if !immutableVersion(aws.ToString(first.VersionId)) {
 		return errors.New("artifact quota probe has no immutable version")
 	}
-	refused := func(err error) bool {
-		var api smithy.APIError
-		return errors.As(err, &api) && api.ErrorCode() == "PreconditionFailed"
-	}
+	refused := preconditionRefused
 	if _, err = put([]byte("b"), aws.String("*"), nil); !refused(err) {
 		return fmt.Errorf("artifact store did not enforce If-None-Match (%s)", probeOutcome(err))
 	}
@@ -94,6 +92,18 @@ func (s *ObjectStore) verifyQuotaStorage(ctx context.Context) (result error) {
 		return errors.New("artifact deletion fence did not retain its immutable identity")
 	}
 	return nil
+}
+
+// preconditionRefused reports a conditional write the store refused. HTTP 412 is the refusal
+// whatever the store calls it: S3 says PreconditionFailed, Nebius says KeyAlreadyExists. Any
+// other answer, an accepted write above all, fails the probe.
+func preconditionRefused(err error) bool {
+	var response interface{ HTTPStatusCode() int }
+	if errors.As(err, &response) && response.HTTPStatusCode() == http.StatusPreconditionFailed {
+		return true
+	}
+	var api smithy.APIError
+	return errors.As(err, &api) && api.ErrorCode() == "PreconditionFailed"
 }
 
 // probeOutcome describes what the store answered instead of a precondition refusal: an
