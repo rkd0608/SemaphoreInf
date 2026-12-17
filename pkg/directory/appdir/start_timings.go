@@ -313,6 +313,7 @@ func launchTimings(events []AllocationEvent, claimed, admittable *time.Time) *Al
 	launched := map[string]bool{
 		LaunchProviderRunning: true, LaunchChallengeIssued: true, LaunchCredentialRedeemed: true,
 		LaunchAgentJoined: true, LaunchArtifactGrants: true, LaunchArtifactVerified: true,
+		LaunchImagePullStarted: true, LaunchImagePulled: true, LaunchImagePullFailed: true,
 	}
 	var (
 		launch *AllocationLaunch

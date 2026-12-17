@@ -346,3 +346,21 @@ def test_canary_plumbing_errors_never_roll_back(monkeypatch):
 
     with pytest.raises(gate.CanaryNotRun, match="could not run"):
         gate.run_canary_gate("prod", mode="auto", runner=runner, **GATE_ARGS)
+
+
+def test_rollback_sets_aside_catalog_fields_the_previous_binary_cannot_read(harness, monkeypatch):
+    state, run = harness
+    pinned = []
+    monkeypatch.setattr(deploy, "update_fleet_catalog",
+                        lambda _env, release, **kw: pinned.append((release.agent_sha256, kw.get("features"))))
+
+    def failing(**_):
+        raise gate.GateFailed("canary fail")
+
+    state["canary"] = failing
+    env = FakeEnv(previous={"version": "oldcommit", "agent_sha256": OLD})  # recorded before ADR-150
+    with pytest.raises(SystemExit, match="rolled back"):
+        run(env)
+    assert pinned[0] == (NEW, None)  # the release itself: this checkout's own fields
+    assert pinned[-1] == (OLD, ())
+    assert release_record(env)["catalog_features"] == []

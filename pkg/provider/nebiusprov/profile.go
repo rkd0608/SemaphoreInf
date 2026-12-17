@@ -33,6 +33,8 @@ type Profile struct {
 	// ImageID pins the exact boot image; an image family could change under a revision.
 	ImageID string `json:"image_id"`
 	DiskGiB int64  `json:"disk_gib"`
+	// DiskType is the boot disk type (boot_disk.go); empty means Network SSD.
+	DiskType string `json:"disk_type,omitempty"`
 	// ServiceAccountID, when set, is attached to the VM. It plays no part in enrollment.
 	ServiceAccountID string                  `json:"service_account_id,omitempty"`
 	GPU              appspec.GPU             `json:"gpu"`
@@ -90,8 +92,8 @@ func (p Profile) Validate() error {
 	if !regionName.MatchString(p.Region) || !shapeName.MatchString(p.Platform) || !shapeName.MatchString(p.Preset) {
 		return errors.New("nebius profile: invalid region, platform or preset")
 	}
-	if p.DiskGiB < 20 || p.DiskGiB > 4096 {
-		return errors.New("nebius profile: boot disk must be 20-4096 GiB")
+	if err := p.validateBootDisk(); err != nil {
+		return err
 	}
 	if err := p.GPU.Validate(); err != nil {
 		return err

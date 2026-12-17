@@ -1,5 +1,6 @@
 """The release rollout command installs the current role script and the new agent hash."""
 
+import hashlib
 import importlib.util
 import sys
 from pathlib import Path
@@ -92,3 +93,74 @@ def test_logs_subcommand_is_registered():
     parser = deploy.build_parser()
     args = parser.parse_args(["logs", "--env", "prod", "--id", "req_" + "C" * 26, "--since", "6h"])
     assert args.func is deploy.cmd_logs and args.since == "6h" and args.roles == "api,controller,gateway"
+
+
+# -- fleet catalog on release (ADR-150 worker boot disk) -----------------------------------------
+
+class FakeBucketEnv:
+    """An environment whose bootstrap bucket and runtime parameters live in memory."""
+
+    def __init__(self, files, parameters):
+        self.outputs = {"artifact_bucket": "bucket"}
+        self.files, self.parameters = files, parameters
+
+    def aws(self, service, verb, *args, **_kwargs):
+        assert (service, verb) == ("s3", "cp")
+        source, target = args[-2], args[-1]
+        if source.startswith("s3://"):
+            Path(target).write_text(self.files[source.rsplit("/", 1)[1]])
+        else:
+            self.files[target.rsplit("/", 1)[1]] = Path(source).read_text()
+        return ""
+
+    def parameter(self, name):
+        return self.parameters.get(name)
+
+    def put_parameter(self, name, value):
+        self.parameters[name] = value
+
+
+def test_release_applies_the_gpu_worker_boot_disk_to_an_existing_catalog():
+    gpu = {"preset": deploy.NEBIUS["preset"], "disk_gib": 120, "agent_sha256": "a" * 64}
+    other = {"preset": "8gpu-128vcpu-1600gb", "disk_gib": 200, "agent_sha256": "a" * 64}
+    catalog = {"profiles": [{"provider": "nebius", "config": dict(gpu)},
+                            {"provider": "nebius", "config": dict(other)},
+                            {"provider": "aws-cpu", "config": {"agent_sha256": "a" * 64}}]}
+    env = FakeBucketEnv(
+        {"providers.json": _json.dumps(catalog), "nebius-profile.json": _json.dumps(gpu)},
+        {"api-runtime": _json.dumps({"fleet": {}}), "controller-runtime": _json.dumps({"fleet": {}})})
+
+    class Release:
+        agent_sha256, agent_url = "b" * 64, "https://get.example.test/agent"
+
+    deploy.update_fleet_catalog(env, Release())
+    profiles = [p["config"] for p in _json.loads(env.files["providers.json"])["profiles"]]
+    assert profiles[0]["disk_gib"] == deploy.NEBIUS["disk_gib"]
+    assert profiles[0]["disk_type"] == deploy.NEBIUS["disk_type"] == "network_ssd_non_replicated"
+    assert profiles[1]["disk_gib"] == 200 and "disk_type" not in profiles[1]
+    assert all(p["agent_sha256"] == "b" * 64 for p in profiles)
+    verifier = _json.loads(env.files["nebius-profile.json"])
+    assert (verifier["disk_gib"], verifier["disk_type"]) == (465, "network_ssd_non_replicated")
+    assert deploy.NEBIUS["disk_gib"] % 93 == 0
+
+
+def test_a_binary_without_disk_type_gets_a_catalog_without_it():
+    # A rollback to a release that predates ADR-150: its strict catalog decoder refuses
+    # unknown fields, so disk_type is set aside and the size, which it reads, stays.
+    gpu = {"preset": deploy.NEBIUS["preset"], "disk_gib": 465, "disk_type": "network_ssd_non_replicated",
+           "agent_sha256": "a" * 64}
+    env = FakeBucketEnv(
+        {"providers.json": _json.dumps({"profiles": [{"provider": "nebius", "config": dict(gpu)}]}),
+         "nebius-profile.json": _json.dumps(gpu)},
+        {"api-runtime": _json.dumps({"fleet": {}}), "controller-runtime": _json.dumps({"fleet": {}})})
+
+    class Release:
+        agent_sha256, agent_url = "c" * 64, "https://get.example.test/old-agent"
+
+    deploy.update_fleet_catalog(env, Release(), features=())
+    profile = _json.loads(env.files["providers.json"])["profiles"][0]["config"]
+    verifier = _json.loads(env.files["nebius-profile.json"])
+    for config in (profile, verifier):
+        assert "disk_type" not in config and config["disk_gib"] == 465 and config["agent_sha256"] == "c" * 64
+    pinned = _json.loads(env.parameters["api-runtime"])["fleet"]
+    assert pinned["nebius_profile_sha256"] == hashlib.sha256(env.files["nebius-profile.json"].encode()).hexdigest()

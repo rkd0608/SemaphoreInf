@@ -29,6 +29,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/appauth"
+	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/ingress"
 	"github.com/semaphoreinf/platform/pkg/metrics"
@@ -210,6 +211,13 @@ func runPreparedWorker(args []string) error {
 		}
 	}
 	defer stopIngress()
+	// Nebius workers pull placement mirrors with their VM's own service account token.
+	var placementAuth agent.PlacementRegistryAuth
+	if *identity == "nebius" {
+		placementAuth = agent.NebiusRegistryAuth(agent.NebiusMetadataToken)
+	}
+	// The image pull starts with the weight download instead of after it (ADR-150).
+	prefetch := agent.NewImagePrefetch(placementAuth, workerImagePullReporter(*allocation, token))
 	directory, err = appapi.NewPreparedWorkerClientWith(base, *allocation, token, appapi.PreparedWorkerOptions{
 		HTTP: client, Ingress: front, SetLinkGateways: setLinkGateways,
 		BeforeLeave: func(ctx context.Context) {
@@ -218,9 +226,12 @@ func runPreparedWorker(args []string) error {
 			defer cancel()
 			agentLog.flush(flush, directory.ShipAgentLog)
 		},
-		AfterJoin: func(ctx context.Context, _ appdir.Member) error {
+		AfterJoin: func(joinCtx context.Context, _ appdir.Member) error {
 			// Downloads only when the local bundle is absent; otherwise rechecks every file.
-			_, err := prepareWorkerArtifact(ctx, store, *allocation, token)
+			// The prefetch outlives the join: it belongs to the worker process.
+			_, err := prepareWorkerArtifact(joinCtx, store, *allocation, token, func(image *appspec.ResolvedImage, source string) {
+				prefetch.Start(ctx, image, source)
+			})
 			return err
 		},
 	})
@@ -234,12 +245,7 @@ func runPreparedWorker(args []string) error {
 		slog.Error("prepared worker container limits", "allocation_id", *allocation, "error", err)
 		return fmt.Errorf("prepared-worker container limits: %w", err)
 	}
-	// Nebius workers pull placement mirrors with their VM's own service account token.
-	var placementAuth agent.PlacementRegistryAuth
-	if *identity == "nebius" {
-		placementAuth = agent.NebiusRegistryAuth(agent.NebiusMetadataToken)
-	}
-	err = runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, gpuSlot, *ttl, store, agentMetrics, limits, placementAuth, serving)
+	err = runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, gpuSlot, *ttl, store, agentMetrics, limits, placementAuth, serving, prefetch)
 	if err != nil && ctx.Err() == nil {
 		// Logged, not only returned, so the deferred final flush carries it off the machine.
 		slog.Error("prepared worker stopped", "allocation_id", *allocation, "error", err)

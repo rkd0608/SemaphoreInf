@@ -137,11 +137,7 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 				AttachMode: compute.AttachedDiskSpec_READ_WRITE,
 				Type: &compute.AttachedDiskSpec_ManagedDisk{ManagedDisk: &compute.ManagedDisk{
 					Name: req.AllocationID + "-boot", Labels: labels,
-					Spec: &compute.DiskSpec{
-						Size:   &compute.DiskSpec_SizeGibibytes{SizeGibibytes: p.DiskGiB},
-						Type:   compute.DiskSpec_NETWORK_SSD,
-						Source: &compute.DiskSpec_SourceImageId{SourceImageId: p.ImageID},
-					},
+					Spec: p.bootDiskSpec(),
 				}},
 			},
 			NetworkInterfaces: []*compute.NetworkInterfaceSpec{{

@@ -274,7 +274,7 @@ func TestPgWorkerWeightDownloadShowsProgressInStatus(t *testing.T) {
 	done := make(chan outcome, 1)
 	go func() {
 		worker := artifactClient{http: api.Client(), base: api.URL + "/v1/worker-enrollment/" + allocation.ID, token: credential.Token}
-		digest, err := prepareWorkerArtifactFrom(ctx, local, allocation.ID, worker)
+		digest, err := prepareWorkerArtifactFrom(ctx, local, allocation.ID, worker, nil)
 		done <- outcome{digest, err}
 	}()
 

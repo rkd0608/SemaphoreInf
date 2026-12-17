@@ -68,3 +68,51 @@ func TestAgentPullUsesThePlacementCredentialForItsMirror(t *testing.T) {
 		t.Fatalf("missing token: %v pulls=%v", err, pulled)
 	}
 }
+
+func TestAgentPullJoinsTheWorkersImagePrefetch(t *testing.T) {
+	manifest := "sha256:" + strings.Repeat("a", 64)
+	spec := appspec.Spec{Image: "registry.example.test/team/voice@sha256:" + strings.Repeat("b", 64)}
+	mirror := appspec.ResolvedImage{
+		Reference: "registry.example.test/team/voice@" + manifest, ConfigDigest: "sha256:" + strings.Repeat("c", 64),
+		Platform: appspec.ExactImagePlatform, PullReference: "cr.eu-north1.nebius.cloud/reg/voice@" + manifest,
+	}
+	placement := agent.PlacementRegistryAuth(func(string) (appsecret.RegistryAuth, bool, error) {
+		return appsecret.RegistryAuth{Server: "cr.eu-north1.nebius.cloud", Username: "iam", Token: "vm-token"}, true, nil
+	})
+	for name, tc := range map[string]struct {
+		prefetchErr error
+		present     error
+		wantPulls   int
+	}{
+		"prefetched image is not pulled again": {wantPulls: 0},
+		"failed prefetch is pulled again":      {prefetchErr: errors.New("reset"), wantPulls: 1},
+		"vanished image is pulled again":       {present: errors.New("gone"), wantPulls: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prefetch := agent.NewImagePrefetchWith(placement, nil,
+				func(context.Context, string, string, appsecret.RegistryAuth) error { return tc.prefetchErr },
+				func(context.Context, string) error { return tc.present })
+			if !prefetch.Start(t.Context(), &mirror, spec.Image) {
+				t.Fatal("prefetch did not start")
+			}
+			var pulls int
+			pull := func(context.Context, string, string, appsecret.RegistryAuth) error { pulls++; return nil }
+			if err := agentPullWith(nil, placement, prefetch, pull)(t.Context(), appdir.AppRecord{ResolvedImage: &mirror}, spec); err != nil {
+				t.Fatal(err)
+			}
+			if pulls != tc.wantPulls {
+				t.Fatalf("pulls = %d, want %d", pulls, tc.wantPulls)
+			}
+		})
+	}
+	// A mirror with another digest is refused even when a prefetch ran.
+	prefetch := agent.NewImagePrefetchWith(placement, nil,
+		func(context.Context, string, string, appsecret.RegistryAuth) error { return nil },
+		func(context.Context, string) error { return nil })
+	prefetch.Start(t.Context(), &mirror, spec.Image)
+	bad := mirror
+	bad.PullReference = "cr.eu-north1.nebius.cloud/reg/voice@sha256:" + strings.Repeat("d", 64)
+	if err := agentPullWith(nil, placement, prefetch, agent.PullWithAuth)(t.Context(), appdir.AppRecord{ResolvedImage: &bad}, spec); err == nil {
+		t.Fatal("foreign mirror accepted")
+	}
+}

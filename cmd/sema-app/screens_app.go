@@ -115,6 +115,9 @@ func appStatusScreen(m term.Mode, data json.RawMessage, now time.Time) ([]string
 			lines = append(lines, "  "+m.Paint(term.ToneDim, "more workers not shown · --output json lists them all"))
 		}
 	}
+	if timeline := startTimelineLines(m, app.Runtime); timeline != nil {
+		lines = append(append(lines, ""), timeline...)
+	}
 	if app.Runtime != nil && len(app.Runtime.RecentFailures) > 0 {
 		f := app.Runtime.RecentFailures[0]
 		lines = append(lines, "", "  "+m.Glyph(term.GlyphWarn)+" "+m.Paint(term.ToneText, m.Text(fmt.Sprintf("%s failed %s: %s", short(f.Replica, 12), ago(f.At, now), f.Reason))))

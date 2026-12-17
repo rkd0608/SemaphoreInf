@@ -199,6 +199,8 @@ locals {
       "startup_phase", "recycle_phase", "recycle_failure", "image_identity", "startup_failure",
       "release_evidence", "retire", "stopped", "reaped", "secrets", "agent_log",
     ] : "/v1/agent/${action}"],
+    # Appended last, so only the last rule chunk changes, in place (ADR-150 image pull report).
+    [for action in ["image_pull"] : "/v1/worker-enrollment/*/${action}"],
   ), 3)
 }
 
