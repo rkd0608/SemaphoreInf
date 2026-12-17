@@ -264,6 +264,42 @@ PersonaPlex at about $0.06/min; Baseten claims about $0.01 per audio minute; NVI
 sessions on one RTX Pro 6000 is unproven at latency targets. The decision is to price only from R7's
 measured numbers.
 
+## 9a. Playground and sandboxes (adopted by the user 2026-12-17)
+
+Design and sources: [`reports/Playground and sandbox design.md`](../../reports/Playground%20and%20sandbox%20design.md).
+All 13 of its recommendations are adopted:
+
+- One playground in two places: catalog model pages and the app Test tab (on `model=<app-name>`
+  for apps that declare the realtime adapter). Every try-out is a `purpose = playground` grant on
+  the real `/v1/realtime` front door, billed at the API price and shown on a live meter.
+- Access: anonymous visitors get recorded samples and benchmarks only. Free-credit-only users get
+  1 live session, 5-minute sessions, 60 s idle, 30 minutes a day, and one cold-model start request
+  a day (counted against the loss cap). Paying orgs get keys and dedicated deploys; their playground
+  sessions count toward the org's 20-session cap, still 1 per user.
+- Abuse controls: paying orgs admitted first and free sessions shed first under load; a daily
+  free-credit burn ceiling with an automatic kill switch (placeholder 5% of the $2,000 monthly loss
+  cap per day until R7 prices); verified email, disposable-domain block and a bot check at signup;
+  no phone calls from the playground; no owner-paid embeds (try links are visitor-pays).
+- Session view: states with queueing and warm-up shown as free; live time, cost, credit left,
+  per-turn first-audio latency and network RTT; transcript beside the raw event log; controls
+  generated from capabilities; browser-only recording; "Get code" pinning the dated revision beside
+  "Create API key"; private permalinks; talk-first mobile layout; a preview status line everywhere.
+- Comparison: model switcher and benchmark links at launch; replay comparison later.
+- Test mode: test keys (distinct prefix, response header, console banner) open only CPU fakes
+  `semafore/echo`, `semafore/fake-turn`, `semafore/fake-duplex`; free, rate-limited, never a GPU.
+  Test grants accept `x_semafore.simulate` to force `concurrency_limit_reached`,
+  `insufficient_credit` after N s, `credits_low`, `going_away` after N s, `model_error`, `unjoined`
+  or `idle_timeout`, plus a fake-ledger clock helper.
+- Deferred: dev environments for own apps (use a second app), saved presets by id.
+
+Milestone mapping: **R2** fakes as public catalog entries, `simulate` in the adapter, per-model
+control schema. **R3** playground grant limits, per-user and per-IP checks, admission priority,
+test-key mode, start-on-request with a per-user daily limit. **R4** daily playground minutes, the
+burn ceiling and kill switch, cold-start loss accounting, `/v1/models` console fields, fake ledger.
+**R5** the UI and seven funnel events (model page view → first playground session → get-code copy →
+key created → first API session → first top-up → dedicated deployed). **R6/R7** sample
+conversations and stock replay prompts. **R8** B7 Stripe test mode before launch.
+
 ## 10. Open questions
 
 1. Free playground credit amount, and per-user abuse limits.
