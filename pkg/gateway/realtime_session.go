@@ -43,7 +43,24 @@ type realtimeSession struct {
 	first    sync.Once
 	sequence atomic.Int64
 	sends    sync.WaitGroup
+	// controls carries control POSTs; stop cancels it after a short grace so a dead control
+	// endpoint never holds the release (and the charge boundary).
+	controls     context.Context
+	stopControls context.CancelFunc
+
+	// Written by run, read by settle after stop has joined run.
+	billableFrom  time.Time
+	startRecorded bool
 }
+
+const (
+	// controlGrace is how long stop lets in-flight control messages (the ending notice) finish.
+	controlGrace = 250 * time.Millisecond
+	// strictAccrualFailures is how many accrual failures in a row end a strict-regime session:
+	// its prepaid hold can no longer be checked, so it fails closed (paying sessions continue,
+	// bounded by max_duration and charged at settle).
+	strictAccrualFailures = 3
+)
 
 // upstreamHeaders are the claims and control token for the upstream dial (§9.1).
 func (s *realtimeSession) upstreamHeaders() http.Header {
@@ -61,6 +78,7 @@ func (s *realtimeSession) begin(ctx context.Context, lease appcontrol.Lease) *re
 	s.done = make(chan struct{})
 	run, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.cancel = cancel
+	s.controls, s.stopControls = context.WithCancel(context.WithoutCancel(ctx))
 	s.rp.track(s)
 	go s.run(run)
 	return &relayHooks{onFrame: s.frame, end: s.end, clientIdle: s.clientIdle, adapterReasons: true}
@@ -73,7 +91,15 @@ func (s *realtimeSession) stop() {
 	}
 	s.cancel()
 	<-s.done
-	s.sends.Wait()
+	sent := make(chan struct{})
+	go func() { s.sends.Wait(); close(sent) }()
+	select {
+	case <-sent:
+	case <-time.After(controlGrace):
+		s.stopControls()
+		<-sent
+	}
+	s.stopControls()
 	s.rp.untrack(s)
 }
 
@@ -132,7 +158,7 @@ func (s *realtimeSession) control(kind realtime.ControlType, reason string, left
 	s.sends.Add(1)
 	go func() {
 		defer s.sends.Done()
-		s.rp.proxy.sendControl(context.Background(), s.lease, s.controlToken, msg, max(left, controlMaxWindow))
+		s.rp.proxy.sendControl(s.controls, s.lease, s.controlToken, msg, max(left, controlMaxWindow))
 	}()
 }
 
@@ -180,8 +206,7 @@ func (s *realtimeSession) run(ctx context.Context) {
 			accrual.Stop()
 		}
 	}()
-	var billableFrom time.Time
-	lowSent, cutAt := false, time.Time{}
+	lowSent, cutAt, failures := false, time.Time{}, 0
 	decide := func(account realtime.Account) {
 		d := realtime.DecideCredit(realtime.CreditState{Account: account, PriceMicrosPerMinute: s.resolution.PriceMicrosPerMinute, MaxSpendMicros: s.maxSpend}, cfg.AccrualInterval)
 		switch {
@@ -223,29 +248,33 @@ func (s *realtimeSession) run(ctx context.Context) {
 				idle.Reset(s.idle)
 			}
 		case at := <-s.upstream:
-			if !s.metered || !billableFrom.IsZero() {
+			if !s.metered || !s.billableFrom.IsZero() {
 				continue
 			}
-			billableFrom = at
-			call, done := context.WithTimeout(ctx, cfg.BillingTimeout)
-			err := s.rp.cfg.Billing.Start(call, s.lease.SessionID, at)
-			done()
-			if err != nil {
-				cfg.Logger.Error("realtime billing start not recorded", "session", s.lease.SessionID, "error", err)
-			}
+			s.billableFrom = at
+			s.recordStart(ctx)
 			decide(s.admission)
 			accrual = time.NewTicker(cfg.AccrualInterval)
 			accrualC = accrual.C
 		case <-accrualC:
-			cum := int64(time.Since(billableFrom) / time.Second)
+			// Start is idempotent (first value wins): retried until the ledger has it.
+			s.recordStart(ctx)
+			cum := int64(time.Since(s.billableFrom) / time.Second)
 			call, done := context.WithTimeout(ctx, cfg.BillingTimeout)
 			account, err := s.rp.cfg.Billing.Accrue(call, s.lease.SessionID, cum)
 			done()
 			if err != nil {
 				// The last decision stands; the next tick charges the whole difference.
-				cfg.Logger.Warn("realtime accrual failed", "session", s.lease.SessionID, "cum_seconds", cum, "error", err)
+				failures++
+				cfg.Logger.Warn("realtime accrual failed", "session", s.lease.SessionID, "cum_seconds", cum, "failures", failures, "error", err)
+				if failures >= strictAccrualFailures && s.admission.Regime == realtime.RegimeStrict && cutAt.IsZero() {
+					left := min(cfg.AccrualInterval, time.Until(maxEnd))
+					cut, cutAt = time.NewTimer(left), time.Now().Add(left)
+					s.control(realtime.ControlGoingAway, realtime.ReasonInsufficientCredit, left)
+				}
 				continue
 			}
+			failures = 0
 			decide(account)
 		case <-timerC(firstEvent):
 			end(realtime.ReasonUnjoined)
@@ -274,11 +303,27 @@ func (s *realtimeSession) run(ctx context.Context) {
 	}
 }
 
+// recordStart records billable_from with the ledger until it succeeds once.
+func (s *realtimeSession) recordStart(ctx context.Context) {
+	if s.startRecorded || s.billableFrom.IsZero() {
+		return
+	}
+	call, done := context.WithTimeout(ctx, s.rp.cfg.BillingTimeout)
+	defer done()
+	if err := s.rp.cfg.Billing.Start(call, s.lease.SessionID, s.billableFrom); err != nil {
+		s.rp.cfg.Logger.Error("realtime billing start not recorded; retrying", "session", s.lease.SessionID, "error", err)
+		return
+	}
+	s.startRecorded = true
+}
+
 // settle makes the final charge after the release is recorded. Safe on nil.
 func (s *realtimeSession) settle(ctx context.Context) {
 	if s == nil || !s.admitted {
 		return
 	}
+	// A start the ledger never recorded would leave the session uncharged.
+	s.recordStart(ctx)
 	if _, err := s.rp.cfg.Billing.Settle(ctx, s.lease.SessionID); err != nil {
 		// The directory's session-end path settles from the same record (ADR-151 §11.5).
 		s.rp.cfg.Logger.Error("realtime settlement deferred to the directory", "session", s.lease.SessionID, "error", err)

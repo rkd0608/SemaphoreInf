@@ -54,8 +54,3 @@ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='app_session_grants_rea
 END IF;
 END;
 $$;
-
--- Revoking a key revokes its unused grants through admission's key check; this index serves
--- the revoke route, which finds a grant by its minting key.
-CREATE INDEX IF NOT EXISTS app_session_grants_issuer_key_idx
-    ON app_session_grants (issuer_key_id) WHERE issuer_key_id IS NOT NULL AND session_id IS NULL;

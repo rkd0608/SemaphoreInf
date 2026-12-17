@@ -104,12 +104,12 @@ func (rp *RealtimeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rp.serveCalls(w, r)
 	case "/v1/realtime/client_secrets", "/v1/realtime/client_secrets/revoke":
 		if rp.cfg.Grants == nil {
-			writeRealtimeError(w, errRealtimeNotFound)
+			rp.writeError(w, errRealtimeNotFound)
 			return
 		}
 		rp.serveClientSecrets(w, r)
 	default:
-		writeRealtimeError(w, errRealtimeNotFound)
+		rp.writeError(w, errRealtimeNotFound)
 	}
 }
 
@@ -157,6 +157,16 @@ var (
 
 // writeRealtimeError answers with OpenAI's error shape (ADR-151 §7.1).
 func writeRealtimeError(w http.ResponseWriter, err error) { realtime.WriteHTTPError(w, err) }
+
+// writeError answers with OpenAI's error shape and logs the cause of an internal failure,
+// whose text the client never sees. Credentials are never in err.
+func (rp *RealtimeProxy) writeError(w http.ResponseWriter, err error) {
+	var typed *realtime.Error
+	if !errors.As(err, &typed) {
+		rp.cfg.Logger.Error("realtime request failed", "error", err)
+	}
+	writeRealtimeError(w, err)
+}
 
 // realtimeAdmissionError maps an app admission refusal to ADR-151's codes. Owner-side held
 // caps (app_org_session_limits) are the payer's concurrency limit only when the payer is the
@@ -414,20 +424,40 @@ func (rp *RealtimeProxy) newSession(ctx context.Context, lease *appcontrol.Lease
 	defer done()
 	account, err := rp.cfg.Billing.Admit(call, admission)
 	if err != nil {
+		var refusal *realtime.Error
+		if !errors.As(err, &refusal) {
+			// A timeout or reset may follow a committed admission: settle after the release
+			// (every SessionBilling call is idempotent) so no hold or live count is left.
+			s.admitted = true
+			return s, fmt.Errorf("realtime billing admission: %w", err)
+		}
 		return nil, err
 	}
 	s.admitted, s.admission = true, account
 	return s, nil
 }
 
-// releaseRefused releases an admitted lease that never reached the app.
-func (rp *RealtimeProxy) releaseRefused(lease appcontrol.Lease) {
+// refuseAdmitted releases a lease refused after admission and settles any billing admission
+// that may have been recorded.
+func (rp *RealtimeProxy) refuseAdmitted(lease appcontrol.Lease, s *realtimeSession) {
+	if rp.releaseRefused(lease) && s != nil {
+		cleanup, done := context.WithTimeout(context.Background(), rp.cfg.BillingTimeout)
+		defer done()
+		s.settle(cleanup)
+	}
+}
+
+// releaseRefused releases an admitted lease that never reached the app and reports whether the
+// release was confirmed.
+func (rp *RealtimeProxy) releaseRefused(lease appcontrol.Lease) bool {
 	cleanup, done := context.WithTimeout(context.Background(), rp.proxy.cfg.CleanupTimeout)
 	defer done()
 	if err := rp.proxy.cfg.Authority.Release(cleanup, lease, "handshake_failed", false); err != nil {
 		rp.proxy.cfg.Metrics.unconfirmedRelease()
 		rp.cfg.Logger.Error("realtime session release unconfirmed", "session", lease.SessionID, "error", err)
+		return false
 	}
+	return true
 }
 
 // admissionContext bounds the capacity wait as the app routes do (ADR-090), and marks the
@@ -435,7 +465,7 @@ func (rp *RealtimeProxy) releaseRefused(lease appcontrol.Lease) {
 func (rp *RealtimeProxy) admissionContext(ctx context.Context, maxWait time.Duration) (context.Context, context.CancelFunc) {
 	waiting := realtime.WithGrantRedemption(ctx)
 	if maxWait > 0 {
-		waiting = appcontrol.WithMaxWait(ctx, maxWait)
+		waiting = appcontrol.WithMaxWait(waiting, maxWait)
 	}
 	if rp.proxy.cfg.AdmissionTimeout > 0 {
 		return context.WithTimeout(waiting, rp.proxy.cfg.AdmissionTimeout)
@@ -447,7 +477,7 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 	p := rp.proxy
 	done, closed := p.enter()
 	if closed != "" {
-		writeRealtimeError(w, realtime.ErrOverloaded.With(closed, ""))
+		rp.writeError(w, realtime.ErrOverloaded.With(closed, ""))
 		return
 	}
 	defer done()
@@ -457,7 +487,7 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 	defer stop()
 	upgrade, offered, err := realtimeRequest(r)
 	if err != nil {
-		writeRealtimeError(w, err)
+		rp.writeError(w, err)
 		return
 	}
 	handshake, refused := parseAppHandshake(upgrade, p.allowed)
@@ -467,11 +497,11 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 		if refused.status == http.StatusUnauthorized {
 			code = realtime.ErrInvalidAPIKey.Code
 		}
-		writeRealtimeError(w, &realtime.Error{Status: refused.status, Code: code, Message: refused.reason})
+		rp.writeError(w, &realtime.Error{Status: refused.status, Code: code, Message: refused.reason})
 		return
 	}
 	if handshake.ticket != "" {
-		writeRealtimeError(w, realtime.ErrInvalidGrant)
+		rp.writeError(w, realtime.ErrInvalidGrant)
 		return
 	}
 	if offered != "" {
@@ -485,12 +515,12 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 	// The model is read from the client's own query; upgrade no longer carries it.
 	caller, ref, terms, err := rp.realtimeCaller(ctx, r, handshake.key, handshake.grant)
 	if err != nil {
-		writeRealtimeError(w, err)
+		rp.writeError(w, err)
 		return
 	}
 	res, err := rp.resolve(ctx, ref, caller, terms)
 	if err != nil {
-		writeRealtimeError(w, err)
+		rp.writeError(w, err)
 		return
 	}
 	waiting, stopWaiting := rp.admissionContext(ctx, handshake.maxWait)
@@ -511,13 +541,13 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 	p.cfg.Metrics.admitted(transportWebSocket, err, requested)
 	if err != nil {
 		p.logAdmissionRefusal(res.App, transportWebSocket, requested, err)
-		writeRealtimeError(w, realtimeAdmissionError(err, res.Metered))
+		rp.writeError(w, realtimeAdmissionError(err, res.Metered))
 		return
 	}
 	session, err := rp.newSession(ctx, &lease, res, caller, terms, realtime.TransportWebSocket)
 	if err != nil {
-		rp.releaseRefused(lease)
-		writeRealtimeError(w, err)
+		rp.refuseAdmitted(lease, session)
+		rp.writeError(w, err)
 		return
 	}
 	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)

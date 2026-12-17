@@ -84,19 +84,19 @@ type clientSecretResponse struct {
 func (rp *RealtimeProxy) serveClientSecrets(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		writeRealtimeError(w, &realtime.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "use POST"})
+		rp.writeError(w, &realtime.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "use POST"})
 		return
 	}
 	key, refusal := bearerCredential(r.Header.Values("Authorization"))
 	if refusal != nil || key == "" || validGrantToken(key) {
 		// A grant is never a minting credential (§4.4).
-		writeRealtimeError(w, realtime.ErrInvalidAPIKey)
+		rp.writeError(w, realtime.ErrInvalidAPIKey)
 		return
 	}
 	ctx := r.Context()
 	minter, err := rp.cfg.Grants.Minter(ctx, key)
 	if err != nil {
-		writeRealtimeError(w, credentialError(err, realtime.ErrInvalidAPIKey))
+		rp.writeError(w, credentialError(err, realtime.ErrInvalidAPIKey))
 		return
 	}
 	if r.URL.Path == "/v1/realtime/client_secrets/revoke" {
@@ -105,13 +105,13 @@ func (rp *RealtimeProxy) serveClientSecrets(w http.ResponseWriter, r *http.Reque
 	}
 	var req clientSecretRequest
 	if err := decodeStrict(w, r, &req); err != nil {
-		writeRealtimeError(w, err)
+		rp.writeError(w, err)
 		return
 	}
 	resp, err := rp.mintClientSecret(ctx, key, minter, req)
 	if err != nil {
 		rp.cfg.Logger.Info("realtime client secret refused", "org", minter.OrgID, "error", err)
-		writeRealtimeError(w, err)
+		rp.writeError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -125,15 +125,15 @@ func (rp *RealtimeProxy) revokeClientSecret(w http.ResponseWriter, r *http.Reque
 		Value string `json:"value"`
 	}
 	if err := decodeStrict(w, r, &body); err != nil {
-		writeRealtimeError(w, err)
+		rp.writeError(w, err)
 		return
 	}
 	if body.Value == "" {
-		writeRealtimeError(w, realtime.ErrInvalidValue.With("value is required", "value"))
+		rp.writeError(w, realtime.ErrInvalidValue.With("value is required", "value"))
 		return
 	}
 	if err := rp.cfg.Grants.Revoke(r.Context(), key, body.Value); err != nil {
-		writeRealtimeError(w, credentialError(err, realtime.ErrInvalidAPIKey))
+		rp.writeError(w, credentialError(err, realtime.ErrInvalidAPIKey))
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

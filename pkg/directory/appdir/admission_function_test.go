@@ -19,7 +19,7 @@ import (
 func functionFixture(t *testing.T) *webrtcFixture {
 	t.Helper()
 	f := newWebRTCFixture(t, t.Context(), "websocket", nil)
-	if err := f.s.Migrate(t.Context(), "../../../infra/migrations/0097_function_admission.sql"); err != nil {
+	if err := f.s.Migrate(t.Context(), "../../../infra/migrations/0097_function_admission.sql", "../../../infra/migrations/0108_realtime_grants.sql", "../../../infra/migrations/0109_admit_v2_realtime_grants.sql"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.s.SetAdmissionMode("function"); err != nil {
@@ -97,7 +97,7 @@ func TestPgFunctionAdmissionRoundTripsAndIdempotentClaim(t *testing.T) {
 	if count != 2 || held != 3 {
 		t.Fatal("duplicate or missing hold", count, held)
 	}
-	if err := f.s.Migrate(ctx, "../../../infra/migrations/0097_function_admission.sql"); err != nil {
+	if err := f.s.Migrate(ctx, "../../../infra/migrations/0097_function_admission.sql", "../../../infra/migrations/0108_realtime_grants.sql", "../../../infra/migrations/0109_admit_v2_realtime_grants.sql"); err != nil {
 		t.Fatal("migration not replayable", err)
 	}
 }
@@ -293,7 +293,7 @@ func TestPgFunctionAdmissionFairnessAndRevocation(t *testing.T) {
 func TestPgFunctionAdmissionInjectedLatencyComparison(t *testing.T) {
 	f := newHarnessFixture(t, t.Context(), 1, 256)
 	ctx := t.Context()
-	if err := f.admin.Migrate(ctx, "../../../infra/migrations/0097_function_admission.sql"); err != nil {
+	if err := f.admin.Migrate(ctx, "../../../infra/migrations/0097_function_admission.sql", "../../../infra/migrations/0108_realtime_grants.sql", "../../../infra/migrations/0109_admit_v2_realtime_grants.sql"); err != nil {
 		t.Fatal(err)
 	}
 	proxy := newDelayProxy(t, f.pgTarget(), 650*time.Microsecond)

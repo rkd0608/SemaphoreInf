@@ -200,7 +200,7 @@ func testPgLostGrantCommit(t *testing.T, scenario string) {
 	s := newOrgRolloutTestStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if err := s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0023_app_session_duration_policy.sql"); err != nil {
+	if err := s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0108_realtime_grants.sql", "../../../infra/migrations/0023_app_session_duration_policy.sql"); err != nil {
 		t.Fatal(err)
 	}
 	owner, _, err := s.IssueLocalIdentity(ctx, "grant-commit", "grant-commit@example.test")

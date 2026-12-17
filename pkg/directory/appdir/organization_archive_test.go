@@ -11,7 +11,7 @@ import (
 func TestPgOrganizationArchiveWaitsForConfirmedCleanup(t *testing.T) {
 	s := newOrgRolloutTestStore(t)
 	ctx := t.Context()
-	if err := s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0023_app_session_duration_policy.sql", "../../../infra/migrations/0020_app_invitation_lifecycle.sql"); err != nil {
+	if err := s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0108_realtime_grants.sql", "../../../infra/migrations/0023_app_session_duration_policy.sql", "../../../infra/migrations/0020_app_invitation_lifecycle.sql"); err != nil {
 		t.Fatal(err)
 	}
 	owner, _, err := s.IssueLocalIdentity(ctx, "archive-owner", "archive-owner@example.test")

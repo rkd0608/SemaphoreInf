@@ -33,21 +33,21 @@ func (rp *RealtimeProxy) serveCalls(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST, OPTIONS")
-		writeRealtimeError(w, &realtime.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "use POST"})
+		rp.writeError(w, &realtime.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "use POST"})
 		return
 	}
 	if p.cfg.WebRTC == nil {
-		writeRealtimeError(w, errRealtimeNotFound)
+		rp.writeError(w, errRealtimeNotFound)
 		return
 	}
 	done, closed := p.enter()
 	if closed != "" {
-		writeRealtimeError(w, realtime.ErrOverloaded.With(closed, ""))
+		rp.writeError(w, realtime.ErrOverloaded.With(closed, ""))
 		return
 	}
 	defer done()
 	if refused := validateOrigin(r, p.allowed, false); refused != nil {
-		writeRealtimeError(w, &realtime.Error{Status: refused.status, Code: "origin_not_allowed", Message: refused.reason})
+		rp.writeError(w, &realtime.Error{Status: refused.status, Code: "origin_not_allowed", Message: refused.reason})
 		return
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
@@ -56,33 +56,33 @@ func (rp *RealtimeProxy) serveCalls(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Vary", "Origin")
 	}
 	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/sdp" {
-		writeRealtimeError(w, realtime.ErrInvalidValue.With("the body must be an application/sdp offer", "body"))
+		rp.writeError(w, realtime.ErrInvalidValue.With("the body must be an application/sdp offer", "body"))
 		return
 	}
 	grant, refused := bearerCredential(r.Header.Values("Authorization"))
 	if refused != nil || !validGrantToken(grant) {
-		writeRealtimeError(w, realtime.ErrInvalidGrant.With("a client secret (sg_...) is required as the bearer credential", ""))
+		rp.writeError(w, realtime.ErrInvalidGrant.With("a client secret (sg_...) is required as the bearer credential", ""))
 		return
 	}
 	offer, err := io.ReadAll(io.LimitReader(r.Body, maxSDPBytes+1))
 	if err != nil || len(offer) == 0 || len(offer) > maxSDPBytes {
-		writeRealtimeError(w, realtime.ErrInvalidValue.With("the SDP offer must be 1 byte to 64 KiB", "body"))
+		rp.writeError(w, realtime.ErrInvalidValue.With("the SDP offer must be 1 byte to 64 KiB", "body"))
 		return
 	}
 	maxWait, waitRefused := clientMaxWait(r)
 	if waitRefused != nil {
-		writeRealtimeError(w, realtime.ErrInvalidValue.With(waitRefused.reason, maxWaitQuery))
+		rp.writeError(w, realtime.ErrInvalidValue.With(waitRefused.reason, maxWaitQuery))
 		return
 	}
 	ctx := r.Context()
 	caller, ref, terms, err := rp.realtimeCaller(ctx, r, "", grant)
 	if err != nil {
-		writeRealtimeError(w, err)
+		rp.writeError(w, err)
 		return
 	}
 	res, err := rp.resolve(ctx, ref, caller, terms)
 	if err != nil {
-		writeRealtimeError(w, err)
+		rp.writeError(w, err)
 		return
 	}
 	waiting, stopWaiting := rp.admissionContext(ctx, maxWait)
@@ -92,13 +92,13 @@ func (rp *RealtimeProxy) serveCalls(w http.ResponseWriter, r *http.Request) {
 	p.cfg.Metrics.admitted(transportWebRTCCreate, err, requested)
 	if err != nil {
 		p.logAdmissionRefusal(res.App, transportWebRTCCreate, requested, err)
-		writeRealtimeError(w, realtimeAdmissionError(err, res.Metered))
+		rp.writeError(w, realtimeAdmissionError(err, res.Metered))
 		return
 	}
 	session, err := rp.newSession(ctx, &lease, res, caller, terms, realtime.TransportWebRTC)
 	if err != nil {
-		rp.releaseRefused(lease)
-		writeRealtimeError(w, err)
+		rp.refuseAdmitted(lease, session)
+		rp.writeError(w, err)
 		return
 	}
 	rp.runCall(ctx, w, lease, session, offer, requested)
@@ -144,20 +144,20 @@ func (rp *RealtimeProxy) runCall(ctx context.Context, w http.ResponseWriter, lea
 	handshake := appHandshake{upstreamHeaders: s.upstreamHeaders()}
 	upstream, _, failure := p.dialUpstream(admit, signaling, handshake, lease, &touched, setup)
 	if failure != nil {
-		writeRealtimeError(w, &realtime.Error{Status: failure.status, Code: "upstream_unavailable", Message: failure.message, RetryAfter: time.Second})
+		rp.writeError(w, &realtime.Error{Status: failure.status, Code: "upstream_unavailable", Message: failure.message, RetryAfter: time.Second})
 		return
 	}
 	upstream.SetReadLimit(maxSDPBytes)
 	if err := p.cfg.Authority.Connected(admit, lease); err != nil {
 		_ = upstream.Close(websocket.StatusInternalError, "session authority unavailable")
-		writeRealtimeError(w, errRealtimeUnavailable)
+		rp.writeError(w, errRealtimeUnavailable)
 		return
 	}
 	answer, err := exchangeOffer(admit, upstream, offer)
 	if err != nil {
 		reason = "upstream_disconnected"
 		_ = upstream.CloseNow()
-		writeRealtimeError(w, &realtime.Error{Status: http.StatusBadGateway, Code: "upstream_unavailable", Message: "the model did not answer the offer"})
+		rp.writeError(w, &realtime.Error{Status: http.StatusBadGateway, Code: "upstream_unavailable", Message: "the model did not answer the offer"})
 		return
 	}
 	upstream.SetReadLimit(p.cfg.MaxMessageBytes)
@@ -166,7 +166,7 @@ func (rp *RealtimeProxy) runCall(ctx context.Context, w http.ResponseWriter, lea
 	if stop != "" {
 		reason = "gateway_shutdown"
 		_ = upstream.Close(websocket.StatusGoingAway, reason)
-		writeRealtimeError(w, realtime.ErrOverloaded.With(stop, ""))
+		rp.writeError(w, realtime.ErrOverloaded.With(stop, ""))
 		return
 	}
 	background = true

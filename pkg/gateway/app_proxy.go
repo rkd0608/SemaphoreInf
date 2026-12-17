@@ -429,6 +429,11 @@ func (p *AppProxy) serveAdmitted(ctx, admit context.Context, w http.ResponseWrit
 		next, moved := p.reroute(ctx, admit, route, lease, failure, rerouted)
 		if !moved {
 			p.cfg.Metrics.setupFailed(failure.stage)
+			if rt != nil {
+				// /v1/realtime answers every refusal in OpenAI's error shape (ADR-151 §7.1).
+				writeRealtimeError(w, &realtime.Error{Status: failure.status, Code: "server_error", Message: failure.message, RetryAfter: time.Second})
+				return
+			}
 			http.Error(w, failure.message, failure.status)
 			return
 		}

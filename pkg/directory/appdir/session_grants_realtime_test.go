@@ -3,6 +3,7 @@ package appdir
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -295,5 +296,44 @@ func TestPgRealtimeGrantsSurviveMigrationRerun(t *testing.T) {
 	// The scope check that ends up in force is 0108's: realtime:mint stands alone.
 	if _, err := f.s.IssueOrgServiceKey(ctx, f.owner, f.org, "mixed", []string{OrgRealtimeMint, OrgReadApps}, 600); err == nil {
 		t.Fatal("realtime:mint was accepted with another scope")
+	}
+}
+
+// A client secret minted by an app-bound sessions:mint key (issuer_id set) never redeems on a
+// native route, revoked or not, including the warm function-admission path that skips the Go
+// grant resolution.
+func TestPgRealtimeGrantFromBoundKeyNeverRedeemsNatively(t *testing.T) {
+	for _, function := range []bool{false, true} {
+		t.Run(fmt.Sprint("function=", function), func(t *testing.T) {
+			f := newRealtimeGrantFixture(t, function)
+			ctx := t.Context()
+			// Warm the gateway's serving cache with an ordinary admission.
+			if _, err := f.a.AcquireGrant(ctx, f.grant(t, ctx), f.app); err != nil {
+				t.Fatal(err)
+			}
+			secret, err := f.s.IssueRealtimeGrant(ctx, f.issuer, f.request())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.a.AcquireGrant(ctx, secret.Token, f.app); !errors.Is(err, appcontrol.ErrSessionGrant) {
+				t.Fatalf("native redemption of a bound-key secret: err = %v", err)
+			}
+			revoked, err := f.s.IssueRealtimeGrant(ctx, f.issuer, f.request())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.RevokeRealtimeGrant(ctx, f.issuer, revoked.Token); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.a.AcquireGrant(ctx, revoked.Token, f.app); !errors.Is(err, appcontrol.ErrSessionGrant) {
+				t.Fatalf("native redemption of a revoked secret: err = %v", err)
+			}
+			if _, err := f.a.AcquireGrant(realtime.WithGrantRedemption(ctx), revoked.Token, f.app); !errors.Is(err, appcontrol.ErrSessionGrant) {
+				t.Fatalf("realtime redemption of a revoked secret: err = %v", err)
+			}
+			if _, err := f.a.AcquireGrant(realtime.WithGrantRedemption(ctx), secret.Token, f.app); err != nil {
+				t.Fatalf("realtime redemption of a bound-key secret: %v", err)
+			}
+		})
 	}
 }

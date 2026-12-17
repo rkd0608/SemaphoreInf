@@ -44,7 +44,7 @@ func newTestStore(t *testing.T) *Store {
 	if mode := os.Getenv("SEMA_TEST_ADMISSION_MODE"); mode != "" {
 		// Both profiles install identical prerequisites; the selector is test-only.
 		const migration = "../../../infra/migrations/"
-		if err := store.Migrate(ctx, migration+"0010_app_organizations.sql", migration+"0011_app_deployment_revisions.sql", migration+"0017_app_session_grants.sql", migration+"0023_app_session_duration_policy.sql", migration+"0042_org_queue_limits.sql", migration+"0097_function_admission.sql"); err != nil {
+		if err := store.Migrate(ctx, migration+"0010_app_organizations.sql", migration+"0011_app_deployment_revisions.sql", migration+"0017_app_session_grants.sql", migration+"0108_realtime_grants.sql", migration+"0023_app_session_duration_policy.sql", migration+"0042_org_queue_limits.sql", migration+"0097_function_admission.sql", migration+"0108_realtime_grants.sql", migration+"0109_admit_v2_realtime_grants.sql"); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.SetAdmissionMode(mode); err != nil {

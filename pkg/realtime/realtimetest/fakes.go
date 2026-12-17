@@ -7,7 +7,9 @@ package realtimetest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -137,8 +139,27 @@ type Billing struct {
 	Entries []Entry
 	// FloorMicros is the paying floor; 0 means −25_000_000.
 	FloorMicros int64
-	// Fail, when set, is returned by every method (an unavailable ledger).
+	// Fail, when set, is returned by every method (an unavailable ledger). Set it with
+	// SetFail once sessions are running.
 	Fail error
+	// FailStarts fails that many Start calls before recording one.
+	FailStarts int
+	// SettleCalls records every session Settle was called for, failed or not.
+	SettleCalls []string
+}
+
+// SetFail makes every method return err (nil restores the ledger).
+func (b *Billing) SetFail(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.Fail = err
+}
+
+// Settled reports whether Settle was called for id.
+func (b *Billing) Settled(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Contains(b.SettleCalls, id)
 }
 
 // Entry is one ledger charge.
@@ -226,6 +247,10 @@ func (b *Billing) Start(_ context.Context, id string, at time.Time) error {
 	if b.Fail != nil {
 		return b.Fail
 	}
+	if b.FailStarts > 0 {
+		b.FailStarts--
+		return errors.New("realtimetest: start failed")
+	}
 	s, ok := b.sessions[id]
 	if !ok {
 		return fmt.Errorf("realtimetest: unknown session %s", id)
@@ -283,6 +308,9 @@ func (b *Billing) Ended(id string, endedAt time.Time, reason string) {
 
 // Settle implements realtime.SessionBilling.
 func (b *Billing) Settle(_ context.Context, id string) (realtime.Account, error) {
+	b.mu.Lock()
+	b.SettleCalls = append(b.SettleCalls, id)
+	b.mu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.Fail != nil {
