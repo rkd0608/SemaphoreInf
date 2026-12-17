@@ -443,7 +443,7 @@ SELECT payer_org_id, hold_micros, charged_micros FROM app_session_billing WHERE 
 		return out, err
 	}
 	out.Regime, out.BalanceMicros = p.regime, p.balance
-	out.BurnMicrosPerMinute = burn.sessionsPerMinute
+	out.BurnMicrosPerMinute = burn.total()
 	out.FloorMicros = CreditFloor(p.regime, burn.total(), p.creditLimit)
 	return out, nil
 }
