@@ -53,6 +53,8 @@ type AppAllocationRuntime struct {
 	RevisionID         string     `json:"revision_id"`
 	Phase              string     `json:"phase"`
 	ReleaseRequestedAt *time.Time `json:"release_requested_at,omitempty"`
+	// Weights is the worker's weight download while it starts, until the weights are verified.
+	Weights *WeightProgress `json:"weights,omitempty"`
 }
 
 const appRuntimeInstanceLimit = 50
@@ -148,7 +150,8 @@ SELECT a.allocation_id,a.org_revision_id,
        WHEN a.state IN ('intent','unknown') THEN 'booting'
        WHEN retiring THEN 'draining'
        ELSE a.state END,
-  a.release_requested_at,count(*) FILTER (WHERE a.state='terminating') OVER ()
+  a.release_requested_at,count(*) FILTER (WHERE a.state='terminating') OVER (),
+  a.weights_downloaded_bytes,a.weights_total_bytes,a.weights_progress_at
 FROM app_allocations a
 JOIN app_org_revision_state s ON s.org_id=a.org_id AND s.app=a.app
 JOIN app_registry g ON g.tenant_id=s.org_id AND g.app=s.app
@@ -164,7 +167,13 @@ ORDER BY (a.state='terminating') DESC, a.updated_at DESC,a.allocation_id LIMIT $
 	}
 	status.Allocations, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (AppAllocationRuntime, error) {
 		var a AppAllocationRuntime
-		err := row.Scan(&a.AllocationID, &a.RevisionID, &a.Phase, &a.ReleaseRequestedAt, &status.CleanupPendingAllocations)
+		var downloaded, total *int64
+		var at *time.Time
+		err := row.Scan(&a.AllocationID, &a.RevisionID, &a.Phase, &a.ReleaseRequestedAt, &status.CleanupPendingAllocations,
+			&downloaded, &total, &at)
+		if err == nil && downloaded != nil && total != nil && at != nil {
+			a.Weights = &WeightProgress{DownloadedBytes: *downloaded, TotalBytes: *total, UpdatedAt: *at}
+		}
 		return a, err
 	})
 	if len(status.Allocations) > appRuntimeInstanceLimit {

@@ -347,7 +347,7 @@ func objectURL(raw string) (*url.URL, error) {
 func downloadFile(ctx context.Context, client *http.Client, payload string, file appspec.ArtifactFile, grant ObjectGrant) error {
 	return writePreparedFile(payload, file, func(out io.Writer) error {
 		hash := sha256.New()
-		output := io.MultiWriter(out, hash)
+		output := progressWriter(ctx, io.MultiWriter(out, hash))
 		if len(grant.Parts) == 0 {
 			if err := downloadObject(ctx, client, grant, file.Size, output); err != nil {
 				return err

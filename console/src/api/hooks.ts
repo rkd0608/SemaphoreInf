@@ -69,6 +69,10 @@ export const useApps = (org: string) =>
 export const useApp = (org: string, app: string) =>
   useQuery({ queryKey: ["app", org, app], ...live, queryFn: ({ signal }) => client.get(appBase(org, app), s.appDetail, signal) });
 
+// The runtime view is only fetched while the app is starting, where it explains the wait.
+export const useAppRuntime = (org: string, app: string, enabled: boolean) =>
+  useQuery({ queryKey: ["app-runtime", org, app], ...live, enabled, queryFn: ({ signal }) => client.get(`${appBase(org, app)}?view=runtime`, s.appRuntime, signal) });
+
 export const useDeployments = (org: string, app: string) =>
   useQuery({
     queryKey: ["deployments", org, app],

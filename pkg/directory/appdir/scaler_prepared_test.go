@@ -220,7 +220,7 @@ func newPreparedFleetWith(t *testing.T, provider PreparedRevisionProvider, maxRe
 	s := newOrgRolloutTestStore(t)
 	ctx := t.Context()
 	const migrations = "../../../infra/migrations/"
-	if err := s.Migrate(ctx, migrations+"0027_app_artifact_preparation.sql", migrations+"0103_artifact_preparation_attempts.sql", migrations+"0028_app_worker_enrollment.sql",
+	if err := s.Migrate(ctx, migrations+"0027_app_artifact_preparation.sql", migrations+"0103_artifact_preparation_attempts.sql", migrations+"0104_allocation_weight_progress.sql", migrations+"0028_app_worker_enrollment.sql",
 		migrations+"0029_app_worker_readiness.sql", migrations+"0035_replica_timeline.sql", migrations+"0036_allocation_timeline.sql", migrations+"0045_prepared_fleet_order.sql",
 		migrations+"0051_worker_private_route.sql", migrations+"0063_worker_route_reach.sql", migrations+"0053_placement_blocks.sql",
 		migrations+"0066_worker_replacements.sql", migrations+"0100_replacement_allocation.sql"); err != nil {

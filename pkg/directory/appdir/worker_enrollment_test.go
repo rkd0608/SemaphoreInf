@@ -56,8 +56,31 @@ func TestPgArtifactFreeWorkerVerifiesCurrentEpoch(t *testing.T) {
 	if err != nil || input.ArtifactSHA256 != "" {
 		t.Fatalf("artifact-free input: %+v %v", input, err)
 	}
+	if err := f.s.RecordWorkerWeightProgress(f.ctx, allocation.ID, credential.Token, 1, 10); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("progress before grants: %v", err)
+	}
 	if err := f.s.MarkWorkerArtifactGrantsIssued(f.ctx, allocation.ID, credential.Token); err != nil {
 		t.Fatal(err)
+	}
+	for _, bad := range [][2]int64{{11, 10}, {-1, 10}, {0, 0}} {
+		if err := f.s.RecordWorkerWeightProgress(f.ctx, allocation.ID, credential.Token, bad[0], bad[1]); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("progress %v: %v", bad, err)
+		}
+	}
+	if err := f.s.RecordWorkerWeightProgress(f.ctx, allocation.ID, "wrong-token", 1, 10); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("another credential reported progress: %v", err)
+	}
+	for _, n := range []int64{4, 2} { // a late, smaller report never moves progress back
+		if err := f.s.RecordWorkerWeightProgress(f.ctx, allocation.ID, credential.Token, n, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, err := f.s.OrgAppRuntimeStatus(f.ctx, f.key, f.org, spec.Name)
+	if err != nil || status.Runtime == nil || len(status.Runtime.Allocations) != 1 {
+		t.Fatalf("runtime status: %+v %v", status.Runtime, err)
+	}
+	if w := status.Runtime.Allocations[0].Weights; w == nil || w.DownloadedBytes != 4 || w.TotalBytes != 10 {
+		t.Fatalf("weight progress in status: %+v", w)
 	}
 	result := ArtifactPreparationResult{SpecSHA256: input.SpecSHA256}
 	wrong := result
@@ -67,6 +90,9 @@ func TestPgArtifactFreeWorkerVerifiesCurrentEpoch(t *testing.T) {
 	}
 	if err := f.s.RecordWorkerArtifactVerification(f.ctx, allocation.ID, credential.Token, result); err != nil {
 		t.Fatal(err)
+	}
+	if err := f.s.RecordWorkerWeightProgress(f.ctx, allocation.ID, credential.Token, 5, 10); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("progress after verification: %v", err)
 	}
 	if err := claim(); err != nil {
 		t.Fatal(err)

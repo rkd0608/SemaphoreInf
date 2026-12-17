@@ -33,3 +33,32 @@ func TestDeployWaitShowsWeightPreparation(t *testing.T) {
 		t.Fatalf("failed: %q", block)
 	}
 }
+
+func TestDeployWaitShowsEachMachineUntilItsReplicaAppears(t *testing.T) {
+	alloc := func(phase string, weights *appdir.WeightProgress) appdir.AppAllocationRuntime {
+		return appdir.AppAllocationRuntime{AllocationID: "a", RevisionID: "rev_new", Phase: phase, Weights: weights}
+	}
+	cases := []struct {
+		name     string
+		alloc    appdir.AppAllocationRuntime
+		replicas []appdir.AppReplicaRuntime
+		want     []string
+	}{
+		{"booting", alloc("booting", nil), nil, []string{"machine booting"}},
+		{"joining", alloc("running", nil), nil, []string{"machine starting"}},
+		{"downloading", alloc("running", &appdir.WeightProgress{DownloadedBytes: 9_200_000_000, TotalBytes: 17_500_000_000}), nil,
+			[]string{"downloading weights 9.2 of 17.5 GB (52%)"}},
+		{"downloaded", alloc("running", &appdir.WeightProgress{DownloadedBytes: 5, TotalBytes: 5}), nil, []string{"weights downloaded, starting the app"}},
+		{"replica takes over", alloc("running", &appdir.WeightProgress{DownloadedBytes: 5, TotalBytes: 5}),
+			[]appdir.AppReplicaRuntime{{RevisionID: "rev_new", Phase: "starting", StartupPhase: "health"}}, []string{"starting: health"}},
+		{"other revision", appdir.AppAllocationRuntime{RevisionID: "rev_old", Phase: "booting"}, nil, nil},
+	}
+	for _, tc := range cases {
+		var status deployedStatus
+		status.DesiredRevision = "rev_new"
+		status.Runtime = &appdir.OrgAppRuntime{Allocations: []appdir.AppAllocationRuntime{tc.alloc}, Replicas: tc.replicas}
+		if got := deployProgress(status); strings.Join(got, "|") != strings.Join(tc.want, "|") {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

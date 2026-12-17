@@ -172,6 +172,11 @@ func statusFields(m term.Mode, app appdir.OrgApp) []term.Field {
 	if app.SessionPath != "" {
 		fields = append(fields, term.Field{Label: "Endpoint", Value: text(app.SessionPath)})
 	}
+	if app.Runtime != nil {
+		for _, line := range machineProgress(app) {
+			fields = append(fields, term.Field{Label: "Starting", Value: m.Paint(term.ToneAmber, line)})
+		}
+	}
 	if app.Runtime != nil && app.Runtime.PlacementBlocked != nil {
 		b := app.Runtime.PlacementBlocked
 		fields = append(fields, term.Field{Label: "Blocked", Value: m.Paint(term.ToneError, b.Reason) + dim(" · since "+b.Since.Local().Format("15:04"))})

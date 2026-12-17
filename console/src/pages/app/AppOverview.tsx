@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useSessions, useTraffic, useUsage } from "../../api/hooks";
-import { useColdStart } from "../../api/hooks";
+import { useAppRuntime, useColdStart } from "../../api/hooks";
+import { StartupProgress } from "../../components/startup-progress";
 import { ColdStartCard } from "../../components/start-panels";
 import { FirstReplyKpi, SessionsChart } from "../../components/live-panels";
 import { useToast } from "../../components/toast";
@@ -47,6 +48,8 @@ export function AppOverview() {
   const rolling = app.desired_revision_id !== "" && app.desired_revision_id !== app.active_revision_id;
   const mayDeploy = can(org.role, "deploy");
   const phase = app.traffic_phase;
+  const starting = phase === "warming" || rolling;
+  const runtime = useAppRuntime(org.id, app.app, starting);
   const actions: TrafficAction[] = phase === "serving" || phase === "warming" ? ["pause", "suspend"] : phase === "paused" ? ["resume", "suspend"] : phase === "suspended" ? ["resume"] : [];
 
   const run = (action: TrafficAction) =>
@@ -69,6 +72,7 @@ export function AppOverview() {
           <strong>{phase === "draining" ? "Draining sessions." : "Waiting for workers to confirm they stopped."}</strong> The app can be resumed once this finishes.
         </Notice>
       )}
+      {starting && runtime.data?.runtime && <StartupProgress runtime={runtime.data.runtime} revision={app.desired_revision_id || app.active_revision_id} />}
       <div className="grid kpis">
         <Kpi live label="Live sessions" value={formatCount(app.open_sessions)} foot={`Admission ${app.admission_mode}`} />
         <Kpi

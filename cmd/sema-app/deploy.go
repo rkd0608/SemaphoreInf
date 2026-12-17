@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -441,6 +442,7 @@ func deployProgress(status deployedStatus) []string {
 			lines = append(lines, "preparing weights: retrying after "+preparationFailureText(revision.PreparationFailure))
 		}
 	}
+	lines = append(lines, machineProgress(status)...)
 	for _, replica := range status.Runtime.Replicas {
 		if replica.RevisionID != status.DesiredRevision {
 			continue
@@ -457,6 +459,42 @@ func deployProgress(status deployedStatus) []string {
 		}
 	}
 	return lines
+}
+
+// machineProgress says what each machine of the desired revision is doing before its replica
+// appears: booting, joining, or downloading weights.
+func machineProgress(status deployedStatus) []string {
+	replicas := 0
+	for _, r := range status.Runtime.Replicas {
+		if r.RevisionID == status.DesiredRevision {
+			replicas++
+		}
+	}
+	var lines []string
+	for _, a := range status.Runtime.Allocations {
+		if a.RevisionID != status.DesiredRevision {
+			continue
+		}
+		switch w := a.Weights; {
+		case a.Phase == "booting":
+			lines = append(lines, "machine booting")
+		case a.Phase != "running":
+			lines = append(lines, "machine "+strings.ReplaceAll(a.Phase, "_", " "))
+		case w != nil && w.DownloadedBytes < w.TotalBytes:
+			lines = append(lines, fmt.Sprintf("downloading weights %s of %s GB (%d%%)",
+				gigabytes(w.DownloadedBytes), gigabytes(w.TotalBytes), w.DownloadedBytes*100/w.TotalBytes))
+		case replicas > 0:
+		case w != nil:
+			lines = append(lines, "weights downloaded, starting the app")
+		default:
+			lines = append(lines, "machine starting")
+		}
+	}
+	return lines
+}
+
+func gigabytes(bytes int64) string {
+	return strconv.FormatFloat(float64(bytes)/1e9, 'f', 1, 64)
 }
 
 var errDeployBlocked = errors.New("deploy did not go live")

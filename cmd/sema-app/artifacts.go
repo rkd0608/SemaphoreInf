@@ -569,7 +569,14 @@ func (api artifactClient) materialize(ctx context.Context, store *appartifact.Lo
 	}
 	jobCtx, cancel := context.WithDeadline(ctx, expires)
 	defer cancel()
-	digest, report, err := store.PrepareFromObjectsReport(jobCtx, org, spec, grants)
+	downloadCtx, stopProgress := jobCtx, func() {}
+	if resultPath == "/artifacts/verified" {
+		stopProgress = api.reportWeightProgress(jobCtx, spec.Artifacts.Files)
+		downloadCtx = appartifact.WithDownloadProgress(jobCtx, func(n int64) { weightBytes.Add(n) })
+	}
+	digest, report, err := store.PrepareFromObjectsReport(downloadCtx, org, spec, grants)
+	// The last report lands before the verification, which ends the reporting window.
+	stopProgress()
 	if err != nil {
 		return "", err
 	}

@@ -11,7 +11,7 @@ import (
 func TestPgStagedDeploymentLimitAcrossApps(t *testing.T) {
 	s := newOrgRolloutTestStore(t)
 	ctx := t.Context()
-	if err := s.Migrate(ctx, "../../../infra/migrations/0027_app_artifact_preparation.sql", "../../../infra/migrations/0103_artifact_preparation_attempts.sql"); err != nil {
+	if err := s.Migrate(ctx, "../../../infra/migrations/0027_app_artifact_preparation.sql", "../../../infra/migrations/0103_artifact_preparation_attempts.sql", "../../../infra/migrations/0104_allocation_weight_progress.sql"); err != nil {
 		t.Fatal(err)
 	}
 	owner, _, err := s.IssueLocalIdentity(ctx, "staging-owner", "staging-owner@example.test")

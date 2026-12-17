@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -281,11 +282,49 @@ func (c *PreparedWorkerClient) Join(ctx context.Context, kind, id, address strin
 	c.renewAt = ingressRenewAt(env.Data.IngressCertificate, time.Now())
 	c.mu.Unlock()
 	if c.afterJoin != nil {
-		if err := c.afterJoin(ctx, env.Data.Member); err != nil {
-			return appdir.Member{}, fmt.Errorf("prepared worker epoch %d: %w", env.Data.Member.Epoch, err)
+		// Checking or downloading weights can outlast the lease, and the verification it ends
+		// with needs a live epoch, so the lease is renewed while the hook runs.
+		stop := keepLeaseDuring(ctx, agent, member, ttl)
+		err := c.afterJoin(ctx, member)
+		stop()
+		if err != nil {
+			return appdir.Member{}, fmt.Errorf("prepared worker epoch %d: %w", member.Epoch, err)
 		}
 	}
-	return env.Data.Member, nil
+	return member, nil
+}
+
+// leaseRenewer is the one call keepLeaseDuring needs.
+type leaseRenewer interface {
+	Renew(context.Context, appdir.Member) error
+}
+
+// keepLeaseDuring renews m's lease every third of ttl until stop is called. A failed renewal is
+// retried at the next tick; if the lease is lost anyway, the work's verification is refused
+// and the worker rejoins as before.
+func keepLeaseDuring(ctx context.Context, agent leaseRenewer, m appdir.Member, ttl time.Duration) (stop func()) {
+	every := max(ttl/3, 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if err := agent.Renew(ctx, m); err != nil && ctx.Err() == nil {
+					slog.Warn("worker lease renewal during weight preparation failed", "epoch", m.Epoch, "error", err)
+				}
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // Serving confirms that the current epoch has this replica ready at this generation. The

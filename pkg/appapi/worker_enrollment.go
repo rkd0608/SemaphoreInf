@@ -82,6 +82,7 @@ type workerEnrollmentStore interface {
 	WorkerArtifactAccess(context.Context, string, string) (appdir.WorkerArtifactInput, error)
 	MarkWorkerArtifactGrantsIssued(context.Context, string, string) error
 	RecordWorkerArtifactVerification(context.Context, string, string, appdir.ArtifactPreparationResult) error
+	RecordWorkerWeightProgress(context.Context, string, string, int64, int64) error
 	JoinPreparedWorker(context.Context, string, string, string, time.Duration) (appdir.PreparedWorker, error)
 	PreparedWorkerStatus(context.Context, string) (appdir.PreparedWorkerStatus, error)
 }
@@ -342,6 +343,20 @@ func (s *Server) workerEnrollmentRoutes(mux *http.ServeMux, store workerEnrollme
 			err = store.MarkWorkerArtifactGrantsIssued(ctx, input.Allocation, bearer(r))
 		}
 		s.preparationReply(w, http.StatusOK, WorkerArtifactDelivery{WorkerArtifactInput: input, Grants: grants}, err)
+	})
+	// The worker reports how far its weight download has come so status can show it.
+	mux.HandleFunc("POST "+root+"/artifacts/progress", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		var body struct {
+			DownloadedBytes int64 `json:"downloaded_bytes"`
+			TotalBytes      int64 `json:"total_bytes"`
+		}
+		if !decodeOrgBody(r, &body) {
+			reply(w, http.StatusBadRequest, nil, "valid weight download progress required")
+			return
+		}
+		err := store.RecordWorkerWeightProgress(r.Context(), r.PathValue("allocation"), bearer(r), body.DownloadedBytes, body.TotalBytes)
+		s.preparationReply(w, http.StatusOK, nil, err)
 	})
 	mux.HandleFunc("POST "+root+"/artifacts/verified", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
