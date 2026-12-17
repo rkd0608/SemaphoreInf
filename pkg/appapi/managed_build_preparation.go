@@ -19,17 +19,9 @@ func (s *Server) EnableManagedBuildPreparations(directory string, maxBytes int64
 	if s.objects == nil || s.managedDeployments == nil || maxBytes <= 0 || maxBytes > 1<<40 {
 		return errors.New("managed weight preparation requires a hosted artifact store and explicit byte limit")
 	}
-	root, err := filepath.Abs(directory)
+	root, err := privateScratchRoot(directory)
 	if err != nil {
-		return err
-	}
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return errors.New("managed weight preparation requires an existing private scratch directory")
-	}
-	root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return err
 	}
 	if root == s.sourceRoot {
 		return errors.New("managed weights and build source require separate roots")

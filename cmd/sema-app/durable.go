@@ -831,18 +831,20 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 		defer func() { stopImports(); <-importsStopped }()
 	}
 	// Weights for every active or desired revision are prepared here, with no operator step.
+	// A preparer that cannot start must not take the API down with it: it logs and stays off.
 	if root := os.Getenv("SEMA_ARTIFACT_PREPARATION_ROOT"); root != "" {
 		limit, err := strconv.ParseInt(os.Getenv("SEMA_ARTIFACT_PREPARATION_MAX_BYTES"), 10, 64)
+		if err == nil {
+			err = server.EnableArtifactPreparations(root, limit)
+		}
 		if err != nil {
-			return errors.New("SEMA_ARTIFACT_PREPARATION_MAX_BYTES must be a byte count")
+			slog.Error("weight preparation disabled: deployed weights wait for an operator", "error", err.Error())
+		} else {
+			preparationContext, stopPreparation := context.WithCancel(ctx)
+			preparationStopped := make(chan struct{})
+			go func() { defer close(preparationStopped); server.RunArtifactPreparations(preparationContext) }()
+			defer func() { stopPreparation(); <-preparationStopped }()
 		}
-		if err := server.EnableArtifactPreparations(root, limit); err != nil {
-			return err
-		}
-		preparationContext, stopPreparation := context.WithCancel(ctx)
-		preparationStopped := make(chan struct{})
-		go func() { defer close(preparationStopped); server.RunArtifactPreparations(preparationContext) }()
-		defer func() { stopPreparation(); <-preparationStopped }()
 	}
 	// Storage retention is independent of whether public imports are enabled.
 	if os.Getenv("SEMA_ARTIFACT_S3_BUCKET") != "" {

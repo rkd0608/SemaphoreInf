@@ -17,16 +17,9 @@ func (s *Server) EnableArtifactPreparations(directory string, maxBytes int64) er
 	if s.objects == nil || maxBytes <= 0 || maxBytes > 1<<40 {
 		return errors.New("weight preparation requires a hosted artifact store and a byte limit")
 	}
-	root, err := filepath.Abs(directory)
+	root, err := privateScratchRoot(directory)
 	if err != nil {
-		return err
-	}
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return errors.New("weight preparation requires an existing private scratch directory")
-	}
-	if root, err = filepath.EvalSymlinks(root); err != nil {
-		return err
 	}
 	if s.sourceRoot != "" && root == s.sourceRoot {
 		return errors.New("weights and build source require separate roots")
@@ -110,4 +103,21 @@ func (s *Server) prepareOneRevision(ctx context.Context, store autoPreparationSt
 		level = s.log.Error
 	}
 	level("weight preparation failed", "org", p.Organization, "app", p.App, "revision", p.Revision, "reason", reason, "retry", retry, "attempt", p.Attempts+1)
+}
+
+// privateScratchRoot resolves symlinks first, then requires the real directory to be private.
+// systemd's StateDirectory under DynamicUser is a symlink into /var/lib/private.
+func privateScratchRoot(directory string) (string, error) {
+	root, err := filepath.Abs(directory)
+	if err != nil {
+		return "", err
+	}
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("scratch is not a private directory")
+	}
+	return root, nil
 }
