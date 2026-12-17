@@ -1,7 +1,7 @@
 # Plan 39 B8 — Charging dedicated deployments per replica-second (design)
 
-Status — **design only, 2026-12-17**, for Plan 39 R0. Nothing here is built. Building it is R4 and
-waits for the user's answers in §8.
+Status — **design only, 2026-12-17**, for Plan 39 R0; the user answered §8 the same day (§9). Nothing here is built. Building it is R4
+(after the paid-run and prod items it depends on).
 
 ## 1. Problem
 
@@ -119,3 +119,24 @@ Table-driven Go tests on local Postgres, `go test -race`:
 4. **Out of credit.** Suspend at once, or after a grace period (for example 15 minutes) with the
    shortfall owed?
 5. **Postpaid.** Prepaid credit only for now, or invoicing for some customers later?
+
+## 9. Answers (user, 2026-12-17)
+
+1. **Scope: every customer GPU app** is charged per GPU-second, not only dedicated copies of
+   catalog models. Customers running free today need notice before charging starts. Never the
+   Semafore org's own catalog apps (billed per connected second instead).
+2. **Billable start: replica ready → allocation released.** Cold starts and failed starts are ours.
+3. **Price: margin rule, not a fixed markup.**
+   - Dedicated GPU time targets a **50% gross margin** (price ≈ 2× our reviewed cost per GPU-hour)
+     with a **40% floor**.
+   - If 50% would price us above the public range for that GPU (H100 list prices seen
+     2026-12-17 via third-party trackers: Modal ~$3.95, fal $4.50, Together dedicated and Replicate
+     $5.49, Baseten $6.50), compete on our cost and utilisation, never below the 40% floor.
+   - Catalog models on tuned engines target **70%+**; the company aims for **~60%** blended.
+   - Exact prices per GPU type wait for a reviewed provider quote (no reviewed H100 price exists
+     in `infra/provider-catalog`).
+4. **Out of credit: warn, then a 15-minute grace** at zero balance; the shortfall is owed and taken
+   from the next top-up; then suspend (releases the GPUs). §5 changes accordingly: the balance may
+   go negative by at most 15 minutes of the org's GPU burn.
+5. **Prepaid only at launch; invoicing later** for approved companies when one asks. The ledger
+   design leaves room for a per-org credit limit.
