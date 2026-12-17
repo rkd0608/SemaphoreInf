@@ -334,6 +334,13 @@ func (s *Store) chargeSession(ctx context.Context, sessionID string,
 		if err != nil {
 			return err
 		}
+		// The payer's regime now, not at admission: a first paid top-up moves sessions already
+		// running to the paying regime (ADR-151 §11.2).
+		p, err := readCreditPolicy(ctx, tx, b.payer)
+		if err != nil {
+			return err
+		}
+		b.regime = p.regime
 		cum, ref, err := pick(ctx, tx, &b)
 		if err != nil {
 			return err
@@ -388,6 +395,8 @@ func chargeSessionTo(ctx context.Context, tx pgx.Tx, b *sessionBilling, cum int6
 		// runs out, so seconds past it are not charged.
 		due = min(due, b.hold)
 	}
+	// A hold placed while strict is spent first, also after the payer became paying.
+	fromHold := min(due, b.hold)
 	if due <= 0 {
 		return nil
 	}
@@ -401,10 +410,7 @@ VALUES ($1,'session','charged',$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id, ref) WHER
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	held := int64(0)
-	if b.regime == RegimeStrict {
-		held = due
-	}
+	held := max(fromHold, 0)
 	if _, err := tx.Exec(ctx, `
 UPDATE app_org_credit_accounts SET balance_micros=balance_micros-$2, held_micros=held_micros-$3, updated_at=clock_timestamp()
 WHERE org_id=$1`, b.payer, due, held); err != nil {

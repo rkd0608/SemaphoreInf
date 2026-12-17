@@ -86,23 +86,29 @@ FROM app_session_billing b JOIN app_sessions s ON s.session_id=b.session_id
 WHERE b.payer_org_id=$1 AND b.settled_at IS NULL AND s.state<>'ended'`, org).Scan(&b.sessionsPerMinute); err != nil {
 		return b, err
 	}
+	// Allocations the meter has not priced yet burn at the price in effect for their GPU type.
 	rows, err := tx.Query(ctx, `
-SELECT a.app, a.reservation, p.micros_per_gpu_hour
+SELECT a.app, a.reservation, COALESCE(p.micros_per_gpu_hour,0)
 FROM app_allocations a
 JOIN app_organizations o ON o.org_id=a.org_id
-JOIN app_gpu_prices p ON p.price_id=a.billing_price_id
+LEFT JOIN app_gpu_prices p ON p.price_id=a.billing_price_id
 WHERE a.org_id=$1 AND a.billable_from IS NOT NULL AND o.compute_billing_from IS NOT NULL
   AND a.state NOT IN ('terminated','absent','failed')
 ORDER BY a.app`, org)
 	if err != nil {
 		return b, err
 	}
-	defer rows.Close()
-	seen := map[string]bool{}
+	type running struct {
+		app, gpuType string
+		gpus, price  int64
+	}
+	var live []running
+	var unpriced []string
 	for rows.Next() {
-		var app, reservation string
-		var price int64
-		if err := rows.Scan(&app, &reservation, &price); err != nil {
+		var r running
+		var reservation string
+		if err := rows.Scan(&r.app, &reservation, &r.price); err != nil {
+			rows.Close()
 			return b, err
 		}
 		var units reservationUnits
@@ -110,13 +116,53 @@ ORDER BY a.app`, org)
 			// The meter reports a malformed reservation; here it only adds no burn.
 			continue
 		}
-		b.computePerMinute += ComputeChargeMicros(int64(units.GPUCount), time.Minute, price)
-		if !seen[app] {
-			seen[app] = true
-			b.computeApps = append(b.computeApps, app)
+		r.gpus, r.gpuType = int64(units.GPUCount), units.GPUType
+		if r.price == 0 {
+			unpriced = append(unpriced, r.gpuType)
+		}
+		live = append(live, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return b, err
+	}
+	current := map[string]int64{}
+	if len(unpriced) > 0 {
+		rows, err := tx.Query(ctx, `
+SELECT DISTINCT ON (gpu_type) gpu_type, micros_per_gpu_hour FROM app_gpu_prices
+WHERE gpu_type = ANY($1) AND effective_from <= clock_timestamp() ORDER BY gpu_type, effective_from DESC`, unpriced)
+		if err != nil {
+			return b, err
+		}
+		for rows.Next() {
+			var gpuType string
+			var price int64
+			if err := rows.Scan(&gpuType, &price); err != nil {
+				rows.Close()
+				return b, err
+			}
+			current[gpuType] = price
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return b, err
 		}
 	}
-	return b, rows.Err()
+	seen := map[string]bool{}
+	for _, r := range live {
+		if r.price == 0 {
+			r.price = current[r.gpuType]
+		}
+		if r.price == 0 {
+			continue // no price yet: free, and nothing to suspend for
+		}
+		b.computePerMinute += ComputeChargeMicros(r.gpus, time.Minute, r.price)
+		if !seen[r.app] {
+			seen[r.app] = true
+			b.computeApps = append(b.computeApps, r.app)
+		}
+	}
+	return b, nil
 }
 
 // applyCreditPolicy warns once when credit runs low and suspends billed GPU apps before the
