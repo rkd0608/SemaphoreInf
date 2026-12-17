@@ -60,8 +60,12 @@ type LaunchProfile struct {
 	// ControlURL is the HTTPS control-plane API the worker enrolls with.
 	ControlURL string `json:"control_url"`
 	// AgentPath and AgentSHA256 pin the trusted agent binary baked into the AMI.
-	AgentPath        string `json:"agent_path"`
-	AgentSHA256      string `json:"agent_sha256"`
+	AgentPath   string `json:"agent_path"`
+	AgentSHA256 string `json:"agent_sha256"`
+	// AgentURL, when set, makes the image a stock Amazon Linux 2023: the worker installs and
+	// configures Docker at boot, then downloads the agent from this plain HTTPS URL and runs it
+	// only if it matches AgentSHA256. Nothing is baked, so a release needs no new image.
+	AgentURL         string `json:"agent_url,omitempty"`
 	GPUProfilePath   string `json:"gpu_profile_path,omitempty"`
 	GPUProfileSHA256 string `json:"gpu_profile_sha256,omitempty"`
 	AppPort          int    `json:"app_port"`
@@ -100,6 +104,12 @@ func (p LaunchProfile) Validate() error {
 	}
 	if !agentPath.MatchString(p.AgentPath) || strings.Contains(p.AgentPath, "..") || !sha256Hex.MatchString(p.AgentSHA256) {
 		return errors.New("EC2 launcher requires a pinned trusted agent path and SHA-256")
+	}
+	if p.AgentURL != "" && !plainHTTPS(p.AgentURL) {
+		return errors.New("EC2 launcher agent_url must be a plain https URL")
+	}
+	if p.AgentURL != "" && p.GPU.Count > 0 {
+		return errors.New("EC2 GPU workers need their prepared image; agent_url is for CPU workers")
 	}
 	if p.AppPort < 1 || p.AppPort > 65535 || p.IngressPort < 1 || p.IngressPort > 65535 || p.AppPort == p.IngressPort {
 		return errors.New("EC2 launcher requires distinct app and ingress ports")
@@ -177,7 +187,7 @@ func (l *Launcher) UserData(allocation string) (string, error) {
 # SemaphoreInf prepared worker bootstrap. Contains no credentials.
 set -eu
 umask 077
-agent='%s'
+%s
 echo '%s  '"$agent" | sha256sum -c - >/dev/null
 %sinstall -d -m 0700 /var/lib/semaphore/artifacts
 token=$(curl -sf -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
@@ -185,7 +195,36 @@ address=$(curl -sf -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/
 SEMA_API_URL='%s' exec "$agent" prepared-worker --enroll-self --identity ec2 --require-userns-remap \
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
   --advertise-host "$address" --base-port %d --ingress-port %d%s%s
-`, p.AgentPath, p.AgentSHA256, gpuCheck, control, allocation, p.AppPort, p.IngressPort, iceFlag(p.ICEUDPPort), gpuArgs), nil
+`, agentSetup(p), p.AgentSHA256, gpuCheck, control, allocation, p.AppPort, p.IngressPort, iceFlag(p.ICEUDPPort), gpuArgs), nil
+}
+
+// agentSetup selects the agent. With no AgentURL it is the binary baked into the prepared
+// image. With one, the stock image is prepared first, exactly as infra/worker-ami/provision.sh
+// prepares a CPU image (Docker with user namespace remapping and no-new-privileges, set before
+// the daemon first starts), and the release is downloaded and checked before it runs.
+func agentSetup(p LaunchProfile) string {
+	if p.AgentURL == "" {
+		return fmt.Sprintf("agent='%s'", p.AgentPath)
+	}
+	return fmt.Sprintf(`umask 022
+dnf -y -q install docker
+install -d -m 0755 /etc/docker
+printf '%%s\n' '{"userns-remap":"default","no-new-privileges":true}' > /etc/docker/daemon.json
+systemctl enable --now docker
+umask 077
+agent=/var/lib/semaphore/sema-agent
+install -d -m 0700 /var/lib/semaphore
+curl -fsS --retry 8 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$agent.download" '%s'
+echo '%s  '"$agent.download" | sha256sum -c - >/dev/null
+chmod 0755 "$agent.download"
+mv -f "$agent.download" "$agent"`, p.AgentURL, p.AgentSHA256)
+}
+
+// plainHTTPS accepts an https URL with a host and nothing a shell could interpret.
+func plainHTTPS(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" &&
+		u.Fragment == "" && !strings.ContainsAny(raw, "'\"\\$`\n\r ")
 }
 
 func iceFlag(port int) string {

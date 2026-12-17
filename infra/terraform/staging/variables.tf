@@ -156,3 +156,15 @@ variable "database_backup_days" {
     error_message = "RDS keeps automated backups for 1 to 35 days."
   }
 }
+
+variable "worker_internet" {
+  type        = bool
+  default     = false
+  description = "Give AWS workers outbound HTTPS through the NAT, so they boot from a stock image and download the agent."
+}
+
+variable "database_snapshot" {
+  type        = string
+  default     = null
+  description = "Create the database from this RDS snapshot (for example prod-db-final) instead of empty."
+}

@@ -114,11 +114,14 @@ def registry_repository(nebius):
     return f"cr.{nebius['region']}.nebius.cloud/{registry}/apps"
 
 
-def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_port, ice_udp_port):
-    """The staging fleet's provider catalog: today's AWS worker and a Nebius CPU worker.
+def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_port, ice_udp_port,
+                  cpu_beside_gpu=False):
+    """The fleet's provider catalog: the Nebius worker, and an AWS CPU worker when aws is given.
 
     The AWS entry carries exactly what the legacy single-provider controller read from its
-    environment; the Nebius entry keeps its own artifact copies (ADR-112).
+    environment; the Nebius entry keeps its own artifact copies (ADR-112). A GPU fleet may add
+    the AWS CPU worker too, so CPU apps place beside GPU apps; with an agent_url it boots a
+    stock image and downloads the release instead of needing a prepared one.
     """
     billing = {"increment_seconds": 1, "minimum_seconds": 60}
     no_gpu = {"type": "", "count": 0}
@@ -155,7 +158,7 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
             },
         ]
     }
-    if not gpu:
+    if aws is not None and (not gpu or cpu_beside_gpu):
         catalog["profiles"].insert(
             0,
             {
@@ -182,6 +185,7 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
                     "gpu": no_gpu,
                     "billing": billing,
                     "detailed_monitoring": True,
+                    **({"agent_url": aws["agent_url"]} if aws.get("agent_url") else {}),
                 },
             },
         )
@@ -810,22 +814,25 @@ def boot_fleet(cli, *, inputs, outputs, expires_at, service_account, save_state)
     key = create_run_access_key(cli, nebius=nebius, run_id=inputs["run_id"], expires_at=expires_at)
     state["access_key"] = key["id"]
     save_state(state)
+    # A GPU fleet adds AWS CPU workers only when the inputs name a stock-image CPU worker.
+    cpu = inputs.get("aws_cpu_worker")
     catalog = fleet_catalog(
         aws=None
-        if nebius.get("gpu")
+        if nebius.get("gpu") and not cpu
         else {
             "region": inputs["region"],
             "zone": control["worker_zone"],
             "account": inputs["account_id"],
-            "image": outputs["worker_ami"],
+            "image": cpu["image"] if cpu else outputs["worker_ami"],
             "instance_type": inputs["worker_instance_type"],
             "subnet": control["worker_subnet"],
             "vpc": control["worker_vpc"],
             "instance_profile": control["worker_profile"],
             "security_group": control["worker_group"],
-            "price_micros": inputs["worker_hourly_cost_micros"],
+            "price_micros": cpu["price_micros"] if cpu else inputs["worker_hourly_cost_micros"],
             "control_url": control["api_origin"],
-            "cap": AWS_CAP,
+            "cap": cpu.get("cap", AWS_CAP) if cpu else AWS_CAP,
+            **({"agent_url": cpu["agent_url"]} if cpu and cpu.get("agent_url") else {}),
         },
         nebius={**nebius, "security_group": state["group"]},
         control_url=worker_origin,
@@ -833,6 +840,7 @@ def boot_fleet(cli, *, inputs, outputs, expires_at, service_account, save_state)
         app_port=inputs["worker_app_port"],
         ingress_port=control["worker_port"],
         ice_udp_port=relay["worker_ice_port"],
+        cpu_beside_gpu=bool(cpu),
     )
     secret = runtime_secret(
         service_account=service_account,

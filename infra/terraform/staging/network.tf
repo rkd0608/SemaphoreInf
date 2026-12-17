@@ -58,6 +58,16 @@ resource "aws_route_table" "services" {
 
 resource "aws_route_table" "workers" {
   vpc_id = aws_vpc.staging.id
+  # With worker_internet, CPU workers boot a stock image: they install Docker, download the
+  # pinned agent and pull the helper image through the NAT, as Nebius workers do over their
+  # public addresses. App containers stay on their own internal networks either way.
+  dynamic "route" {
+    for_each = var.worker_internet ? [1] : []
+    content {
+      cidr_block     = "0.0.0.0/0"
+      nat_gateway_id = aws_nat_gateway.staging.id
+    }
+  }
 }
 
 resource "aws_route_table_association" "public" {
@@ -140,6 +150,15 @@ resource "aws_vpc_security_group_egress_rule" "worker_ssm" {
 resource "aws_vpc_security_group_egress_rule" "worker_s3" {
   security_group_id = aws_security_group.worker.id
   prefix_list_id    = aws_vpc_endpoint.s3.prefix_list_id
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+}
+
+resource "aws_vpc_security_group_egress_rule" "worker_https" {
+  count             = var.worker_internet ? 1 : 0
+  security_group_id = aws_security_group.worker.id
+  cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443

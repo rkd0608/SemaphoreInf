@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from functools import cached_property
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -48,6 +49,8 @@ DOWNLOAD_ORIGIN = "https://get.semafore.app"
 # agent itself is downloaded at boot from DOWNLOAD_ORIGIN and checked against the release hash.
 NEBIUS_GPU_IMAGE = "computeimage-e00q00k3ynmtj8rs8k"
 NEBIUS_SERVICE_ACCOUNT = Path.home() / ".config/semaphore/nebius/controller-sa.json"
+AWS_CPU_PRICE_MICROS = 20800  # t3.small, eu-north-1 on-demand
+AWS_CPU_CAP = 4
 CA_DAYS = 3650
 GATEWAY_CERT_DAYS = 30
 ROLL_ORDER = ("relay", "analytics", "api", "controller", "gateway-a", "gateway-b")
@@ -97,7 +100,8 @@ class EnvConfig:
 
 ENVS = {
     "stage": EnvConfig("stage", gateway_count=1, nebius_cap=1, pilot_subjects=()),
-    "prod": EnvConfig("prod", gateway_count=2, nebius_cap=2, pilot_subjects=()),
+    # Prod may rent as many H100s at once as the Nebius quota allows (8); apps scale themselves.
+    "prod": EnvConfig("prod", gateway_count=2, nebius_cap=8, pilot_subjects=()),
 }
 
 
@@ -240,6 +244,11 @@ class Environment:
     def tf(self, *args: str, capture: bool = True) -> str:
         return run(["terraform", f"-chdir={self.config.terraform}", *args], timeout=7200, capture=capture)
 
+    @cached_property
+    def worker_image(self) -> str:
+        """The stock Amazon Linux 2023 AMI CPU workers boot: the one the hosts already run."""
+        return current_relay_ami(self) or relay_ami()
+
     def load_outputs(self) -> dict:
         self.tf("init", "-input=false")
         self.outputs = json.loads(self.tf("output", "-json", "platform"))
@@ -313,6 +322,10 @@ def inputs_for(env: Environment, release: Release) -> dict:
         "terraform": {"central_service_logs": True},
         "admission_mode": "go",
         "nebius": {**NEBIUS, "cap": env.config.nebius_cap, "agent_url": release.agent_url},
+        # CPU apps run on AWS t3.small workers that boot stock Amazon Linux 2023 and download
+        # the release (no prepared image). The AMI is pinned at boot; price is eu-north-1 list.
+        "aws_cpu_worker": {"image": env.worker_image, "price_micros": AWS_CPU_PRICE_MICROS,
+                           "agent_url": release.agent_url, "cap": AWS_CPU_CAP},
     }
 
 
@@ -410,7 +423,7 @@ def cmd_boot(args) -> None:
         cli=release.cli,
         rds_ca=INFRA_ASSETS / "rds-ca.pem",
         clickhouse=INFRA_ASSETS / "clickhouse.tar",
-        worker_ami=None,
+        worker_ami=env.worker_image,
         oidc_secret=secret,
         fleet=fleet,
     )

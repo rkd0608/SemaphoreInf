@@ -101,3 +101,31 @@ def test_a_mixed_gpu_fleet_counts_its_cpu_placement(monkeypatch):
     table = placement_table(inputs)
     assert table[AWS_PROFILE]["provider"] == "aws"
     assert sum(p["cap"] for p in table.values()) == 1 + table[AWS_PROFILE]["cap"]
+
+
+def test_a_gpu_fleet_can_add_stock_image_cpu_workers():
+    """Prod: CPU apps place on AWS t3 workers that download the release; GPU apps on Nebius."""
+    base = gpu_catalog()
+    template = json.loads(TEMPLATE.read_text())
+    nebius = {**template, "image_id": RETAINED_IMAGE, "store": {},
+              "security_group": "vpcsecuritygroup-e00runworkerplaceholder00",
+              "tenant": "tenant-e00m5gz4brmqv4maec"}
+    aws = {
+        "region": "eu-north-1", "zone": "eu-north-1a", "account": "014498623375",
+        "image": "ami-0123456789abcdef0", "instance_type": "t3.small", "subnet": "subnet-w",
+        "vpc": "vpc-w", "instance_profile": "arn:aws:iam::014498623375:instance-profile/w",
+        "security_group": "sg-w", "price_micros": 20800, "cap": 4,
+        "agent_url": "https://get.example.test/agent/sema-app",
+    }
+    catalog = sn.fleet_catalog(
+        aws=aws, nebius=nebius, control_url="https://api.example.test",
+        agent_sha256=AGENT_SHA256, app_port=18080, ingress_port=18443, ice_udp_port=40000,
+        cpu_beside_gpu=True,
+    )
+    cpu, gpu = catalog["profiles"]
+    assert cpu["provider"] == "ec2" and cpu["config"]["gpu"] == {"type": "", "count": 0}
+    assert cpu["config"]["agent_url"] == aws["agent_url"]
+    assert cpu["max_allocations"] == 4
+    assert gpu == base["profiles"][0]
+    # Without the flag a GPU fleet stays GPU-only, as before.
+    assert len(base["profiles"]) == 1

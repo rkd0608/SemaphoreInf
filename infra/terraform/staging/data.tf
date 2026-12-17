@@ -64,6 +64,7 @@ resource "aws_db_parameter_group" "staging" {
 
 resource "aws_db_instance" "staging" {
   identifier                            = "${var.run_id}-db"
+  snapshot_identifier                   = var.database_snapshot
   engine                                = "postgres"
   engine_version                        = var.postgres_version
   instance_class                        = var.postgres_instance_class

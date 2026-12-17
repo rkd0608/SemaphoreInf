@@ -38,6 +38,8 @@ module "platform" {
   gateway_count         = 2
   nebius_worker_ingress = true
   central_service_logs  = true
+  worker_internet       = true
+  database_snapshot     = "prod-db-final"
 
   postgres_version         = "17.12"
   postgres_instance_class  = "db.m6i.large"
