@@ -1,0 +1,38 @@
+# CodeBuild buildspec for a curated engine image (ADR-146). Started by codebuild.py, which
+# sends the image directory as a gzip tarball in SOURCE_TGZ_B64 with its SHA-256, so the build
+# needs no source bucket. Required variables: IMAGE_DIR, REPOSITORY, TAG, BASE_IMAGE,
+# SOURCE_TGZ_B64, SOURCE_TGZ_SHA256. The role may push only to REPOSITORY.
+version: 0.2
+
+env:
+  shell: bash
+
+phases:
+  pre_build:
+    commands:
+      - set -euo pipefail
+      - echo "$SOURCE_TGZ_B64" | base64 -d > /tmp/src.tgz
+      - echo "$SOURCE_TGZ_SHA256  /tmp/src.tgz" | sha256sum -c -
+      - mkdir -p /tmp/src && tar -xzf /tmp/src.tgz -C /tmp/src
+      - REGISTRY="${REPOSITORY%%/*}"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+      - df -h /
+      # Record what the base ships, for the build log and the README.
+      - docker pull --platform linux/amd64 "$BASE_IMAGE"
+      - >-
+        docker run --rm --entrypoint python3 "$BASE_IMAGE" -c
+        "import importlib.metadata as m; print('base:', *(p + '==' + m.version(p) for p in ('torch', 'torchcodec', 'vllm')))"
+  build:
+    commands:
+      - set -euo pipefail
+      - cd "/tmp/src/$IMAGE_DIR"
+      - docker build --platform linux/amd64 --progress plain -t "$REPOSITORY:$TAG" .
+      # The task's acceptance check, run again on the finished image.
+      - >-
+        docker run --rm --entrypoint python3 "$REPOSITORY:$TAG" -c
+        "import torchcodec, vllm.multimodal.media.audio; print('import ok', torchcodec.__version__)"
+      - docker push "$REPOSITORY:$TAG"
+      - docker inspect --format '{{index .RepoDigests 0}}' "$REPOSITORY:$TAG" | tee /tmp/digest.txt
+  post_build:
+    commands:
+      - echo "pushed $(cat /tmp/digest.txt 2>/dev/null || echo none)"
