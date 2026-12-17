@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { relativeTime, titleCase } from "../lib/format";
+import { DOCS_ORIGIN } from "../lib/hosts";
 import { toneOf, type Tone } from "../lib/status";
 import { Icon, type IconName } from "./Icon";
 
@@ -83,9 +84,18 @@ export function errorText(error: unknown): string {
 /** A failed load. The API's request ID is shown so support can find the request. */
 export function LoadError({ error, retry }: { error: unknown; retry?: () => void }) {
   const requestId = error instanceof ApiError ? error.requestId : undefined;
+  const code = error instanceof ApiError ? error.code : undefined;
   return (
     <Notice tone="bad">
       <strong>Could not load this.</strong> {errorText(error)}
+      {code && (
+        <>
+          {" "}
+          <a className="mono faint" href={`${DOCS_ORIGIN}/errors#${code}`} target="_blank" rel="noreferrer">
+            {code}
+          </a>
+        </>
+      )}
       {requestId && (
         <>
           {" "}

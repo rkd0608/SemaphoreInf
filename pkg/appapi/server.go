@@ -262,7 +262,7 @@ func (s *Server) withOrgRequestID(next http.Handler) http.Handler {
 		ctx, id := appdir.WithOrgAuditRequest(r.Context())
 		w.Header().Set("X-Request-ID", id)
 		started := time.Now()
-		response := &requestStatus{ResponseWriter: w, status: http.StatusOK}
+		response := &requestStatus{ResponseWriter: w, status: http.StatusOK, id: id}
 		next.ServeHTTP(response, r.WithContext(ctx))
 		s.log.InfoContext(ctx, "organization API request completed",
 			"request_id", id, "method", r.Method, "route", r.Pattern,
@@ -275,6 +275,23 @@ type requestStatus struct {
 	http.ResponseWriter
 	status int
 	final  bool
+	id     string
+}
+
+// responseRequestID finds the organization request ID through response wrappers; empty
+// outside withOrgRequestID.
+func responseRequestID(w http.ResponseWriter) string {
+	for w != nil {
+		if r, ok := w.(*requestStatus); ok {
+			return r.id
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return ""
+		}
+		w = u.Unwrap()
+	}
+	return ""
 }
 
 func (w *requestStatus) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -468,7 +485,8 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request, tenant string) {
 
 // fail logs the detail server-side and returns a generic message.
 func (s *Server) fail(w http.ResponseWriter, err error) {
-	s.log.Error("api request failed", "error", err)
+	// The request ID is what the customer sees in X-Request-ID and the CLI prints.
+	s.log.Error("api request failed", "request_id", responseRequestID(w), "error", err)
 	reply(w, http.StatusServiceUnavailable, nil, "service temporarily unavailable")
 }
 

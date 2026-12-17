@@ -3,6 +3,7 @@ package appapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -42,5 +43,36 @@ func TestOrganizationRequestLogUsesTheServerRequestID(t *testing.T) {
 	}
 	if strings.Contains(output.String(), "hidden-") || strings.Contains(output.String(), "forged-id") {
 		t.Fatal("request log contained private request input")
+	}
+}
+
+// An internal error's log line carries the same request ID the customer receives.
+func TestFailedOrganizationRequestLogsTheRequestID(t *testing.T) {
+	var output bytes.Buffer
+	server := &Server{log: slog.New(slog.NewJSONHandler(&output, nil))}
+	handler := server.withOrgRequestID(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		server.fail(w, errors.New("database unavailable"))
+	}))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/orgs/o/apps", nil))
+	id := response.Header().Get("X-Request-ID")
+	var failed bool
+	for _, line := range strings.Split(strings.TrimSpace(output.String()), "\n") {
+		var event struct {
+			Msg       string `json:"msg"`
+			RequestID string `json:"request_id"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Msg == "api request failed" {
+			failed = event.RequestID == id && id != ""
+		}
+	}
+	if !failed {
+		t.Fatalf("failure log lacks request ID %q: %s", id, output.String())
+	}
+	if responseRequestID(httptest.NewRecorder()) != "" {
+		t.Fatal("request ID outside the organization middleware")
 	}
 }

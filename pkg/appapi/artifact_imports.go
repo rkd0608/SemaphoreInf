@@ -18,7 +18,7 @@ type artifactImportStore interface {
 	OrgArtifactImport(context.Context, string, string, string, string, bool) (appdir.ArtifactImport, error)
 	ClaimArtifactImport(context.Context) (appdir.ArtifactImport, error)
 	RenewArtifactImport(context.Context, string, string) error
-	FinishArtifactImport(context.Context, string, string, appartifact.PrepareReport, bool) error
+	FinishArtifactImport(context.Context, string, string, appartifact.PrepareReport, string) error
 }
 type publicImportPublisher interface {
 	ImportPublic(context.Context, string, string, appspec.ArtifactManifest, map[string]string, *appartifact.PublicImporter) (string, appartifact.PrepareReport, error)
@@ -116,8 +116,9 @@ func (s *Server) runArtifactImport(ctx context.Context) (bool, error) {
 	}
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(os.TempDir(), &fs); err != nil || uint64(fs.Bavail)*uint64(fs.Bsize) < uint64(needed)+(256<<20) {
-		s.log.Warn("public artifact import refused: not enough scratch space", "job", job.ID, "needed_bytes", needed)
-		return true, store.FinishArtifactImport(ctx, job.ID, job.Lease, appartifact.PrepareReport{}, false)
+		s.log.Warn("public artifact import refused: not enough scratch space", "job_id", job.ID, "org", job.Organization, "app", job.App,
+			"failure_code", appartifact.ImportScratchUnavailable, "needed_bytes", needed)
+		return true, store.FinishArtifactImport(ctx, job.ID, job.Lease, appartifact.PrepareReport{}, appartifact.ImportScratchUnavailable)
 	}
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -143,9 +144,11 @@ func (s *Server) runArtifactImport(ctx context.Context) (bool, error) {
 	}()
 	artifactID, report, importErr := s.importPublisher.ImportPublic(work, job.Organization, job.App, job.Request.Manifest, job.Request.Sources, s.artifactImporter)
 	expectedID, digestErr := job.Request.Manifest.Digest()
-	success := importErr == nil && digestErr == nil && artifactID == expectedID && work.Err() == nil
-	if !success {
-		s.log.Warn("public artifact import failed", "job", job.ID, "app", job.App,
+	failure := importFailure(artifactID, expectedID, importErr, digestErr, work.Err())
+	if failure != "" {
+		// Operators find this line by the job ID the customer sees; the error stays server-side.
+		s.log.Warn("public artifact import failed", "job_id", job.ID, "org", job.Organization, "app", job.App,
+			"failure_code", failure, "attempt", job.Attempt,
 			"error", errors.Join(importErr, digestErr, work.Err()), "id_matches", artifactID == expectedID,
 			"downloaded_bytes", report.DownloadedBytes)
 	}
@@ -156,7 +159,18 @@ func (s *Server) runArtifactImport(ctx context.Context) (bool, error) {
 	} // leave the durable lease for restart recovery
 	finish, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
-	return true, store.FinishArtifactImport(finish, job.ID, job.Lease, report, success)
+	return true, store.FinishArtifactImport(finish, job.ID, job.Lease, report, failure)
+}
+
+// importFailure is the job's failure code; empty only when the expected bundle was published.
+func importFailure(artifactID, expectedID string, errs ...error) string {
+	if failure := appartifact.ClassifyImportFailure(errors.Join(errs...)); failure != "" {
+		return failure
+	}
+	if artifactID != expectedID {
+		return appartifact.ImportFailed
+	}
+	return ""
 }
 
 // Maintenance never deletes shared blobs or treats job expiry as a data-deletion grant.

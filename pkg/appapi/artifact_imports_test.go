@@ -126,6 +126,25 @@ func TestPgPublicArtifactImportRoutesAndRunner(t *testing.T) {
 	if code != 200 || env.Data.(map[string]any)["failure_code"] != "import_failed" || strings.Contains(raw, "private-source-error") || env.Data.(map[string]any)["artifact_id"] != nil {
 		t.Fatalf("failure %d %s", code, raw)
 	}
+	// A known storage refusal reaches the customer as its own code, message and docs link.
+	req.SourceRevision = "inventory-v5"
+	code, env, raw = call(t, h, http.MethodPost, root, owner, req)
+	if code != 202 {
+		t.Fatal(raw)
+	}
+	inventoryID := env.Data.(map[string]any)["id"].(string)
+	s.importPublisher = importPublishFunc(func(context.Context, string, string, appspec.ArtifactManifest, map[string]string, *appartifact.PublicImporter) (string, appartifact.PrepareReport, error) {
+		return "", appartifact.PrepareReport{}, fmt.Errorf("put sema-artifacts-bucket/org: %w", appartifact.ErrStorageInventory)
+	})
+	if worked, err := s.runArtifactImport(t.Context()); err != nil || !worked {
+		t.Fatal(worked, err)
+	}
+	code, env, raw = call(t, h, http.MethodGet, root+"/"+inventoryID, owner, nil)
+	data := env.Data.(map[string]any)
+	if code != 200 || data["failure_code"] != appartifact.ImportStorageInventory || data["failure_docs"] != "errors#"+appartifact.ImportStorageInventory ||
+		!strings.Contains(data["failure_message"].(string), "reconciled") || strings.Contains(raw, "bucket") {
+		t.Fatalf("inventory failure %d %s", code, raw)
+	}
 	// A wrong publisher identity cannot become successful.
 	req.SourceRevision = "wrong-id-v4"
 	code, env, raw = call(t, h, http.MethodPost, root, owner, req)
@@ -142,5 +161,22 @@ func TestPgPublicArtifactImportRoutesAndRunner(t *testing.T) {
 	code, env, raw = call(t, h, http.MethodGet, root+"/"+wrongID, owner, nil)
 	if code != 200 || env.Data.(map[string]any)["state"] != "failed" {
 		t.Fatal(raw)
+	}
+}
+
+func TestImportFailureCode(t *testing.T) {
+	for _, tc := range []struct {
+		desc, artifact, code string
+		errs                 []error
+	}{
+		{"success", "id", "", nil},
+		{"wrong identity", "wrong", appartifact.ImportFailed, nil},
+		{"source", "", appartifact.ImportSourceNotFound, []error{appartifact.ErrImportSourceNotFound}},
+		{"lease lost", "", appartifact.ImportFailed, []error{nil, nil, context.Canceled}},
+		{"quota then cancel", "", appartifact.ImportStorageQuota, []error{appartifact.ErrStorageQuota, nil, context.Canceled}},
+	} {
+		if got := importFailure(tc.artifact, "id", tc.errs...); got != tc.code {
+			t.Errorf("%s: %q, want %q", tc.desc, got, tc.code)
+		}
 	}
 }
