@@ -110,7 +110,7 @@ func (s *Server) organizationRoutes(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "no-store")
 		_, err := s.orgs.OrgApps(r.Context(), bearer(r), r.PathValue("org"), "")
 		reply := map[string]any{"model_apis": s.models != nil}
-		// ADR-147: the GPU placements' driver facts, so the CLI warns before an upload the
+		// ADR-149: the GPU placements' driver facts, so the CLI warns before an upload the
 		// deploy preflight would refuse. Absent when the store has none to report.
 		if facts, ok := s.orgs.(interface {
 			PlacementCUDAFacts() []appdir.PlacementCUDAView

@@ -112,7 +112,7 @@ func insertOrgRevision(ctx context.Context, tx pgx.Tx, org, app string, spec jso
 INSERT INTO app_org_revisions (revision_id,org_id,app,spec,spec_sha256,secret_versions,resolved_image,created_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp()) RETURNING created_at`, row.ID, org, app, spec, digest, refs, image).Scan(&row.CreatedAt)
 	if err == nil && imageCUDA != "" {
-		// Written only when known (migration 0106), so the controller can route it (ADR-146).
+		// Written only when known (migration 0106), so the controller can route it (ADR-148).
 		_, err = tx.Exec(ctx, `UPDATE app_org_revisions SET image_cuda=$2 WHERE revision_id=$1`, row.ID, imageCUDA)
 	}
 	return row, err

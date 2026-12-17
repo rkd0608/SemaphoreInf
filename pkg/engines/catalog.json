@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "note": "Semafore engine catalog (ADR-147). Each entry pins an upstream digest whose registry documents are in proofs/ and verified by tests; fixes are applied as a thin layer built from infra/engines/<slug>/Dockerfile. An entry resolves only once it has an image. status: proven (served on the real fleet), published (image fixed, smoke pending), pending_build (fix layer not built yet).",
+  "note": "Semafore engine catalog (ADR-149). Each entry pins an upstream digest whose registry documents are in proofs/ and verified by tests; fixes are applied as a thin layer built from infra/engines/<slug>/Dockerfile. An entry resolves only once it has an image. status: proven (served on the real fleet), published (image fixed, smoke pending), pending_build (fix layer not built yet).",
   "smoke_model": {
     "repository": "Qwen/Qwen2.5-0.5B-Instruct",
     "revision": "7ae557604adf67be50417f59c2c2f167def9a775"
@@ -21,7 +21,7 @@
       "image": "docker.io/vllm/vllm-openai@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56",
       "proof": "proofs/vllm-openai-v0.35.0.image-proof.json",
       "status": "published",
-      "requires": "GPU workers with an R580 or newer driver (CUDA 13); the h100-r595 worker image (ADR-146)",
+      "requires": "GPU workers with an R580 or newer driver (CUDA 13); the h100-r595 worker image (ADR-148)",
       "evidence": ""
     },
     {

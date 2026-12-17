@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 CONFIG_PATH = Path(__file__).resolve().parent / "canary.json"
-# The Semafore engine catalog (ADR-147) the CLI embeds; a reference app may name an engine.
+# The Semafore engine catalog (ADR-149) the CLI embeds; a reference app may name an engine.
 ENGINE_CATALOG = Path(__file__).resolve().parents[2] / "pkg" / "engines" / "catalog.json"
 APP_NAME = re.compile(r"^canary-[a-z0-9][a-z0-9-]{0,40}$")
 ORG_ID = re.compile(r"^org_[0-9a-f]{64}$")
@@ -80,7 +80,7 @@ class AppConfig:
     hf_repository: str = ""
     hf_revision: str = ""
     weight_files: tuple[WeightFile, ...] = ()
-    # A catalog engine (ADR-147) the app's app.json names in place of an image.
+    # A catalog engine (ADR-149) the app's app.json names in place of an image.
     engine: str = ""
 
     @property

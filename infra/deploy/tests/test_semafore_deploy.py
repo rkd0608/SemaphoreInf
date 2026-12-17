@@ -94,7 +94,7 @@ def test_logs_subcommand_is_registered():
     assert args.func is deploy.cmd_logs and args.since == "6h" and args.roles == "api,controller,gateway"
 
 
-# -- GPU worker images and catalog CUDA facts (ADR-146) -----------------------------------------
+# -- GPU worker images and catalog CUDA facts (ADR-148) -----------------------------------------
 
 import json as _json
 

@@ -42,7 +42,7 @@ def prepare(cli: SemaCli, app: AppConfig, parent: Path) -> Path:
         raise CanaryRefused(f"sema-app init wrote app name {spec.get('name')!r}, not {app.name!r}")
     spec = merged(spec, app.spec_overrides)
     if app.engine:
-        # ADR-147: the project names the engine; the CLI resolves its pinned image and proof.
+        # ADR-149: the project names the engine; the CLI resolves its pinned image and proof.
         spec.pop("image", None)
         spec = {"engine": app.engine, **spec}
     if app.template == "echo" and app.build == "inline":

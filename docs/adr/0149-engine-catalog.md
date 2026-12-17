@@ -1,4 +1,4 @@
-# ADR-147 — Semafore-tested engine images: apps name an engine, not a digest
+# ADR-149 — Semafore-tested engine images: apps name an engine, not a digest
 
 Status: proposed, 2026-12-17. Catalog, CLI resolution, starter, canary wiring and local CUDA
 warning are built and tested locally. **No engine image has been built or published**, and no
@@ -10,7 +10,7 @@ On 2026-12-16 and 2026-12-17 two upstream images failed on our H100 workers in t
 ways:
 
 - `vllm/vllm-openai:v0.35.0` is built for CUDA 13.2, and our workers' driver supports 12.9
-  (ADR-145, ADR-146).
+  (ADR-145, ADR-148).
 - `vllm/vllm-openai:v0.32.0-cu129`, the CUDA 12.9 build that should have replaced it, ships a
   `torchcodec` built for CUDA 13. Its import fails with `libnvrtc.so.13` missing, and vLLM exits
   at start-up.
@@ -52,7 +52,7 @@ images they have already tested on their fleet.
    - `vllm@0.10-cu128`: `v0.10.2-x86_64` (CUDA 12.8). This is the image the M0 campaign served
      on H100 with driver 575 (2026-12-14), so it is `proven` and the starter's default.
    - `vllm@0.35-cu13`: `v0.35.0` (CUDA 13.2). It is `published`: no fix needed, but it needs
-     R580+ workers (ADR-146) and its GPU smoke test.
+     R580+ workers (ADR-148) and its GPU smoke test.
    - `vllm@0.32-cu129`: `v0.32.0-cu129` with **remove-torchcodec**. It is `pending_build`. vLLM
      publishes no `v0.35` CUDA 12.9 build (Docker Hub, read 2026-12-17), so this is the newest
      vLLM for CUDA 12.9 workers.
@@ -62,7 +62,7 @@ images they have already tested on their fleet.
    - `sema-app validate`, `deploy`, `app run` and the artifact commands replace it with the
      engine's image and send the engine's proof.
    - The API receives an ordinary digest-pinned spec. Older servers need no change, and the
-     server's CUDA preflight (ADR-145) and routing (ADR-146) see the real image.
+     server's CUDA preflight (ADR-145) and routing (ADR-148) see the real image.
    - `deploy` keeps `engine` in `app.json` when it pins weights.
    - A Dockerfile beside an engine is refused unless `--no-build` is passed.
    - An `image` that differs from the engine's is refused.
@@ -93,6 +93,25 @@ images they have already tested on their fleet.
      boundary, and an exception for engine paths would weaken it;
    - one digest must work in every environment, and each environment has its own platform
      registry.
+
+## The prod-proven torchcodec fix (another session, ADR-146)
+
+On 2026-12-17 a separate session (branch `claude/vllm-cu129-image-31d0c0`, commit `4a979c0`,
+its own ADR-146) built `v0.32.0-cu129` with `torchcodec 0.16.0+cu129`. It is installed from
+PyTorch's cu129 index, hash-pinned and `--no-deps`. The image is serving one organization's app
+in prod (`…/reality-quest-vision@sha256:893ad97e…`). This is a better fix than removing
+`torchcodec`, because video decoding keeps working. To adopt it as `vllm@0.32-cu129`'s fix
+(`torchcodec-cu129`):
+
+- rebuild it into the Semafore public repository, because its current home is one
+  organization's app repository, which the tenant check refuses to every other organization;
+- `FROM` the upstream index digest (`bc0445…`), or relax the catalog test to accept the
+  upstream proof's amd64 manifest digest (`be7326dd…`, which that build uses);
+- add the `ai.semafore.engine` and `ai.semafore.engine.upstream` labels;
+- publish its proof into `pkg/engines/proofs/` and mark the entry `published`. Running in prod
+  is evidence toward `proven`.
+
+Until then the entry stays `pending_build`, with the remove-torchcodec layer as its written fix.
 
 ## Smoke test
 

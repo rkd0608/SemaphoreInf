@@ -157,7 +157,7 @@ def test_prepulled_record_pairs_each_ref_with_its_id_and_repo_digest():
         prepulled_record([LLM], out.replace("b" * 64, "c" * 64).splitlines()[0])
 
 
-# -- named worker image variants (ADR-146) ----------------------------------------------------
+# -- named worker image variants (ADR-148) ----------------------------------------------------
 
 import json as _json
 

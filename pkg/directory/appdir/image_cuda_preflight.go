@@ -178,7 +178,7 @@ func (s *Store) SetPlacementCUDA(fleet []PlacementCUDA) error {
 }
 
 // PlacementCUDAView is a placement's driver fact as the capabilities endpoint reports it, so
-// the CLI can warn before an upload that the server would refuse (ADR-147).
+// the CLI can warn before an upload that the server would refuse (ADR-149).
 type PlacementCUDAView struct {
 	Name                   string `json:"name"`
 	Provider               string `json:"provider,omitempty"`
@@ -222,7 +222,7 @@ func PlacementCUDAFromView(v PlacementCUDAView) (PlacementCUDA, error) {
 }
 
 // checkImageCUDA runs the preflight on an organization spec and its proof and returns the
-// CUDA version the revision records for placement (ADR-146), empty when none is needed. The
+// CUDA version the revision records for placement (ADR-148), empty when none is needed. The
 // need is recorded even while no placement declares a driver fact, so routing holds as soon as
 // one does.
 func (s *Store) checkImageCUDA(app string, spec json.RawMessage, proof *appspec.ImageProof) (string, error) {
@@ -243,7 +243,7 @@ func (s *Store) checkImageCUDA(app string, spec json.RawMessage, proof *appspec.
 }
 
 // PlacementDriver is one placement's declared driver fact, as the controller's allocator holds
-// it to route revisions (ADR-146). The zero value is unknown and routes everything.
+// it to route revisions (ADR-148). The zero value is unknown and routes everything.
 type PlacementDriver struct {
 	DriverMax              appspec.CUDAVersion
 	ForwardCompatibleMajor int

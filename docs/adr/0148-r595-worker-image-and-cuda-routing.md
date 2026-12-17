@@ -1,4 +1,4 @@
-# ADR-146 — An R595 GPU worker image, CUDA facts from the pinned driver, and CUDA routing
+# ADR-148 — An R595 GPU worker image, CUDA facts from the pinned driver, and CUDA routing
 
 Status: proposed, 2026-12-17. Built and tested locally (Go with Postgres 16, Python
 validation). **Nothing paid has run.** The R595 image is not built: `images.json` lists it as

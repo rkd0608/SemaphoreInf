@@ -54,7 +54,7 @@ material; with `SEMA_TEST_DOCKER=1` it provisions a simulated host (CPU and GPU)
 helper image with stubbed system tools, checks the daemon configuration, order (Docker, helper
 pull, preflight), the CDI unit and cleanup, and that an unverified agent stops the build.
 
-## GPU image variants and the R595 driver (ADR-146)
+## GPU image variants and the R595 driver (ADR-148)
 
 `images.json` lists every GPU image variant a placement can boot: its Nebius image ID, the GPU
 profile it was baked from (path and SHA-256), the CUDA its driver supports and its artifact
@@ -73,4 +73,4 @@ manifest. `h100-r575` (driver 575.57.08, CUDA 12.9) is the image serving today. 
   moves the image ID, profile digest and catalog `cuda` fact together. It is a dry run unless
   `--apply` is passed.
 
-The rollout order, exact commands and costs are in ADR-146. Nothing there has been run.
+The rollout order, exact commands and costs are in ADR-148. Nothing there has been run.

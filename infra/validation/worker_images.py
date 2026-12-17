@@ -1,4 +1,4 @@
-"""GPU worker image variants and the CUDA each one's driver supports (ADR-146).
+"""GPU worker image variants and the CUDA each one's driver supports (ADR-148).
 
 A Nebius GPU placement boots one image (``image_id``) whose baked GPU profile pins the exact
 NVIDIA driver; the worker preflight refuses any other driver at every boot. The catalog's

@@ -44,7 +44,7 @@ worker's driver.
   datacenter GPUs such as the H100. That is what `VLLM_ENABLE_CUDA_COMPATIBILITY=1` asks vLLM to
   use; whether the vLLM image ships the right `cuda-compat` package is unverified.
 
-**Update 2026-12-17:** ADR-146 takes Path B with driver 595.112.13 (R595, CUDA 13.2). The image
+**Update 2026-12-17:** ADR-148 takes Path B with driver 595.112.13 (R595, CUDA 13.2). The image
 is prepared but not built, and its rollout needs approval.
 
 ## Later

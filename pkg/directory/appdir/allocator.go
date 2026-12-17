@@ -286,7 +286,7 @@ type AllocatorConfig struct {
 	// API signs the worker's artifact grants from that placement's store (ADR-112). Empty
 	// records nothing (a single-placement controller); requires migration 0068 when set.
 	Placement string
-	// Driver is the placement's declared CUDA driver fact from the provider catalog (ADR-146);
+	// Driver is the placement's declared CUDA driver fact from the provider catalog (ADR-148);
 	// a revision whose recorded image CUDA it cannot run is refused here, before a create.
 	Driver PlacementDriver
 }

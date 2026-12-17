@@ -147,7 +147,7 @@ def validate(plan):
 
 
 def check_worker_image(plan, gpu_type, profile, artifacts):
-    """A named image variant (ADR-146): its profile, its manifest and its driver table agree.
+    """A named image variant (ADR-148): its profile, its manifest and its driver table agree.
 
     The image's driver (manifest installer = profile driver_version, which the worker preflight
     enforces at boot) must have a recorded CUDA maximum equal to the variant's declared one, so

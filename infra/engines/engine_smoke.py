@@ -1,4 +1,4 @@
-"""Smoke-test a Semafore engine (ADR-147): /health, then one completion from the tiny model.
+"""Smoke-test a Semafore engine (ADR-149): /health, then one completion from the tiny model.
 
 Two ways to run it, neither of which this script starts on its own:
 

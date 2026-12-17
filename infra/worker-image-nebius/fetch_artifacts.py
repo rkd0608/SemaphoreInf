@@ -7,7 +7,7 @@
 Each entry's file is copied from --reuse when a file of that name there has the pinned size and
 SHA-256, else downloaded over HTTPS from its pinned URL. A size or digest mismatch removes the
 file and fails. The manifest the bake reads (manifest.json) is a byte copy of --source, which
-the bake checks (ADR-146). Nothing is written outside --out, which must not exist yet.
+the bake checks (ADR-148). Nothing is written outside --out, which must not exist yet.
 """
 
 from __future__ import annotations

@@ -123,7 +123,7 @@ def test_gpu_app_deploys_once_and_the_published_cli_reads_it(make_options, platf
     source = json.loads((project / "artifact-source.json").read_text())
     assert source == {"huggingface": {"repository": "Qwen/Qwen3-8B", "revision": "c" * 40}}
     spec = json.loads((project / "app.json").read_text())
-    # ADR-147: the project names the Semafore-tested engine, not a raw image digest.
+    # ADR-149: the project names the Semafore-tested engine, not a raw image digest.
     assert spec["engine"] == "vllm@0.10-cu128" and "image" not in spec
     assert [f["path"] for f in spec["artifacts"]["files"]] == [
         "model-00001-of-00002.safetensors",

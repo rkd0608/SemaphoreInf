@@ -93,7 +93,7 @@ type catalogPlacement struct {
 	provider       string
 	artifacts      *catalogArtifactStore
 	config         json.RawMessage
-	// cuda is the placement's declared driver fact; the allocator routes by it (ADR-146).
+	// cuda is the placement's declared driver fact; the allocator routes by it (ADR-148).
 	cuda parsedCUDA
 }
 

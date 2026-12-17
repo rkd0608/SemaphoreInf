@@ -96,7 +96,7 @@ func Echo(name string, opts Options) ([]File, error) {
 	return files, nil
 }
 
-// LLM names a Semafore-tested vLLM engine (ADR-147) and serves ./weights with the
+// LLM names a Semafore-tested vLLM engine (ADR-149) and serves ./weights with the
 // OpenAI-compatible API over HTTP streaming. The CLI resolves the engine to its pinned image
 // and verified image proof at validate and deploy time. The weights manifest starts empty;
 // deploy fills it from ./weights.

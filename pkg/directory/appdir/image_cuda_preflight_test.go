@@ -51,7 +51,7 @@ func TestImageCUDAPreflightRefusesTheCUDA13ImageOnCUDA12Workers(t *testing.T) {
 	for _, want := range []string{
 		"vllm/vllm-openai:v0.35.0 is built for CUDA 13.2 (CUDA_VERSION=13.2.1 in its image config)",
 		"supports at most CUDA 12 (nebius-h100: driver supports CUDA 12.9)",
-		// ADR-147: the suggestion is the catalog engine that runs on the fleet (no v0.35.0-cu129
+		// ADR-149: the suggestion is the catalog engine that runs on the fleet (no v0.35.0-cu129
 		// tag exists upstream).
 		`set "engine": "vllm@0.10-cu128" in app.json`,
 	} {
@@ -154,7 +154,7 @@ func TestPgImageCUDAPreflightRefusesStageAndDeploy(t *testing.T) {
 	}
 }
 
-// ADR-146: stage and deploy record the CUDA each GPU revision's image needs, even before any
+// ADR-148: stage and deploy record the CUDA each GPU revision's image needs, even before any
 // placement declares a driver; the allocator then refuses a placement whose declared driver is
 // too old for it, so a mixed fleet or a driver rollback cannot start a worker that would exit.
 func TestPgImageCUDAIsRecordedAndRoutesPlacements(t *testing.T) {

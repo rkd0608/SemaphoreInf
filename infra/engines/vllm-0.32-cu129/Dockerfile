@@ -1,4 +1,4 @@
-# Semafore engine vllm@0.32-cu129 (pkg/engines/catalog.json, ADR-147).
+# Semafore engine vllm@0.32-cu129 (pkg/engines/catalog.json, ADR-149).
 # Upstream: vllm/vllm-openai:v0.32.0-cu129, pinned by its index digest (proof in pkg/engines/proofs).
 # Fix remove-torchcodec: the image ships a torchcodec built for CUDA 13; on a CUDA 12.9 driver its
 # import fails (libnvrtc.so.13 missing) and vLLM exits at start-up. vLLM treats torchcodec as

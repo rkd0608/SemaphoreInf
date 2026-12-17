@@ -38,7 +38,7 @@ func TestPgCapabilitiesAreScopedAndDisabledExplicitly(t *testing.T) {
 	if code != 200 || env.Data.(map[string]any)["model_apis"] != false {
 		t.Fatalf("capabilities %d %s", code, raw)
 	}
-	// No placement declares a driver fact: the list is reported empty (ADR-147).
+	// No placement declares a driver fact: the list is reported empty (ADR-149).
 	if facts, ok := env.Data.(map[string]any)["gpu_placements"].([]any); !ok || len(facts) != 0 {
 		t.Fatalf("gpu placements %s", raw)
 	}

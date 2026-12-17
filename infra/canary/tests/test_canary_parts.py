@@ -205,7 +205,7 @@ def test_shipped_config_is_valid_and_disabled():
         ),
         (lambda r: r["apps"]["gpu-8b"].update(build="docker"), "no Dockerfile"),
         (lambda r: r["apps"]["cpu"].update(slo={"ready_s": {"max": 0}}), "max > 0"),
-        # ADR-147: a canary engine is a published catalog entry for the app's GPU.
+        # ADR-149: a canary engine is a published catalog entry for the app's GPU.
         (lambda r: r["apps"]["gpu-8b"].update(engine="vllm@9.9-cu13"), "not in the engine catalog"),
         (lambda r: r["apps"]["gpu-8b"].update(engine="vllm@0.32-cu129"), "not published"),
         (lambda r: r["apps"]["gpu-8b"].update(gpu={"type": "A10G", "count": 1}), "not tested on"),

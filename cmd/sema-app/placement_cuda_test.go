@@ -54,7 +54,7 @@ func TestPlacementCUDAFactsReadTheCatalog(t *testing.T) {
 	}
 }
 
-// ADR-146: the controller keeps each selected placement's driver fact for its allocator.
+// ADR-148: the controller keeps each selected placement's driver fact for its allocator.
 func TestControllerPlacementsCarryTheirDriverFact(t *testing.T) {
 	cpu := `{"name":"aws-cpu","provider":"ec2","pricing":{"instance_micros_per_hour":1},"cuda":{"driver_max":"13.2","forward_compatible_major":14},"config":{}}`
 	catalog := `{"profiles":[` + cpu + `]}`

@@ -20,7 +20,7 @@
     "Use docs/verification/audit-release-gates-20261215.md to review the complete supported release/source/configuration delta and prepare the next prerequisite-ready qualification packet.",
     "Run applicable optional MinIO/Docker/compiled-worker checks on a suitable isolated environment; do not equate their skips with the passing local PG/TLS checks.",
     "Retain M0 admission/failover/gateway failures, real GPU/isolation/restart, Reality Quest/voice application, real-payment and independent-user gates until their exact acceptance executes with the required authorization.",
-    "CUDA/engine images (branch claude/engine-images-driver-917cd4, commits 2508419 and c65e822, not merged): after it is released, declare today's facts with fleet-image --image h100-r575 on stage and then prod; then, each with fresh approval: fetch the R595 artifacts, bake h100-r595 (1 H100, at most 2 h, $10 envelope), switch stage, run the GPU canary, then prod (ADR-146). Build the vllm@0.32-cu129 fix layer in a Semafore public repository and smoke-test the engines (ADR-147)."
+    "CUDA/engine images (branch claude/engine-images-driver-917cd4, commits 2508419 and c65e822, not merged): after it is released, declare today's facts with fleet-image --image h100-r575 on stage and then prod; then, each with fresh approval: fetch the R595 artifacts, bake h100-r595 (1 H100, at most 2 h, $10 envelope), switch stage, run the GPU canary, then prod (ADR-148). Build the vllm@0.32-cu129 fix layer in a Semafore public repository and smoke-test the engines (ADR-149)."
   ],
   "constraints": [
     "User 2026-12-16: assume multi-GPU replicas (2-8 GPUs on one host) are the default for real customer workloads. As of 2026-12-16 the dedicated worker path is single-GPU only (prepared_worker.go gpuSlotLayout, worker_preflight.go); the Plan 35 shared-host path carries GPU sets but never ran on real multi-GPU hardware; no TP/NCCL engine has run through the platform; multi-node is Plan 31 M8 (not started). Plan 37 now treats a GPU set as its unit and G1 = multi-GPU warm host qualification.",
@@ -662,14 +662,14 @@
       "sha256": "a343b1dd7b9fe62013fafad3104eb7051abf5a24e75b108d2a85144348d2083c"
     },
     {
-      "path": "docs/adr/0146-r595-worker-image-and-cuda-routing.md",
+      "path": "docs/adr/0148-r595-worker-image-and-cuda-routing.md",
       "claim": "R595 worker image prepared (not baked), CUDA facts from the pinned driver, revision CUDA routing, rollout plan and review gaps",
-      "sha256": "2fd96613130ad22ecbfbfbc7f81d097b7d00ba76b0c1fc6e4eee579a81bbe323"
+      "sha256": "56051a9c7aad5a974077ce1c1f652286785dfc53ff1bfaf9c3322f33dcebfdba"
     },
     {
-      "path": "docs/adr/0147-engine-catalog.md",
+      "path": "docs/adr/0149-engine-catalog.md",
       "claim": "Engine catalog, client-side engine resolution and pre-upload CUDA warning; no engine image built and no GPU smoke run",
-      "sha256": "42f9be25cf32d424936ae5cbd842200d54ef5f5356d5ce8f79676b1ec96eb897"
+      "sha256": "bef65205a0c66f8e1d2be0d976d352858c96881b9e7bdb0b6a297fc314c1ba04"
     }
   ]
 }

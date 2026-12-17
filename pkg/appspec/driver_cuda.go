@@ -9,7 +9,7 @@ import (
 // DriverCUDA is the newest CUDA each NVIDIA Linux driver branch supports, from NVIDIA's CUDA
 // toolkit release notes (minimum driver per toolkit): R575 runs CUDA 12.9, R580 13.0, R590
 // 13.1 and R595 13.2. A worker image's pinned driver decides its placement's catalog
-// "cuda.driver_max" (ADR-146); a branch missing here is refused rather than guessed, so adding a
+// "cuda.driver_max" (ADR-148); a branch missing here is refused rather than guessed, so adding a
 // driver means adding its row after reading NVIDIA's notes. The table is mirrored in
 // infra/worker-ami/gpu/driver-cuda.json for the image and catalog tooling; a test keeps them equal.
 var DriverCUDA = map[int]CUDAVersion{

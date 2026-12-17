@@ -468,7 +468,7 @@ def wait_targets(env: Environment) -> None:
 
 # Optional provider catalog fields this checkout's binary reads. Older binaries refuse unknown
 # catalog fields, so the release record names them and a rollback to a release that does not
-# list one sets that field aside (ADR-146).
+# list one sets that field aside (ADR-148).
 CATALOG_FEATURES = ("cuda",)
 CUDA_FACTS = "cuda-facts.json"
 
@@ -557,7 +557,7 @@ def write_fleet(env: Environment, local: Path, catalog: dict, nebius: dict, save
 
 def switch_worker_image(catalog: dict, nebius: dict, placement: str, image: str,
                         images: dict | None = None) -> tuple[dict, dict, dict]:
-    """The fleet files with one placement booting another worker image (ADR-146).
+    """The fleet files with one placement booting another worker image (ADR-148).
 
     The image ID, the pinned GPU profile digest (so the driver every new worker's preflight
     demands) and the placement's `cuda.driver_max` move together. Workers already running keep
@@ -592,7 +592,7 @@ def switch_worker_image(catalog: dict, nebius: dict, placement: str, image: str,
 def fleet_image_record(live: dict, placement: str, image: str) -> dict:
     """The live release record's extra fields with one placement's worker image changed.
 
-    The release's own catalog features are kept, never this checkout's (ADR-146)."""
+    The release's own catalog features are kept, never this checkout's (ADR-148)."""
     extra = {k: v for k, v in live.items() if k not in ("version", "agent_sha256", "deployed_at")}
     extra["catalog_features"] = list(live.get("catalog_features", []))
     extra["worker_image"] = {**live.get("worker_image", {}), placement: image}
@@ -802,7 +802,7 @@ def rollback(env: Environment, previous: dict, updated: list[str], *, failed: Re
             f"Release the previous version by hand: semafore_deploy.py release --env {env.config.name} "
             "--release <its directory> --canary off") from error
     # The record describes the release now running: its catalog features, not this checkout's,
-    # so a later fleet-image or rollback does not hand it a field it rejects (ADR-146).
+    # so a later fleet-image or rollback does not hand it a field it rejects (ADR-148).
     record(env, target, rolled_back_from=failed.version, rollback_reason=reason[:500],
            rolled_back_at=release_gate.now_iso(),
            catalog_features=list(previous.get("catalog_features", [])),
@@ -993,7 +993,7 @@ def build_parser() -> argparse.ArgumentParser:
                            help="let the canary rent a GPU for the 8B app (costs money)")
             p.add_argument("--no-rollback", action="store_true",
                            help="on a failed gate, leave the new release in place")
-    p = sub.add_parser("fleet-image", help="switch a GPU placement to another worker image (ADR-146)")
+    p = sub.add_parser("fleet-image", help="switch a GPU placement to another worker image (ADR-148)")
     p.add_argument("--env", choices=ENVS, required=True)
     p.add_argument("--placement", required=True, help="catalog profile name, such as nebius-h100")
     p.add_argument("--image", required=True, help="worker image from infra/worker-image-nebius/images.json")

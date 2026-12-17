@@ -1,4 +1,4 @@
--- Image CUDA routing (ADR-146): the CUDA a revision's image needs, read from its verified image
+-- Image CUDA routing (ADR-148): the CUDA a revision's image needs, read from its verified image
 -- proof at stage/deploy (ADR-145), so the controller never places it on a placement whose
 -- declared driver is too old (a mixed fleet during a driver rollout, or a driver rollback).
 -- NULL means unknown or not needed (CPU, no CUDA in the image config, forward compatibility on):

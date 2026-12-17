@@ -75,7 +75,7 @@ type deployPlan struct {
 	timeout, poll   time.Duration
 	hasArtifacts    bool
 	gatewayOverride string
-	// engine is the catalog engine app.json names (ADR-147); its image and proof replace
+	// engine is the catalog engine app.json names (ADR-149); its image and proof replace
 	// app.json's image at upload.
 	engine string
 	trace  *deployTrace
@@ -111,7 +111,7 @@ func loadDeployPlan(dir string, opts deployOptions) (deployPlan, error) {
 		plan.dockerfile = true
 	}
 	plan.build = plan.dockerfile && !opts.noBuild
-	// ADR-147: an engine names its own pinned image, so there is nothing to build.
+	// ADR-149: an engine names its own pinned image, so there is nothing to build.
 	if plan.engine, err = engines.SpecEngine(raw); err != nil {
 		return deployPlan{}, err
 	}

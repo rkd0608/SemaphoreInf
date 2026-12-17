@@ -1,10 +1,10 @@
-// Package engines is the Semafore engine catalog (ADR-147): serving engines a customer picks by
+// Package engines is the Semafore engine catalog (ADR-149): serving engines a customer picks by
 // name ("vllm@0.35-cu13") instead of a raw registry digest. Each entry pins an upstream digest
 // whose registry documents ship in proofs/ and are verified against it, records the CUDA the
 // image is built for and the GPU types it is meant for, and names the thin fix layer applied
 // when the upstream image needs one. An app spec's "engine" resolves to the entry's image and
 // verified image proof before upload, so the API's CUDA preflight (ADR-145) and placement
-// routing (ADR-146) see the real image.
+// routing (ADR-148) see the real image.
 package engines
 
 import (

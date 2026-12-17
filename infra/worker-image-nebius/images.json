@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "note": "Nebius GPU worker images by driver. A catalog placement selects one by name (ADR-146); its image_id, gpu_profile_sha256 and cuda.driver_max move together. Keep the previous variant until its rollback window ends.",
+  "note": "Nebius GPU worker images by driver. A catalog placement selects one by name (ADR-148); its image_id, gpu_profile_sha256 and cuda.driver_max move together. Keep the previous variant until its rollback window ends.",
   "images": {
     "h100-r575": {
       "gpu_type": "H100",

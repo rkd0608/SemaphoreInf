@@ -20,14 +20,14 @@ import (
 	"github.com/semaphoreinf/platform/pkg/engines"
 )
 
-// engineCatalog is the embedded engine catalog (ADR-147), verified once per process.
+// engineCatalog is the embedded engine catalog (ADR-149), verified once per process.
 var engineCatalog = sync.OnceValues(engines.Load)
 
 // maxSpecFileBytes bounds an app.json read, like appspec.Load.
 const maxSpecFileBytes = 64 << 10
 
 // resolveSpecEngine resolves app.json's "engine" to the engine's pinned image and verified image
-// proof on the client, before anything is uploaded (ADR-147). A spec without an engine is
+// proof on the client, before anything is uploaded (ADR-149). A spec without an engine is
 // returned unchanged and the catalog is not read.
 func resolveSpecEngine(raw []byte) (engines.ResolvedSpec, error) {
 	ref, err := engines.SpecEngine(raw)
@@ -66,7 +66,7 @@ func withoutEmptyImage(spec []byte) []byte {
 }
 
 // placementCUDAStep is the optional deploy step that reads the GPU placements' driver facts
-// from the API (ADR-147). A server that does not report them leaves the check off.
+// from the API (ADR-149). A server that does not report them leaves the check off.
 type placementCUDAStep interface {
 	placementCUDA(ctx context.Context, org string) ([]appdir.PlacementCUDA, error)
 }
@@ -150,7 +150,7 @@ func warnImageCUDA(ctx context.Context, plan deployPlan, steps deploySteps, spec
 }
 
 // warnKnownBroken warns when app.json runs the raw upstream image of a catalog engine that needs
-// fixes to start (ADR-147): the deploy would repeat the failure the engine's fix layer removes.
+// fixes to start (ADR-149): the deploy would repeat the failure the engine's fix layer removes.
 func warnKnownBroken(spec []byte, view deployView) {
 	parsed, err := appspec.Parse(spec)
 	if err != nil {
