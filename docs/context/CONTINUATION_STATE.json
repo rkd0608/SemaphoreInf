@@ -4,6 +4,7 @@
   "status": "2026-12-16 ET (Claude): prod runs release 5ed3684996c0 (main=5ed3684). CLI v0.1.3 published to get.semafore.app (latest). Releases today fixed: Nebius copy store failed the artifact quota probe because Nebius refuses If-None-Match with HTTP 412 code KeyAlreadyExists (probe now accepts any 412, 5ed3684; Expect: 100-continue on all store writes, b4827dc); migrations 0099/0100 were not rerunnable and broke every release after boot (fixed with IF NOT EXISTS plus a rerun lint test, 69bf8e3). Operator reconciled artifact storage for the user's org org_9fefc74a… on prod (inventory_ready=true, 17,545,924,794 bytes counted of 100 GiB, mostly the old Nebius vision copy). Next: the user reruns `sema-app deploy --no-build --timeout 2h` in ~/rq for reality-quest-vision; an operator may need to run artifact preparation via SSM with the user's approval. Earlier today: ADR-140 public workload egress, stock-image AWS CPU workers beside Nebius H100 (cap 8), DB restored from prod-db-final.",
   "blocker": "Egress rules (ADR-140) and AWS CPU workers are not yet verified on a hosted worker. Branch claude/debuggable-failures-1a61cd (import failure codes, request IDs, log lookup, alarms) awaits the user's word to merge; its Postgres-backed tests are unverified. Any other org that existed before migration 0098 stays write-fenced until an operator runs artifact-storage reconcile for it. R06 and Q01-Q08 remain open.",
   "next_steps": [
+    "2026-12-17 Plan 39 R1 (Claude side session, docs only, committed): ADR-151 realtime speech API (docs/adr/0151-realtime-speech-api.md) and ADR-152 catalog/revisions/licences/prices (docs/adr/0152-model-catalog-revisions-licences.md) drafted as PROPOSED for the user's review; amendment notes added to ADR-136 and docs/model-apis.md; public page docs-site/src/pages/model-apis/realtime.mdx (preview, coming soon; site check passes). Key contract points for R2/R3/R4: models:invoke keys connect and mint; grant claims in Semafore-Session-Claims header at attach; control POST /_semafore/v1/control (going_away, credits_low, ending), advisory only; apps opt in with session.realtime_adapter; billing starts at the first upstream frame (adapter must send session.created first); idle counts client frames only; sema_admit_v2 needed. Plan corrections recorded in Plan 39's R1 status row. 11 open questions (ADR-151 §14, ADR-152 §11) await the user. Next: user review of both ADRs, then R2 (semafore-engines adapter), R3 (gateway), R4 (catalog and billing) in parallel.",
     "2026-12-17 Plan 39 R0 (Claude side session, local only, uncommitted until reviewed): B1 metering FIXED locally - the http_stream route started usage at the first response byte, so a non-streaming app's compute was unbilled (630 ms request metered ~10 ms); usage now starts at dispatch to the replica, committed at first byte (gateway.AppDispatchAuthority, appcontrol/appdir ConnectedSince, started_at=GREATEST(admitted_at, now()-backdate)); reproducing tests in pkg/gateway/app_stream_metering_test.go and pkg/directory/appdir/stream_metering_test.go. Prod check needs approval. B3 MERGED in 3e36305 on the user's word: CATALOG_FEATURES (disk_type, cuda); pin_fleet applies the boot disk and derives a missing Nebius GPU CUDA fact from the pinned driver (fallback NEBIUS_DRIVER_CUDA_MAX); Python 424 passed, Go suites pass; not released. B4 FIXED locally: API host verifies weights by streaming hash (appartifact.VerifyObjects, no disk), appspec.MaxArtifactBytes 32->128 GiB, bootstrap cap 48->128 GiB, ADR-141 amended (proposed); open risk: 10-minute grant TTL and 20-minute unrenewed lease. B8 design in docs/plan/39-b8-dedicated-billing.md with 5 user questions. B7 Stripe test-mode checklist in docs/verification/2026-12-17-plan39-r0.md; user supplies sk_test/whsec in the process env. Pre-existing failures on HEAD, not from R0: cmd/sema-app TestGatewayStreamsHTTPAppOnCPU (round 2 gets 503).",
     "Vision deploy: user reruns deploy in ~/rq; watch for preparation: pending and run operator preparation only with the user's approval; then TTS, ASR and the game app.",
     "Verify ADR-140 egress on a hosted worker: metadata, VPC, host, peer and IPv6 refused; public HTTPS and an app-to-app call succeed.",
@@ -311,7 +312,7 @@
     {
       "path": "docs/adr/0136-first-party-realtime-engines.md",
       "claim": "ADR-136 first-party engines as product, run as ordinary apps",
-      "sha256": "64401932f0767e672dc7c16c9fd9d4a66e06665b167b34110a0a172b02695cfd"
+      "sha256": "b62aa345d123898457229d4d6c61f3871ab5aefe3e2f7d1c7179bc571b968f8b"
     },
     {
       "path": "docs/plan/pre-m0-backlog.md",
@@ -666,7 +667,7 @@
     {
       "path": "docs/plan/39-open-model-releases.md",
       "claim": "Plan 39 open model releases: decisions, realtime API design, gaps checked in source, milestones R0-R9; adopted 2026-12-17, R0 in progress",
-      "sha256": "fb082effd5a60071b6bc12694100814c3de3bedb48180ef87d7f97acb6fa83e4"
+      "sha256": "223cf39e949d9d895bca0ca7a6024c9e265c36fb98c495e6da46c765a27447c8"
     },
     {
       "path": "docs/verification/2026-12-17-plan39-r0.md",
@@ -692,6 +693,16 @@
       "path": "docs/adr/0149-engine-catalog.md",
       "claim": "Engine catalog, client-side engine resolution and pre-upload CUDA warning; no engine image built and no GPU smoke run",
       "sha256": "c9bb534687aa8c451714b340bb7846fa9a020e2c9d59c60a234fff0e10d2122f"
+    },
+    {
+      "path": "docs/adr/0151-realtime-speech-api.md",
+      "claim": "ADR-151 realtime speech API contract (proposed, Plan 39 R1)",
+      "sha256": "24e8e2bc28914e4d07615914f5f1e9136a3e2950672a36a9901257dbf201e046"
+    },
+    {
+      "path": "docs/adr/0152-model-catalog-revisions-licences.md",
+      "claim": "ADR-152 catalog, revisions, licence classes and price rule (proposed, Plan 39 R1)",
+      "sha256": "3356b1cd2a414c916698db2af3cff7ad991942e1394f3df78edf218b02fdc999"
     }
   ]
 }

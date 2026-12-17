@@ -1,0 +1,189 @@
+---
+layout: ../../layouts/Doc.astro
+title: Realtime speech
+heading: Talk to open models, <em>live</em>
+lead: One WebSocket or WebRTC endpoint for realtime speech-to-speech models. It speaks a published subset of the OpenAI Realtime protocol, so the OpenAI SDKs connect with a base URL and a key.
+description: The planned Semafore /v1/realtime endpoint for speech-to-speech models, its model names, browser credentials, events, limits, errors and per-second pricing. Preview, not yet available.
+sources: ["docs/adr/0151-realtime-speech-api.md", "docs/adr/0152-model-catalog-revisions-licences.md", "docs/plan/39-open-model-releases.md", "pkg/gateway/app_handshake.go", "pkg/gateway/app_proxy.go", "pkg/directory/appdir/session_grants.go"]
+---
+import Soon from "../../components/Soon.astro";
+import Callout from "../../components/Callout.astro";
+
+<Soon />
+
+<Callout kind="soon" title="Preview design">
+This page describes the API as designed. Nothing on it can be called yet, and details may change before launch. The [changelog](/changelog) will say when it opens.
+</Callout>
+
+## The endpoint
+
+```
+wss://api.semafore.app/v1/realtime?model=MODEL
+```
+
+| Who connects | How | Credential |
+| --- | --- | --- |
+| Your server | WebSocket | `Authorization: Bearer $SEMAFORE_API_KEY`, a service key with `models:invoke` |
+| A browser or mobile app | WebRTC: `POST https://api.semafore.app/v1/realtime/calls?model=MODEL` with an SDP offer, get the SDP answer back | `Authorization: Bearer <client secret>` |
+| A browser where WebRTC fails | WebSocket, same URL | subprotocol `sema-grant.<client secret>` or `openai-insecure-api-key.<client secret>` |
+
+Your API key never goes to a browser. Your server mints a short-lived client secret for each browser session (see [Browser credentials](#browser-credentials)). A WebSocket subprotocol that carries an API key instead of a client secret is refused.
+
+## Model names
+
+| You send | It means |
+| --- | --- |
+| `qwen/qwen3-omni` | A catalog model. Follows the model's current recommended revision. |
+| `qwen/qwen3-omni@2026-12-17` | A pinned revision. It does not change until its published retirement date. |
+| `support-voice` | Your own deployment, by its app name. Works only with keys and client secrets of the organization that owns it. |
+
+A revision names the model weights and the engine build together. When Semafore replaces a preview engine with a tuned one, the unpinned name moves to the new revision; pinned names keep the old one until it retires, and the model page lists every revision with its retirement date.
+
+An app name your organization doesn't own gets the same `model_not_found` as a name that doesn't exist.
+
+## With the OpenAI SDK
+
+Change the base URL and the key. Everything else is the OpenAI Realtime API, within the model's [conformance table](#what-each-model-supports).
+
+```python
+import os
+from openai import AsyncOpenAI
+
+client = AsyncOpenAI(
+    api_key=os.environ["SEMAFORE_API_KEY"],
+    base_url="https://api.semafore.app/v1",
+    websocket_base_url="wss://api.semafore.app/v1",
+)
+
+async with client.realtime.connect(model="qwen/qwen3-omni") as conn:
+    await conn.session.update(session={"type": "realtime", "instructions": "Be brief."})
+    async for event in conn:
+        if event.type == "session.created":
+            print(event.session)  # includes capabilities
+        elif event.type == "response.output_audio.delta":
+            ...  # 16-bit PCM, 24 kHz, base64
+```
+
+## Browser credentials
+
+Your server calls:
+
+```bash
+curl https://api.semafore.app/v1/realtime/client_secrets \
+  -H "Authorization: Bearer $SEMAFORE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "expires_after": {"anchor": "created_at", "seconds": 60},
+    "session": {"type": "realtime", "model": "qwen/qwen3-omni", "instructions": "You are a support agent."},
+    "x_semafore": {"max_session_seconds": 600, "max_spend_micros": 500000, "end_user_id": "user-1234", "locked": ["instructions"]}
+  }'
+```
+
+The answer has OpenAI's shape: `value` (the client secret), `expires_at` (Unix seconds) and `session`, plus `x_semafore` with the resolved revision and the limits it locks.
+
+| Rule | Value |
+| --- | --- |
+| Time to connect | `expires_after.seconds`, 10 to 600, default 60 |
+| Uses | One session. To open another, mint another. |
+| Always locked | The model, `max_session_seconds`, `max_spend_micros` |
+| Locked on request | Paths in `x_semafore.locked`: `instructions`, `audio.output.voice`, `audio.input.turn_detection`, `output_modalities`, `tools`, `tool_choice`. Tools set in the preset are always locked. |
+| Spend cap | `max_spend_micros`, in micro-USD (1,000,000 = $1). Catalog models only. |
+| Revoke | `POST /v1/realtime/client_secrets/revoke` with `{"value": "…"}` before it is used |
+
+Unlike OpenAI's client secrets, a browser can't change a locked field: a `session.update` that tries gets an `error` event with code `locked_by_credential`, and the rest of the update still applies.
+
+## Events
+
+The protocol is a subset of OpenAI Realtime GA, in four tiers:
+
+| Tier | What it is | Examples |
+| --- | --- | --- |
+| 1 | OpenAI events, unchanged | `session.update`, `input_audio_buffer.append`, `conversation.item.create`, `response.create`, `response.output_audio.delta`, `error` |
+| 2 | OpenAI events with extra fields that stock clients ignore | `session.created.session.capabilities`; `response.done.response.usage.x_semafore.audio_seconds`; `turn_detection.type: "semafore_model"` |
+| 3 | Full-duplex events, named as in vLLM-Omni | `response.listen`, `overlap.decision`, `playback.ack`, `session.resume` |
+| 4 | Semafore platform events | `semafore.session.going_away`, `semafore.credits.low`, `semafore.latency`, `semafore.warning` |
+
+Nothing is ignored silently. An event the model doesn't support gets an `error` with `unsupported_operation`; a field it can't honour gets `unsupported_parameter`; and `session.updated` always shows the values in effect.
+
+**Audio.** `audio/pcm` (16-bit mono, 24 kHz) by default, plus `audio/pcmu` and `audio/pcma` (G.711) for telephony bridges. Opus over WebSocket comes later.
+
+### What each model supports
+
+Every session starts with `session.created`, whose `session.capabilities` says what this model and revision can do. `GET /v1/models/{owner}/{name}` returns the same object, plus the conformance table from our test suite.
+
+```json
+{
+  "mode": "turn",
+  "supports_barge_in": true,
+  "supports_audio_truncate": false,
+  "supports_response_cancel": true,
+  "supports_session_resume": false,
+  "tool_mode": "none",
+  "input_formats": ["audio/pcm", "audio/pcmu", "audio/pcma"],
+  "output_formats": ["audio/pcm", "audio/pcmu", "audio/pcma"],
+  "max_session_seconds": 3600,
+  "idle_timeout_seconds": 120,
+  "first_event_timeout_seconds": 10
+}
+```
+
+### Full-duplex models
+
+Some models listen and speak at the same time. They use the same endpoint; `capabilities.mode` is `"duplex"`. They decide when to speak themselves (`turn_detection` is `semafore_model`), so `input_audio_buffer.commit` and `response.create` have no effect, and their continuous output is wrapped in `response.created` / `response.done` pairs so a stock OpenAI client still plays it. A stock client gets talk-and-listen; the Semafore JS SDK and the playground also handle the tier-3 events. Use WebRTC for duplex models where you can.
+
+## Limits
+
+| Limit | Value | Ends with |
+| --- | --- | --- |
+| Session length | 60 minutes, or less if the client secret says so | `max_duration` |
+| Idle | 120 seconds with nothing from the client. Audio frames count, silence included. | `idle_timeout` |
+| First event | 10 seconds from connecting to the client's first event | `unjoined` |
+
+Before a planned end (the time limit, a platform drain, credit running out) you get `semafore.session.going_away` with `time_left_ms`. Your own deployments use the limits in their `app.json`.
+
+### How a session ends
+
+The close reason tells you why. These are added to the [close codes](/close-codes) for realtime sessions:
+
+| Code | Reason | Meaning |
+| --- | --- | --- |
+| 1008 | `insufficient_credit` | The credit held for the session ran out. |
+| 1001 | `drain` | The platform moved capacity; reconnect. |
+| 1011 | `model_error` | The model failed. |
+| 1008 | `unjoined` | No client event within 10 seconds. Not charged. |
+
+## Errors before connecting
+
+Refusals use OpenAI's error body, `{"error": {"type", "code", "message", "param"}}`.
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `invalid_model` | `model` is missing or not a valid name. |
+| 401 | `invalid_api_key` | No valid key, or the key lacks `models:invoke`. |
+| 401 | `invalid_grant` | The client secret is unknown, expired, revoked or used. |
+| 401 | `api_key_in_browser` | An API key was sent in a subprotocol. |
+| 402 | `insufficient_credit` | Your credit doesn't cover a minute at the model's price. |
+| 402 | `spend_limit_reached` | The session would pass your monthly limit. |
+| 403 | `model_not_licensed_for_api` | The model's licence allows only the playground and benchmarks. |
+| 404 | `model_not_found` | No such model, or an app your organization doesn't own. |
+| 409 | `model_not_realtime` | Your app doesn't speak this API. |
+| 410 | `model_retired` | The pinned revision has retired; the message names its replacement. |
+| 429 | `concurrency_limit_reached` | Your organization is at its session limit. Retry after `Retry-After`. |
+| 503 | `capacity_busy` / `capacity_starting` | No capacity right now. Retry after `Retry-After`. |
+
+429 means you are at a limit of yours; 503 means we are out of capacity for the moment.
+
+## Pricing
+
+Catalog models are priced per connected minute and billed per second.
+
+- The clock starts at `session.created`, when a replica is attached and ready. Waiting in line, cold starts and failed setups are free.
+- Seconds are rounded down, with no minimum. Silence is billed at the full rate.
+- When the session is admitted, its cost up to its limits is held against your credit. You get `semafore.credits.low` at 80% of the hold, and the session ends with `insufficient_credit` when it runs out. At the end you are charged only for the seconds used.
+- Your own deployments called by app name are not charged per minute: you pay for their GPU time instead.
+
+Prices are set from our own measured sessions per GPU, and every model page shows the benchmark behind them. See [Pricing per use](/model-apis/pricing) for credit and limits.
+
+## Licences
+
+Models under non-commercial or research licences, and models whose licence is still under review, are available only in the console playground and on the benchmark pages. API keys get `model_not_licensed_for_api`, and they can't be deployed as your own copy.

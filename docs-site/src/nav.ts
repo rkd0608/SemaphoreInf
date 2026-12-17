@@ -44,6 +44,7 @@ export const nav: NavGroup[] = [
     { slug: "model-apis", label: "Catalog" },
     { slug: "model-apis/auth", label: "Authentication" },
     { slug: "model-apis/voice", label: "Realtime voice" },
+    { slug: "model-apis/realtime", label: "Realtime speech (preview)" },
     { slug: "model-apis/world", label: "World models" },
     { slug: "model-apis/pricing", label: "Pricing per use" },
   ] },

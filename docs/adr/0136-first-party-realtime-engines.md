@@ -4,6 +4,13 @@ Status — direction accepted by the user, 2026-12-08 ET ([Plan 33](../plan/33-r
 Narrows [ADR-006](0006-vllm-omni-binding.md) and widens [ADR-027](0027-experimental-engine-extension.md)
 from experimental to product. Keeps [ADR-056](0056-black-box-realtime-app-contract.md) as is. Not built.
 
+**Amendment proposed 2026-12-17** by [ADR-152](0152-model-catalog-revisions-licences.md) §9 (Plan 39,
+awaiting the user's review): a catalog model may first be served as a **preview** on a pinned stock
+open engine or the lab's reference code (`serving_tier: preview`) before any Semafore engine exists.
+The gates below then decide the **alias swap**: a tuned revision takes over the model's floating
+name only after passing them and the same conformance suite as the preview; dated revisions keep
+serving until their published retirement date. Rules 2 and 4 are unchanged.
+
 ## Context
 
 For realtime voice, the engine sets the latency. The platform can't make an engine faster.
