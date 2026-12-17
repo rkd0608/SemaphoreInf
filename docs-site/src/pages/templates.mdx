@@ -96,12 +96,12 @@ sema-app connect --message "hello"
 
 Serves a small open model (Qwen2.5-0.5B-Instruct at a pinned revision) with vLLM's
 OpenAI-compatible API. Each streaming request is one session. There is no `Dockerfile`: the app
-runs the pinned public vLLM image, and the model files are uploaded as
-[artifacts](/weights).
+names a Semafore-tested [engine](/engines), `vllm@0.10-cu128`, and the model files are uploaded
+as [artifacts](/weights).
 
 | File | Purpose |
 |---|---|
-| `app.json` | The pinned vLLM image, command, GPU and an empty weights manifest. |
+| `app.json` | The vLLM engine, command, GPU and an empty weights manifest. |
 | `fetch-weights.sh` | Downloads the pinned model into `./weights`. |
 | `request.sh` | Streams one completion from the deployed app. |
 | `README.md` | What each file does. |
@@ -110,9 +110,11 @@ runs the pinned public vLLM image, and the model files are uploaded as
 
 `init` generates `app.json` from these values:
 
-<CodeFile path="apps/starter.go" lines="99-126" title="apps/starter.go (the llm starter's spec)" />
+<CodeFile path="apps/starter.go" lines="98-138" title="apps/starter.go (the llm starter's spec)" />
 
-It also adds `"artifacts": {"mount_path": "/semaphore/artifacts/model", "files": []}`. The
+`app.json` names the engine (`"engine": "vllm@0.10-cu128"`) instead of an image digest. The CLI
+resolves it on every `validate` and `deploy` to the engine's pinned image and its verified image
+proof, so a newer CLI with a fixed engine needs no edit to your project. It also adds `"artifacts": {"mount_path": "/semaphore/artifacts/model", "files": []}`. The
 `files` list starts empty; `sema-app deploy` fills it from `./weights` with each file's path,
 size and SHA-256. vLLM reads the model from that mount path.
 

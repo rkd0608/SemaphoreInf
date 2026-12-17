@@ -589,6 +589,16 @@ def switch_worker_image(catalog: dict, nebius: dict, placement: str, image: str,
                              "nebius_profile_file": "updated" if shared else "unchanged"}
 
 
+def fleet_image_record(live: dict, placement: str, image: str) -> dict:
+    """The live release record's extra fields with one placement's worker image changed.
+
+    The release's own catalog features are kept, never this checkout's (ADR-146)."""
+    extra = {k: v for k, v in live.items() if k not in ("version", "agent_sha256", "deployed_at")}
+    extra["catalog_features"] = list(live.get("catalog_features", []))
+    extra["worker_image"] = {**live.get("worker_image", {}), placement: image}
+    return extra
+
+
 def cmd_fleet_image(args) -> None:
     """Show, and with --apply make, a placement's switch to another worker image."""
     env = Environment(ENVS[args.env])
@@ -617,8 +627,7 @@ def cmd_fleet_image(args) -> None:
         current = Release(agent.parent, live.get("version", "live"), sha, "")
         roll(env, current, None, release_gate.load_role_scripts(
             env, sha, sorted({role_script_name(n) for n in ROLL_ORDER})), only=["api", "controller"])
-    record(env, current, **{k: v for k, v in live.items() if k not in ("version", "agent_sha256", "deployed_at")},
-           worker_image={args.placement: args.image})
+    record(env, current, **fleet_image_record(live, args.placement, args.image))
     log(f"{args.placement} now boots {args.image} for new workers; running workers are unchanged")
 
 
@@ -792,8 +801,12 @@ def rollback(env: Environment, previous: dict, updated: list[str], *, failed: Re
             f"ROLLBACK FAILED for {env.config.name}: {error}. Hosts touched: {updated}. "
             f"Release the previous version by hand: semafore_deploy.py release --env {env.config.name} "
             "--release <its directory> --canary off") from error
+    # The record describes the release now running: its catalog features, not this checkout's,
+    # so a later fleet-image or rollback does not hand it a field it rejects (ADR-146).
     record(env, target, rolled_back_from=failed.version, rollback_reason=reason[:500],
-           rolled_back_at=release_gate.now_iso())
+           rolled_back_at=release_gate.now_iso(),
+           catalog_features=list(previous.get("catalog_features", [])),
+           **({"worker_image": previous["worker_image"]} if "worker_image" in previous else {}))
     log(f"{env.config.name} is back on {previous.get('version')}")
 
 

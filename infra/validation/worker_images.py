@@ -167,6 +167,13 @@ def select_image(config: dict, name: str, images: dict[str, dict] | None = None)
     gpu = config.get("gpu") or {}
     if gpu.get("type") != image["gpu_type"]:
         raise WorkerImageMismatch(f"worker image {name} is for {image['gpu_type']}, not {gpu.get('type')}")
+    # A multi-GPU worker (an NVSwitch machine) needs an image baked for that many GPUs: only
+    # such a profile gets fabric manager and NSCQ (provision-r7-gpu.sh).
+    baked_for = int(json.loads((ROOT / image["gpu_profile"]).read_text()).get("gpu_count") or 1)
+    if int(gpu.get("count") or 1) > baked_for:
+        raise WorkerImageMismatch(
+            f"worker image {name} is baked for {baked_for} GPU(s) per worker without fabric manager; "
+            f"this placement has {gpu.get('count')} GPUs per worker and needs a multi-GPU variant")
     return {
         **config,
         "image_id": image["image_id"],

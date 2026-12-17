@@ -53,3 +53,24 @@ the image registry. No SSH.
 material; with `SEMA_TEST_DOCKER=1` it provisions a simulated host (CPU and GPU) in the pinned
 helper image with stubbed system tools, checks the daemon configuration, order (Docker, helper
 pull, preflight), the CDI unit and cleanup, and that an unverified agent stops the build.
+
+## GPU image variants and the R595 driver (ADR-146)
+
+`images.json` lists every GPU image variant a placement can boot: its Nebius image ID, the GPU
+profile it was baked from (path and SHA-256), the CUDA its driver supports and its artifact
+manifest. `h100-r575` (driver 575.57.08, CUDA 12.9) is the image serving today. `h100-r595`
+(driver 595.112.13, CUDA 13.2, open kernel modules, fabric manager and NSCQ) is `pending_bake`.
+
+- `provision-r7-gpu.sh` installs whatever driver the manifest and profile agree on, with
+  `--kernel-module-type=open`. It checks that `nvidia-smi` reports the CUDA version
+  `infra/worker-ami/gpu/driver-cuda.json` gives for that driver, and installs fabric manager
+  and NSCQ for multi-GPU profiles.
+- `fetch_artifacts.py` downloads and verifies a variant's pinned artifacts into a new
+  directory. Its `manifest.json` is a byte copy of the pinned source, which the bake checks.
+- `infra/validation/nebius_gpu_bake.py` refuses a plan whose profile, manifest, driver or CUDA
+  maximum disagree with the variant, before anything is created.
+- `infra/deploy/semafore_deploy.py fleet-image` switches a placement between variants. It
+  moves the image ID, profile digest and catalog `cuda` fact together. It is a dry run unless
+  `--apply` is passed.
+
+The rollout order, exact commands and costs are in ADR-146. Nothing there has been run.

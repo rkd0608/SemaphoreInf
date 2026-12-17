@@ -59,6 +59,11 @@ API and the controller (older binaries reject unknown catalog fields), an operat
 worker images pin 575.57.08 — and updates `infra/validation/staging_nebius.py fleet_catalog`
 to emit it. That step is not part of this change.
 
+**Update 2026-12-17 (ADR-146):** the catalog generators now derive `cuda.driver_max` from the
+profile each placement's image was baked from. Revisions record their image's CUDA, and the
+allocator routes by it. ADR-147 adds a local warning before upload, and the refusal now names the
+catalog engine to use.
+
 ## Not covered
 
 - Images that ship CUDA without NVIDIA's env (some PyTorch wheels bundle it); ADR-144 catches

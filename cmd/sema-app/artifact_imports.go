@@ -115,7 +115,7 @@ func runArtifactImport(action string, args []string, out io.Writer) error {
 		if source == "" {
 			source = filepath.Join(filepath.Dir(specPath), artifactSourceFile)
 		}
-		spec, err := appspec.Load(specPath)
+		spec, err := loadAppSpec(specPath)
 		if err != nil {
 			return err
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/engines"
 )
 
 // Image CUDA preflight (ADR-145). A GPU image built for a newer CUDA major than a worker's
@@ -89,6 +90,17 @@ func (e *ImageCUDAError) suggestion() string {
 	if !strings.Contains(tag, "vllm") {
 		return ""
 	}
+	if catalog, err := engines.Load(); err == nil {
+		types := make([]string, 0, len(e.Placements))
+		for _, p := range e.Placements {
+			if p.GPU.Type != "" {
+				types = append(types, p.GPU.Type)
+			}
+		}
+		if engine := catalog.Suggest(tag, e.fleetMajor(), types); engine != "" {
+			return engine
+		}
+	}
 	repo, version, _ := strings.Cut(tag, ":")
 	if i := strings.LastIndex(version, "-cu"); i > 0 {
 		version = version[:i]
@@ -165,6 +177,50 @@ func (s *Store) SetPlacementCUDA(fleet []PlacementCUDA) error {
 	return nil
 }
 
+// PlacementCUDAView is a placement's driver fact as the capabilities endpoint reports it, so
+// the CLI can warn before an upload that the server would refuse (ADR-147).
+type PlacementCUDAView struct {
+	Name                   string `json:"name"`
+	Provider               string `json:"provider,omitempty"`
+	GPUType                string `json:"gpu_type,omitempty"`
+	GPUCount               int    `json:"gpu_count,omitempty"`
+	AnyRevision            bool   `json:"any_revision,omitempty"`
+	DriverMax              string `json:"driver_max,omitempty"`
+	ForwardCompatibleMajor int    `json:"forward_compatible_major,omitempty"`
+}
+
+// PlacementCUDAFacts lists the driver facts the deploy preflight uses; empty while none is
+// declared, when the preflight is off.
+func (s *Store) PlacementCUDAFacts() []PlacementCUDAView {
+	out := make([]PlacementCUDAView, 0, len(s.placementCUDA))
+	for _, p := range s.placementCUDA {
+		view := PlacementCUDAView{Name: p.Name, Provider: p.Provider, GPUType: p.GPU.Type, GPUCount: p.GPU.Count,
+			AnyRevision: p.AnyRevision, ForwardCompatibleMajor: p.ForwardCompatibleMajor}
+		if !p.DriverMax.IsZero() {
+			view.DriverMax = p.DriverMax.String()
+		}
+		out = append(out, view)
+	}
+	return out
+}
+
+// PlacementCUDAFromView reads a reported fact back; it refuses a malformed driver version.
+func PlacementCUDAFromView(v PlacementCUDAView) (PlacementCUDA, error) {
+	p := PlacementCUDA{Name: v.Name, Provider: v.Provider, GPU: appspec.GPU{Type: v.GPUType, Count: v.GPUCount},
+		AnyRevision: v.AnyRevision, ForwardCompatibleMajor: v.ForwardCompatibleMajor}
+	if v.DriverMax != "" {
+		max, err := appspec.ParseCUDAVersion(v.DriverMax)
+		if err != nil {
+			return PlacementCUDA{}, fmt.Errorf("placement %s: %w", v.Name, err)
+		}
+		p.DriverMax = max
+	}
+	if p.ForwardCompatibleMajor < 0 {
+		return PlacementCUDA{}, fmt.Errorf("placement %s: invalid forward-compatible major", v.Name)
+	}
+	return p, nil
+}
+
 // checkImageCUDA runs the preflight on an organization spec and its proof and returns the
 // CUDA version the revision records for placement (ADR-146), empty when none is needed. The
 // need is recorded even while no placement declares a driver fact, so routing holds as soon as
@@ -207,11 +263,14 @@ func checkRevisionDriver(ctx context.Context, tx pgx.Tx, revision string, driver
 	}
 	var need string
 	err := tx.QueryRow(ctx, `SELECT COALESCE(to_jsonb(v)->>'image_cuda','') FROM app_org_revisions v WHERE revision_id=$1`, revision).Scan(&need)
-	if errors.Is(err, pgx.ErrNoRows) || need == "" {
-		return nil
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // not an organization revision: nothing recorded
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("read revision CUDA: %w", err)
+	}
+	if need == "" {
+		return nil
 	}
 	v, err := appspec.ParseCUDAVersion(need)
 	if err != nil || driver.Runs(v) {

@@ -135,7 +135,7 @@ func runLocalApp(args []string) error {
 	if flags.NArg() != 0 {
 		return errors.New("app run accepts options only")
 	}
-	spec, err := appspec.Load(*path)
+	spec, err := loadAppSpec(*path)
 	if err != nil {
 		return err
 	}

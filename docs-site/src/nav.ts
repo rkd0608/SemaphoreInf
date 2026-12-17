@@ -10,6 +10,7 @@ export const nav: NavGroup[] = [
     { slug: "install", label: "Install the CLI" },
     { slug: "concepts", label: "Core concepts" },
     { slug: "templates", label: "Templates" },
+    { slug: "engines", label: "Engines" },
   ] },
   { title: "Build an app", items: [
     { slug: "app-json", label: "The app.json file" },

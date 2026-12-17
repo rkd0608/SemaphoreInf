@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 CONFIG_PATH = Path(__file__).resolve().parent / "canary.json"
+# The Semafore engine catalog (ADR-147) the CLI embeds; a reference app may name an engine.
+ENGINE_CATALOG = Path(__file__).resolve().parents[2] / "pkg" / "engines" / "catalog.json"
 APP_NAME = re.compile(r"^canary-[a-z0-9][a-z0-9-]{0,40}$")
 ORG_ID = re.compile(r"^org_[0-9a-f]{64}$")
 HF_REPOSITORY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -78,6 +80,8 @@ class AppConfig:
     hf_repository: str = ""
     hf_revision: str = ""
     weight_files: tuple[WeightFile, ...] = ()
+    # A catalog engine (ADR-147) the app's app.json names in place of an image.
+    engine: str = ""
 
     @property
     def uses_gpu(self) -> bool:
@@ -190,6 +194,9 @@ def _app(key: str, raw: dict) -> AppConfig:
         "name" not in overrides and "gpu" not in overrides,
         f"{key}: set name and gpu outside spec_overrides",
     )
+    engine = raw.get("engine", "")
+    if engine:
+        _check_engine(key, engine, template, gpu.get("type", ""), deploy_with, overrides)
     weights = raw.get("weights") or {}
     hub = weights.get("huggingface") or {}
     files = tuple(
@@ -229,6 +236,28 @@ def _app(key: str, raw: dict) -> AppConfig:
         hf_repository=hub.get("repository", ""),
         hf_revision=hub.get("revision", ""),
         weight_files=files,
+        engine=engine,
+    )
+
+
+def _check_engine(
+    key: str, engine: str, template: str, gpu_type: str, deploy_with: tuple, overrides: dict
+) -> None:
+    """A canary engine is a published catalog entry for the app's GPU, deployed by a CLI that
+    resolves engines (the candidate: a published CLI may predate them)."""
+    catalog = json.loads(ENGINE_CATALOG.read_text())
+    entry = next((e for e in catalog.get("engines", []) if e.get("ref") == engine), None)
+    _require(entry is not None, f"{key}: engine {engine!r} is not in the engine catalog")
+    _require(bool(entry.get("image")), f"{key}: engine {engine} is not published yet")
+    _require(template == "llm", f"{key}: an engine runs the llm starter")
+    _require(
+        gpu_type in entry.get("gpu_types", []),
+        f"{key}: engine {engine} is not tested on {gpu_type or 'CPU'}",
+    )
+    _require(deploy_with == ("candidate",), f"{key}: an engine app deploys with the candidate CLI")
+    _require(
+        "image" not in overrides and "engine" not in overrides,
+        f"{key}: set engine outside spec_overrides, and no image with it",
     )
 
 

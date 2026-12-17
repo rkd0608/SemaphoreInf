@@ -28,6 +28,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/diagnostics"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/engines"
 )
 
 // deployedStatus is the organization app read the deploy waits on (?view=runtime).
@@ -74,7 +75,10 @@ type deployPlan struct {
 	timeout, poll   time.Duration
 	hasArtifacts    bool
 	gatewayOverride string
-	trace           *deployTrace
+	// engine is the catalog engine app.json names (ADR-147); its image and proof replace
+	// app.json's image at upload.
+	engine string
+	trace  *deployTrace
 }
 
 // loadDeployPlan reads the project and refuses, before any build or upload, anything that would
@@ -107,6 +111,16 @@ func loadDeployPlan(dir string, opts deployOptions) (deployPlan, error) {
 		plan.dockerfile = true
 	}
 	plan.build = plan.dockerfile && !opts.noBuild
+	// ADR-147: an engine names its own pinned image, so there is nothing to build.
+	if plan.engine, err = engines.SpecEngine(raw); err != nil {
+		return deployPlan{}, err
+	}
+	if plan.engine != "" && plan.build {
+		return deployPlan{}, fmt.Errorf("app.json names engine %s, which runs its pinned image, and there is a Dockerfile here. Remove the engine to build your own image, or pass --no-build to deploy the engine", plan.engine)
+	}
+	if plan.engine != "" {
+		plan.build = false
+	}
 	sourcePath := filepath.Join(dir, artifactSourceFile)
 	if _, err := os.Stat(sourcePath); err == nil {
 		if spec.Artifacts == nil {
@@ -143,12 +157,22 @@ func loadDeployPlan(dir string, opts deployOptions) (deployPlan, error) {
 			if err != nil {
 				return deployPlan{}, err
 			}
+			if plan.engine != "" {
+				// Keep naming the engine, not its digest.
+				if pinned, err = engines.WithEngine(withoutEmptyImage(pinned), plan.engine); err != nil {
+					return deployPlan{}, err
+				}
+			}
 			raw = append(pinned, '\n')
 			plan.raw, plan.pinnedWeights = raw, len(files)
 		}
 	}
 	if !plan.build {
-		if _, err := appspec.Parse(raw); err != nil {
+		resolved, err := resolveSpecEngine(raw)
+		if err != nil {
+			return deployPlan{}, err
+		}
+		if _, err := appspec.Parse(resolved.Spec); err != nil {
 			if plan.dockerfile {
 				return deployPlan{}, fmt.Errorf("app.json is not deployable as it is (%v). Drop --no-build so deploy builds your Dockerfile", err)
 			}
@@ -223,6 +247,7 @@ func runDeployFlow(ctx context.Context, plan deployPlan, steps deploySteps, out 
 	if err != nil {
 		return deployedStatus{}, err
 	}
+	warnImageCUDA(ctx, plan, steps, raw, proof, view)
 	artifactID := ""
 	if plan.publicImport != nil {
 		task := view.start("Importing weights", "Importing pinned public artifacts")
@@ -282,6 +307,16 @@ func runDeployFlow(ctx context.Context, plan deployPlan, steps deploySteps, out 
 func prepareDeployImage(ctx context.Context, plan *deployPlan, steps deploySteps, view deployView) ([]byte, []byte, error) {
 	proofPath := filepath.Join(plan.dir, imageProofFile)
 	if !plan.build {
+		if plan.engine != "" {
+			resolved, err := resolveSpecEngine(plan.raw)
+			if err != nil {
+				return nil, nil, err
+			}
+			e := resolved.Engine.Engine
+			view.plain("Using engine %s (%s)", e.Ref, resolved.Engine.Image)
+			view.step(term.GlyphDone, "Using engine", e.Ref+" · CUDA "+e.CUDA+" · "+shortDigest(resolved.Engine.Image))
+			return resolved.Spec, resolved.Proof, nil
+		}
 		if plan.dockerfile {
 			view.plain("Using the pinned image in app.json (--no-build).")
 		}

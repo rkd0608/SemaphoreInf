@@ -72,6 +72,9 @@ def test_select_image_moves_image_and_profile_together_and_refuses_unbaked_image
         wi.select_image(h100_config(), "h100-r595", images)
     with pytest.raises(wi.WorkerImageMismatch, match="not L40S"):
         wi.select_image({"gpu": {"type": "L40S", "count": 1}}, "h100-r575", baked)
+    # An 8-GPU NVSwitch worker needs fabric manager, which only a multi-GPU profile installs.
+    with pytest.raises(wi.WorkerImageMismatch, match="multi-GPU variant"):
+        wi.select_image(dict(h100_config(), gpu={"type": "H100", "count": 8}), "h100-r595", baked)
 
 
 def test_fleet_catalog_declares_the_fact_for_known_profiles():

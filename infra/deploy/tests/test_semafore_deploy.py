@@ -174,3 +174,27 @@ def test_fleet_image_subcommand_is_registered_and_dry_run_by_default():
         ["fleet-image", "--env", "stage", "--placement", "nebius-h100", "--image", "h100-r595"])
     assert args.func is deploy.cmd_fleet_image and not args.apply
     _json.dumps(vars(args), default=str)
+
+
+def test_fleet_image_record_keeps_the_release_features_and_other_placements():
+    live = {"version": "v1", "agent_sha256": "a" * 64, "deployed_at": "t",
+            "catalog_features": [], "worker_image": {"nebius-h100": "h100-r595", "nebius-l40s": "l40s"}}
+    extra = deploy.fleet_image_record(live, "nebius-h100", "h100-r575")
+    assert extra["catalog_features"] == [] and "version" not in extra
+    assert extra["worker_image"] == {"nebius-h100": "h100-r575", "nebius-l40s": "l40s"}
+    # A second switch merges instead of passing worker_image twice.
+    again = deploy.fleet_image_record({**live, **extra}, "nebius-h100", "h100-r595")
+    assert again["worker_image"]["nebius-h100"] == "h100-r595"
+    # An old record without features gets none: the gate then refuses a cuda catalog.
+    assert deploy.fleet_image_record({"version": "v0"}, "p", "i")["catalog_features"] == []
+
+
+def test_rollback_records_the_previous_release_features(monkeypatch):
+    written = {}
+    monkeypatch.setattr(deploy.release_gate, "write_json", lambda env, key, body: written.update(body))
+    env = type("E", (), {"config": type("C", (), {"name": "stage"})()})()
+    release = deploy.Release(Path("/x"), "v-old", "b" * 64, "")
+    deploy.record(env, release, catalog_features=[])
+    assert written["catalog_features"] == []
+    deploy.record(env, release)
+    assert written["catalog_features"] == ["cuda"]

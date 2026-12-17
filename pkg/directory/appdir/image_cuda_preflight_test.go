@@ -51,7 +51,9 @@ func TestImageCUDAPreflightRefusesTheCUDA13ImageOnCUDA12Workers(t *testing.T) {
 	for _, want := range []string{
 		"vllm/vllm-openai:v0.35.0 is built for CUDA 13.2 (CUDA_VERSION=13.2.1 in its image config)",
 		"supports at most CUDA 12 (nebius-h100: driver supports CUDA 12.9)",
-		"vllm/vllm-openai:v0.35.0-cu129",
+		// ADR-147: the suggestion is the catalog engine that runs on the fleet (no v0.35.0-cu129
+		// tag exists upstream).
+		`set "engine": "vllm@0.10-cu128" in app.json`,
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("message lacks %q:\n%s", want, err)

@@ -53,6 +53,16 @@ container toolkit (currently `computeimage-e00q00k3ynmtj8rs8k`, driver 575.57.08
 Semafore agent is not baked in: each worker downloads the release's agent and checks its
 SHA-256 before running it. Rebuild the image only to change the driver stack.
 
+Image variants are listed in `infra/worker-image-nebius/images.json`. Switch a placement between
+them with `fleet-image`, which moves the image ID, the profile digest and the catalog's `cuda`
+fact together (ADR-146). It is a dry run without `--apply`:
+
+```bash
+python3 infra/deploy/semafore_deploy.py fleet-image --env stage --placement nebius-h100 --image h100-r595
+```
+
+`h100-r595` (driver 595.112.13, CUDA 13.2) is not baked yet; ADR-146 has the approval steps.
+
 ## One-time setup (already done once per account/environment)
 
 ```bash

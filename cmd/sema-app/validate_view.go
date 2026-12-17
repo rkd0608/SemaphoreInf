@@ -22,8 +22,19 @@ func validateAtTerminal(m term.Mode, out io.Writer, path string) error {
 	if readErr != nil {
 		return fmt.Errorf("app spec: read: %w", readErr)
 	}
-	spec, err := appspec.Parse(data)
+	var spec appspec.Spec
+	resolved, err := resolveSpecEngine(data)
+	if err == nil {
+		if resolved.Engine != nil {
+			data = resolved.Spec // a parse error points into the spec as resolved
+		}
+		spec, err = appspec.Parse(data)
+	}
 	lines := validateScreen(m, path, data, spec, err)
+	if err == nil && resolved.Engine != nil {
+		e := resolved.Engine.Engine
+		lines = append(lines, "    "+m.Paint(term.ToneMuted, m.Text(fmt.Sprintf("engine %s · vLLM %s · CUDA %s · %s", e.Ref, e.Version, e.CUDA, e.Status))))
+	}
 	if _, werr := fmt.Fprintln(out, strings.Join(lines, "\n")); werr != nil {
 		return werr
 	}

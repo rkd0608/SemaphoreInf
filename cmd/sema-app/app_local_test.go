@@ -107,8 +107,16 @@ func TestInitStarterTemplatesAndGPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The starter names the Semafore-tested engine; the CLI resolves it to the pinned image.
+	if !strings.Contains(string(raw), `"engine": "vllm@0.10-cu128"`) || strings.Contains(string(raw), `"image"`) {
+		t.Fatalf("llm app.json does not name the engine:\n%s", raw)
+	}
+	resolved, err := resolveSpecEngine(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var llm appspec.Spec
-	if err := json.Unmarshal(raw, &llm); err != nil {
+	if err := json.Unmarshal(resolved.Spec, &llm); err != nil {
 		t.Fatal(err)
 	}
 	if llm.Protocol != "http_stream" || llm.GPU != (appspec.GPU{Type: "L40S", Count: 1}) || llm.Artifacts == nil ||

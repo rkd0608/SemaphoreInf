@@ -132,7 +132,7 @@ func runCommand(args []string) error {
 			return validateAtTerminal(m, os.Stdout, *path)
 		}
 	}
-	spec, err := appspec.Load(*path)
+	spec, err := loadAppSpec(*path)
 	if err != nil {
 		return err
 	}
