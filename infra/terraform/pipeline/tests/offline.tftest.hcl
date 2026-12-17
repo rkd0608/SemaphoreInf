@@ -47,6 +47,11 @@ run "release_failures_alarm_per_environment" {
 
 run "no_email_without_an_address" {
   command = plan
+  # terraform.tfvars names the real address; this case checks the empty default.
+  variables {
+    alarm_email        = ""
+    canary_alert_email = ""
+  }
   assert {
     condition     = length(aws_sns_topic_subscription.release_alarm_email) == 0
     error_message = "No subscription without an address."
