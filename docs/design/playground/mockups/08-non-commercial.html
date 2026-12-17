@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>08 Non-commercial model · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="models" data-credit="18.40" data-regime="paying" data-label="08 · Playground-only model">
+<div id="content">
+  <div data-model-head="personaplex" data-tab="playground" data-viewer="paying" data-temp="warm|Warm now · started 6 min ago"></div>
+
+  <div class="notice" data-tone="warn" style="margin-bottom:14px"><i data-icon="lock"></i><div>
+    <strong>Playground and benchmarks only.</strong> PersonaPlex is released under the NVIDIA Open Model License, which we haven't finished reviewing for commercial hosting. Until we have, it can't be called with an API key or deployed as a dedicated copy, even on a paid account. Sessions here are billed from your credit at the preview price.
+    <a class="pg-link" href="#">Read the licence</a> · <a class="pg-link" href="#">Get notified when the API opens</a></div></div>
+
+  <div data-session="ready" data-target="catalog" data-regime="paying" data-model="personaplex"></div>
+
+  <div class="grid cols-even" style="margin-top:14px">
+    <section class="card"><header class="card-head"><h2 class="card-title">Get code</h2><span class="badge" data-plain>Not available</span></header>
+      <div class="card-body stack" style="gap:10px"><p class="muted">An API key gets <span class="mono">403 model_not_licensed_for_api</span> for this model. Code export opens when the licence review allows API use.</p>
+      <div class="pg-row"><button class="btn" type="button" disabled><i data-icon="code" data-size="14"></i>Get code</button><button class="btn" type="button" disabled><i data-icon="rocket" data-size="14"></i>Deploy dedicated</button></div></div></section>
+    <section class="card"><header class="card-head"><h2 class="card-title">Similar, and commercial</h2></header>
+      <div class="card-body pg-spread"><div><b>Qwen3-Omni</b><div class="pg-mini">Apache-2.0 · turn-based · API and dedicated available</div></div><a class="btn" href="02-model-page.html">Open</a></div></section>
+  </div>
+
+  <section class="mk-notes"><h2>Design notes · non-commercial / needs-review model</h2><ol>
+    <li>Licence class <code>needs_review</code> with <code>playground_allowed = true</code> (ADR-152 §5). The badge in the title, the lock on the API tab, greyed "Get code" and "Deploy dedicated" all carry the same reason; nothing is silently hidden.</li>
+    <li>A paying org is shown on purpose: payment does not unlock it. A <code>non_commercial</code> model reads the same with "Research / non-commercial licence".</li>
+    <li>Full-duplex controls: no turn detection (the model decides), push-to-talk disabled, a headphones hint. The duplex events <code>response.listen</code> and <code>overlap.decision</code> appear as markers in the transcript and the event log when live.</li>
+    <li><span class="gap">Gap:</span> the reason text and licence URL for <code>needs_review</code> should come from the catalog (<code>licence.note</code>), not be hard-coded in the console (R4).</li>
+  </ol></section>
+</div>
+<script type="module" src="assets/pg.js"></script>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

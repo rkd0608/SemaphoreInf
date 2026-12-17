@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>02c Model API tab · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="models" data-credit="4.70" data-regime="strict" data-label="02c · API tab">
+<div id="content">
+  <div data-model-head="qwen3-omni" data-tab="api" data-viewer="strict"></div>
+
+  <div class="grid cols-2">
+    <div class="stack">
+      <section class="card">
+        <header class="card-head"><h2 class="card-title">Call it from code</h2>
+          <div class="segmented" role="group"><button aria-pressed="true">Python</button><button>JS (browser)</button><button>curl</button><button>Semafore SDK</button></div></header>
+        <div class="card-body stack" style="gap:10px">
+          <div class="pg-spread"><span class="card-note">Stock OpenAI SDK, base URL changed. Key in <span class="mono">SEMAFORE_API_KEY</span>.</span><button class="btn btn-sm" type="button"><i data-icon="copy" data-size="13"></i>Copy</button></div>
+<pre class="pg-code"><span class="k">from</span> openai <span class="k">import</span> AsyncOpenAI
+
+client = AsyncOpenAI(
+    base_url=<span class="s">"https://api.semafore.app/v1"</span>,
+    websocket_base_url=<span class="s">"wss://api.semafore.app/v1"</span>,
+    api_key=os.environ[<span class="s">"SEMAFORE_API_KEY"</span>],
+)
+
+<span class="c"># Pinned revision: keeps serving until its retirement date.</span>
+<span class="c"># Use "qwen/qwen3-omni" to follow new revisions (e.g. a tuned engine).</span>
+<span class="k">async with</span> client.realtime.connect(model=<span class="h">"qwen/qwen3-omni@2026-12-17"</span>) <span class="k">as</span> conn:
+    <span class="k">await</span> conn.session.update(session={
+        <span class="s">"type"</span>: <span class="s">"realtime"</span>,
+        <span class="s">"audio"</span>: {<span class="s">"output"</span>: {<span class="s">"voice"</span>: <span class="s">"Chelsie"</span>}},
+    })
+    ...</pre>
+        </div>
+      </section>
+
+      <section class="card">
+        <header class="card-head"><h2 class="card-title">Revisions</h2><span class="card-note">the alias moves; pins don't</span></header>
+        <div class="table-wrap" style="padding-top:8px">
+          <table class="data">
+            <thead><tr><th>Ref</th><th>Engine</th><th>Tier</th><th>Published</th><th>Retires</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">qwen/qwen3-omni <span class="badge" data-tone="info" data-plain>alias</span></td><td>→ 2026-12-17</td><td></td><td></td><td></td></tr>
+              <tr><td class="mono">qwen/qwen3-omni@2026-12-17</td><td>vLLM-Omni 0.34</td><td><span class="badge" data-tone="info">Preview</span></td><td>2026-12-17</td><td class="faint">not scheduled</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card">
+        <header class="card-head"><h2 class="card-title">Your access</h2><span class="card-note">free credit only</span></header>
+        <div class="card-body stack" style="gap:12px">
+          <ul class="pg-checklist">
+            <li data-s="done"><span class="n"><i data-icon="check" data-size="12"></i></span><span class="what">Tried it in the playground<small>2 sessions · 7:14</small></span><span></span></li>
+            <li data-s="now"><span class="n">2</span><span class="what">Add credit to use the API<small>API keys need one paid top-up; your $4.70 free credit stays playground-only</small></span><a class="btn btn-sm btn-primary" href="07e-top-up.html">Add $10</a></li>
+            <li><span class="n">3</span><span class="what">Create an API key<small>scope <span class="mono">models:invoke</span>, or <span class="mono">realtime:mint</span> for browser grants</small></span><span></span></li>
+            <li><span class="n">4</span><span class="what">Make your first call<small>we'll show it here when it arrives</small></span><span></span></li>
+          </ul>
+          <a class="pg-mini pg-link" href="#">Or try the API for free in test mode with CPU fakes →</a>
+        </div>
+      </section>
+      <section class="card">
+        <header class="card-head"><h2 class="card-title">Endpoints</h2></header>
+        <div class="card-body"><dl class="facts" style="font-size:13px">
+          <dt>Server WS</dt><dd class="mono">wss://api.semafore.app/v1/realtime?model=…</dd>
+          <dt>Browser WebRTC</dt><dd class="mono">POST /v1/realtime/calls?model=…</dd>
+          <dt>Browser token</dt><dd class="mono">POST /v1/realtime/client_secrets</dd>
+          <dt>Model info</dt><dd class="mono">GET /v1/models/qwen/qwen3-omni</dd>
+          <dt>Limits</dt><dd>60 min per session · 120 s idle · 20 live sessions per org</dd>
+        </dl></div>
+      </section>
+    </div>
+  </div>
+
+  <section class="mk-notes"><h2>Design notes · API tab</h2><ul>
+    <li>The access checklist is the funnel in miniature; a strict org sees "Add credit to use the API" as the current step (adopted design: API use needs a paid top-up).</li>
+    <li>Code defaults to the <b>pinned</b> revision with a comment explaining the alias, to protect developers from the alias swap to a tuned engine.</li>
+    <li><span class="gap">Gap:</span> "Your access" needs the org's regime (<code>strict</code>/<code>paying</code>) and "first API session seen" on a console read (R4); today <code>first_paid_at</code> is internal.</li>
+  </ul></section>
+</div>
+<script type="module" src="assets/pg.js"></script>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

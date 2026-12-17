@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>07f Deploy dedicated · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="models" data-credit="214.70" data-regime="paying" data-label="07f · Deploy dedicated">
+<div id="content">
+  <div data-model-head="qwen3-omni" data-tab="overview" data-viewer="paying"></div>
+  <div class="pg-scrim"></div>
+  <div class="pg-modal-wrap">
+    <dialog class="modal wide" open>
+      <div class="modal-head"><h2>Deploy a dedicated Qwen3-Omni</h2><p>Copies <span class="mono">qwen/qwen3-omni@2026-12-17</span> into Northwind Labs as an app. You call it by its name and pay for replica time, not per minute.</p></div>
+      <div class="modal-body">
+        <label class="field"><span>App name</span><input class="input mono" value="support-voice" /><small>Lowercase letters, digits and dashes. Your clients will use <span class="mono">model=support-voice</span>. Only your org's keys can reach it.</small></label>
+        <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <label class="field"><span>Replicas</span><select class="select"><option>1 min · 2 max</option><option>0 min (scale to zero) · 2 max</option><option>2 min · 4 max</option></select><small>Each replica: 2× H100 80GB</small></label>
+          <label class="field"><span>Region</span><select class="select"><option>Best available</option></select></label>
+        </div>
+        <div class="card" style="background:var(--surface)"><div class="card-body pg-calc">
+          <div class="pg-spread"><b style="font-size:13px">Estimated cost</b><span class="ph-tag">placeholder</span></div>
+          <dl class="facts" style="font-size:13px">
+            <dt>Always on (1 replica)</dt><dd class="num"><span class="ph">$12.80</span>/h · <span class="ph">$9,344</span>/month</dd>
+            <dt>Capacity</dt><dd>about <span class="ph">24</span> concurrent sessions per replica at the p95 first-audio SLO</dd>
+            <dt>Your recent use</dt><dd class="num">61,200 catalog minutes last 30 days = <span class="ph">$3,672</span> per-minute</dd>
+            <dt>Break-even</dt><dd class="num">about <span class="ph">156,000</span> min/month</dd>
+          </dl>
+          <div class="notice" data-tone="warn"><i data-icon="alert"></i><div>At your current volume <strong>dedicated costs more</strong> than per-minute. It makes sense if you need reserved capacity, longer sessions (up to 24 h), or your own app limits.</div></div>
+        </div></div>
+        <p class="pg-mini">Preview revision: no SLA from the engine; the replicas are yours. Billed per replica-second from your credit, starting when the first replica is ready.</p>
+      </div>
+      <div class="modal-foot"><button class="btn" type="button">Cancel</button><button class="btn btn-primary" type="button"><i data-icon="rocket" data-size="14"></i>Deploy support-voice</button></div>
+    </dialog>
+  </div>
+  <section class="mk-notes"><h2>Design notes · deploy dedicated</h2><ul>
+    <li>Only <code>commercial</code> revisions show the button enabled; strict orgs see it with "Add credit to deploy".</li>
+    <li>Break-even compares the org's own last-30-days minutes on this model with the replica price.</li>
+    <li><span class="gaps gap">Gaps:</span> a "copy catalog revision into my org" route (app spec + image digest + weights), replica price per hour for the GPU set, capacity at SLO from R7, and the org's per-model minutes (R4, B8).</li>
+  </ul></section>
+</div>
+<script type="module" src="assets/pg.js"></script>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

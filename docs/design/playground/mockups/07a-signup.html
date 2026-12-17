@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>07a Sign up · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/auth.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="none" data-label="07a · Sign up with $5 credit">
+<div id="content">
+  <div class="au">
+    <div class="au-form-col">
+      <div class="au-top"><span style="display:flex;align-items:center;gap:10px"><svg class="brand-mark" viewBox="0 0 32 32" role="img" aria-label="Semafore"><rect width="32" height="32" rx="8" fill="var(--brand)"/><path d="M0 32 32 0v24a8 8 0 0 1-8 8Z" fill="var(--brand-2)"/></svg><span class="brand-name">Semafore</span></span><span class="au-top-link">Have an account? <a href="#">Sign in</a></span></div>
+      <div class="au-stage"><div class="au-view">
+        <div class="au-head">
+          <span class="au-eyebrow">Create account</span>
+          <h1 class="au-title">Talk to Qwen3-Omni in two minutes</h1>
+          <p class="au-sub">You came from <b style="color:var(--text)">qwen/qwen3-omni</b>. Sign up and we'll open its playground with <b style="color:var(--text)">$5 of free credit</b>, about 80 minutes of talk. No card.</p>
+        </div>
+        <div class="au-actions">
+          <button class="btn btn-primary" type="button">Continue with Google</button>
+          <button class="btn" type="button">Continue with GitHub</button>
+        </div>
+        <div class="au-divider">or</div>
+        <form class="au-form" onsubmit="return false">
+          <div class="au-field"><label for="em">Work email</label><input id="em" class="input" value="maya@northwind.example" /></div>
+          <button class="btn" type="button">Email me a code</button>
+        </form>
+        <ul class="au-handoff">
+          <li>$5 credit once per verified person, across all orgs</li>
+          <li>Free credit: 5-minute sessions, 30 minutes a day</li>
+          <li>API keys and dedicated deploys after your first top-up</li>
+        </ul>
+        <p class="au-hint">We verify your email before adding credit. Disposable addresses aren't accepted. By continuing you accept the <a class="pg-link" href="#">terms</a>.</p>
+      </div></div>
+      <div class="au-foot"><span>Semafore</span><span>Realtime models, run for you</span></div>
+    </div>
+    <div class="au-panel">
+      <div class="au-panel-top"><span>Plan 39 · preview models</span><span>no SLA</span></div>
+      <div class="au-panel-copy">
+        <span>The playground is the first API call</span>
+        <h2>Every try-out is a real session on the same API you'll ship.</h2>
+        <p>Talk, watch first-audio latency and cost live, then copy the exact code, pinned to the revision you heard.</p>
+        <div class="au-log"><div class="au-log-head"><span>your first session, roughly</span><span>example</span></div>
+          <ul style="height:auto">
+            <li><span>00:00</span><span><span data-tone="hi">grant</span> · playground · qwen/qwen3-omni@2026-12-17</span><span>free</span></li>
+            <li><span>00:01</span><span><span data-tone="ok">session.created</span> · clock starts</span><span>$0.06/min</span></li>
+            <li><span>00:05</span><span>semafore.latency · first audio</span><span data-tone="ok">402ms</span></li>
+            <li><span>05:00</span><span>ended · max_duration</span><span>$0.30</span></li>
+          </ul></div>
+      </div>
+    </div>
+  </div>
+  <section class="mk-notes" style="margin:24px">
+    <h2>Design notes · signup</h2>
+    <ul>
+      <li>Reuses the console's Auth layout (<code>auth.css</code>). Coming from a model page carries the model through sign-up (<code>?next=/models/qwen/qwen3-omni/playground</code>) so the first screen after verification is the playground in its "ready" state.</li>
+      <li>Credit is granted at verification (ADR-151 §11.8, <code>promo:signup:&lt;user_id&gt;</code>); the bot check runs on submit. <span class="gap">Gap:</span> the console needs a "credit granted / not eligible (already claimed, disposable domain)" result to show the right message (R4).</li>
+    </ul>
+  </section>
+</div>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

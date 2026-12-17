@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>02b Model benchmarks · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="anon" data-nav="models" data-label="02b · Benchmarks tab">
+<div id="content">
+  <div data-model-head="qwen3-omni" data-tab="benchmarks" data-viewer="anon"></div>
+
+  <div class="notice" style="margin-bottom:14px"><i data-icon="info"></i><div><strong>Every number below is a placeholder until the pilot run (R7) measures it.</strong> We run the open engines ourselves, on the same hardware, with the same prompts, and publish the raw <span class="mono">report.json</span>.</div></div>
+
+  <div class="grid kpis" style="margin-bottom:14px">
+    <div class="card kpi"><div class="kpi-label">First audio, p50</div><div class="kpi-value num ph">402<small>ms</small></div><div class="kpi-foot">end of speech → first audio byte</div></div>
+    <div class="card kpi"><div class="kpi-label">First audio, p95</div><div class="kpi-value num ph">610<small>ms</small></div><div class="kpi-foot">at 24 concurrent sessions</div></div>
+    <div class="card kpi"><div class="kpi-label">Sessions per replica at SLO</div><div class="kpi-value num ph">24</div><div class="kpi-foot">SLO: p95 first audio ≤ 800 ms</div></div>
+    <div class="card kpi"><div class="kpi-label">Our cost per minute</div><div class="kpi-value num ph">$0.040</div><div class="kpi-foot">price = cost + 50% (preview)</div></div>
+  </div>
+
+  <section class="card">
+    <header class="card-head"><h2 class="card-title">Same model, different engines</h2><span class="card-note">2× H100 80GB · 24 kHz speech prompts · <a class="pg-link" href="#">method</a> · <a class="pg-link" href="#">report.json</a></span></header>
+    <div class="table-wrap" style="padding-top:8px">
+      <table class="data">
+        <thead><tr><th>Engine</th><th>Serving</th><th class="right">First audio p50</th><th class="right">p95</th><th class="right">Sessions at SLO</th><th class="right">Cost / min</th><th>Run</th></tr></thead>
+        <tbody>
+          <tr><td><b>Semafore preview</b><span class="cell-sub">vLLM-Omni 0.34 behind our adapter and gateway</span></td><td><span class="badge" data-tone="info">This page</span></td><td class="right num ph">402 ms</td><td class="right num ph">610 ms</td><td class="right num ph">24</td><td class="right num ph">$0.040</td><td><a class="pg-link mono" href="#">r7-q3o-0412</a></td></tr>
+          <tr><td>vLLM-Omni 0.34, direct<span class="cell-sub">open engine, no platform in the path</span></td><td><span class="badge" data-plain>Baseline</span></td><td class="right num ph">399 ms</td><td class="right num ph">598 ms</td><td class="right num ph">24</td><td class="right num ph">$0.040</td><td><a class="pg-link mono" href="#">r7-q3o-0413</a></td></tr>
+          <tr><td>Lab reference code<span class="cell-sub">transformers, as released</span></td><td><span class="badge" data-plain>Baseline</span></td><td class="right num ph">1,240 ms</td><td class="right num ph">2,900 ms</td><td class="right num ph">3</td><td class="right num ph">$0.310</td><td><a class="pg-link mono" href="#">r7-q3o-0414</a></td></tr>
+          <tr><td class="faint">Semafore tuned engine<span class="cell-sub">Plan 33, not built yet</span></td><td><span class="badge" data-plain>Coming</span></td><td class="right faint">—</td><td class="right faint">—</td><td class="right faint">—</td><td class="right faint">—</td><td class="faint">—</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="mk-notes">
+    <h2>Design notes · benchmarks</h2>
+    <ul>
+      <li>Rows come from sema-bench's imported <code>report.json</code> (R7). Each row links to its run and the published method page; the "adapter overhead" story (Semafore vs direct) is the first row pair.</li>
+      <li><span class="gap">Gap:</span> <code>benchmark</code> on <code>GET /v1/models/{ref}</code> is "headline numbers + raw link" (ADR-152 §7); the console needs per-engine rows with run ids and the SLO definition.</li>
+    </ul>
+  </section>
+</div>
+<script type="module" src="assets/pg.js"></script>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

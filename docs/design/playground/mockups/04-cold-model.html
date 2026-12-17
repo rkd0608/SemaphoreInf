@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>04 Cold model · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="models" data-credit="4.70" data-regime="strict" data-label="04 · Cold model">
+<div id="content">
+  <div id="head" data-model-head="qwen25-omni" data-tab="playground" data-viewer="strict"></div>
+  <section class="card" id="cold"></section>
+  <div class="grid cols-even" style="margin-top:14px">
+    <section class="card"><header class="card-head"><h2 class="card-title">Warm right now</h2><span class="card-note">no wait</span></header>
+      <div class="card-body pg-spread"><div><b>Qwen3-Omni</b><div class="pg-mini">Bigger sibling · <span class="ph">$0.06</span>/min · first audio <span class="ph">402 ms</span></div></div><a class="btn" href="03-playground.html?s=ready"><i data-icon="mic" data-size="14"></i>Talk now</a></div></section>
+    <section class="card"><header class="card-head"><h2 class="card-title">While you wait</h2></header>
+      <div class="card-body pg-row"><a class="btn btn-sm" href="02-model-page.html"><i data-icon="play" data-size="13"></i>Play recorded samples</a><a class="btn btn-sm" href="02b-model-benchmarks.html"><i data-icon="chart" data-size="13"></i>Benchmarks</a><a class="btn btn-sm" href="02c-model-api.html"><i data-icon="code" data-size="13"></i>Read the API</a></div></section>
+  </div>
+  <section class="mk-notes"><h2>Design notes · cold model</h2><ol>
+    <li>States (<code>?s=</code>): <b>request</b> (asleep, start offered), <b>starting</b> (warm-up with honest phases and ETA), <b>limit</b> (today's start request used), <b>capped</b> (loss cap reached: start-on-request paused this month).</li>
+    <li>Starting a model is free to the user and charged to the model's loss cap (ADR-152 §6.4). Free-credit users get one start request a day; paying users are limited only by the cap.</li>
+    <li>The model stays warm 15 minutes after the last session; anyone can use it while warm, so the starter is told others may join.</li>
+    <li><span class="gap">Gaps:</span> a start-request route (<code>POST …/start</code>), its per-user daily counter, start ETA and phase progress, "notify me when ready" (email or browser notification), and a distinct refusal code for the loss cap (today only <code>capacity_starting</code> 503 exists) — R3/R4.</li>
+  </ol></section>
+</div>
+<script type="module">
+const s = new URLSearchParams(location.search).get("s") ?? "request";
+const head = document.getElementById("head");
+if (s === "starting") head.dataset.temp = "starting|Starting · ~14 min left";
+const views = {
+  request: `<div class="pg-wait"><div class="pg-wait-main">
+      <span class="badge" data-tone="info" style="justify-self:start">Asleep</span>
+      <h3>This model is asleep</h3>
+      <p>Previews with little traffic scale to zero to keep prices low. Starting one takes about <b style="color:var(--text)">20 minutes</b> (measured median 19 min): we load ~15 GB of weights onto a GPU and warm the engine.</p>
+      <div class="pg-row"><button class="btn btn-primary" type="button"><i data-icon="power" data-size="15"></i>Start this model</button><span class="pg-mini">Free for you. You have <b style="color:var(--text)">1 start request left today</b>.</span></div>
+      <label class="check" style="max-width:460px"><input type="checkbox" checked /><div><b style="font-family:var(--font-sans)">Email me when it's ready</b><span>maya@northwind.example · we keep it warm for 15 minutes</span></div></label>
+    </div>
+    <div class="pg-wait-side"><b style="color:var(--text)">Why can't I talk right away?</b>
+      <p>Only pilot models are kept warm all the time. Waking this one costs us about $3.50 of GPU time before anyone speaks, so free accounts can request one start a day.</p>
+      <div class="pg-divider"></div>
+      <p>Need it warm and reserved? <a class="pg-link" href="07f-deploy-dedicated.html">Deploy a dedicated copy</a> on your own replicas.</p></div></div>`,
+  starting: `<div class="pg-wait"><div class="pg-wait-main">
+      <span class="badge" data-tone="warn" style="justify-self:start">Starting</span>
+      <h3>Starting Qwen2.5-Omni 7B</h3>
+      <div class="pg-big-num">~14<small>minutes left · started 6 min ago by you</small></div>
+      <div class="pg-progress"><span style="width:34%"></span></div>
+      <ul class="pg-phases">
+        <li data-s="done"><i></i><span>GPU found (1× H100)</span><span class="t">0:42</span></li>
+        <li data-s="done"><i></i><span>Container image pulled</span><span class="t">2:10</span></li>
+        <li data-s="now"><i></i><span>Downloading weights · 9.8 of 15.2 GB</span><span class="t">~4 min</span></li>
+        <li><i></i><span>Loading the engine</span><span class="t">~6 min</span></li>
+        <li><i></i><span>Warm-up and health check</span><span class="t">~3 min</span></li>
+      </ul>
+      <p class="pg-mini">Free. You can close this tab; we'll email you. Your playground session opens straight into the queue when it's ready.</p>
+    </div>
+    <div class="pg-wait-side"><b style="color:var(--text)">When it's ready</b><p>It stays warm 15 minutes after the last session. Others may use it in that time too.</p>
+      <div class="pg-divider"></div><button class="btn btn-sm" type="button">Cancel the start</button><p class="pg-mini">Cancelling doesn't give back today's start request.</p></div></div>`,
+  limit: `<div class="pg-wait"><div class="pg-wait-main">
+      <span class="badge" data-tone="info" style="justify-self:start">Asleep</span>
+      <h3>You've used today's start request</h3>
+      <p>Free accounts can wake one model a day; you started <b style="color:var(--text)">PersonaPlex 7B</b> at 09:14. Your next request is available at 00:00 UTC, in 6 h 12 min.</p>
+      <div class="pg-row"><button class="btn" type="button" disabled><i data-icon="power" data-size="15"></i>Start this model</button><a class="btn btn-primary" href="07e-top-up.html">Add credit to remove this limit</a></div>
+      <p class="pg-mini">If someone else starts it, you can join while it's warm: <a class="pg-link" href="#">notify me when it's warm</a>.</p>
+    </div><div class="pg-wait-side"><b style="color:var(--text)">Free-credit limits</b><p>1 live session · 5-minute sessions · 30 minutes a day · 1 model start a day.</p></div></div>`,
+  capped: `<div class="pg-wait"><div class="pg-wait-main">
+      <span class="badge" data-tone="warn" style="justify-self:start">Starts paused</span>
+      <h3>Starts are paused for this model this month</h3>
+      <p>Each preview has a monthly budget for waking it on request. Qwen2.5-Omni 7B has used its budget for December, so new starts are paused until <b style="color:var(--text)">1 January</b>. If someone has it warm, you can still join.</p>
+      <div class="pg-row"><button class="btn" type="button" disabled><i data-icon="power" data-size="15"></i>Start this model</button><a class="btn" href="07f-deploy-dedicated.html"><i data-icon="rocket" data-size="15"></i>Deploy a dedicated copy</a></div>
+    </div><div class="pg-wait-side"><b style="color:var(--text)">Why?</b><p>Previews are priced cost-plus with a loss cap per model. Paying customers who need it now can run it on their own replicas.</p></div></div>`,
+};
+document.getElementById("cold").innerHTML = views[s] ?? views.request;
+</script>
+<script type="module" src="assets/pg.js"></script>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>03 Playground session · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="models" data-credit="4.87" data-regime="strict" data-label="03 · Playground session">
+<div id="content">
+  <div data-model-head="qwen3-omni" data-tab="playground" data-viewer="strict"></div>
+  <div data-session="live" data-target="catalog" data-regime="strict" data-model="qwen3-omni"></div>
+
+  <section class="mk-notes">
+    <h2>Design notes · playground session</h2>
+    <ol>
+      <li><b>One page, eight states</b> (<code>?s=</code>): ready → (mic blocked) → queued → warming → connecting → live → live, ending soon → ended. The step line and the state cell at the left of the meter always name the state. Queue, start and connect are labelled <b>free</b>: the clock starts at <code>session.created</code> (ADR-151 §11.1).</li>
+      <li><b>Meter</b>: connected time against the session cap; cost so far = connected seconds × the frozen <code>price_micros_per_minute</code>, computed in the browser from the gateway's own figures; credit left with the strict cut-off marked at $0.00; last and median first-audio from <code>semafore.latency</code>; network RTT from <code>RTCPeerConnection.getStats()</code> so bad Wi-Fi isn't blamed on the model.</li>
+      <li><span class="gap">Gap:</span> the browser cannot see the gateway's clock or the hold mid-session. The meter needs either a <code>semafore.billing</code> tick event (charged micros, balance, hold remaining, every accrual) or a console poll route. Proposed for R3/R4: a server event after each 60 s accrual; the meter interpolates between ticks.</li>
+      <li><b>Controls</b> come from <code>capabilities</code>: voice list, turn-detection types, text input. Missing capabilities are named, not hidden silently. Playground grants lock every field the console sets (ADR-151 §4.5), so settings show "locked for this session" while live; change them and start a new session.</li>
+      <li><b>Limits card</b> shows the strict-org rules honestly: 5-minute session, 30 minutes a day, 1 live session, 60 s silence. <span class="gap">Gap:</span> "minutes used today" needs a read route (R4), and the 60 s playground idle needs a per-grant idle override (R3; ADR-151 fixes idle at 120 s).</li>
+      <li><b>Transcript ↔ events</b>: transcript from <code>response.output_audio_transcript.*</code> and input transcription; each model turn shows its first-audio latency. Event log is the raw JSON; <code>semafore.*</code> rows are highlighted; audio deltas can be collapsed.</li>
+      <li><b>Recording</b> is browser-only (MediaRecorder, both tracks); nothing is uploaded.</li>
+      <li>Under 700 px the page becomes talk-first: big button, meter, transcript; events, settings and code move behind tabs (see the mobile screenshots).</li>
+    </ol>
+  </section>
+</div>
+<script type="module" src="assets/pg.js"></script>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

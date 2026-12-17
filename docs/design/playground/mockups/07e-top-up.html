@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>07e Top up · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="billing" data-credit="0.31" data-regime="strict" data-label="07e · Top up when credit runs low">
+<div id="content">
+  <div class="notice" data-tone="warn" style="margin-bottom:18px"><i data-icon="alert"></i><div><strong>You have $0.31 left, about 5 minutes of talk with Qwen3-Omni.</strong> Free-credit sessions stop at $0.00; nothing is ever overdrawn on free credit.</div></div>
+  <header class="page-head">
+    <div><h1 class="page-title">Billing</h1><p class="page-sub">Models and the playground are paid from prepaid credit, per second at the API price.</p></div>
+    <div class="head-actions"><button class="btn" type="button">Set monthly limit</button></div>
+  </header>
+  <div class="grid kpis" style="margin-bottom:14px">
+    <div class="card kpi"><div class="kpi-label">Credit balance</div><div class="kpi-value num" style="color:var(--warn)">$0.31</div><div class="kpi-foot">free credit · $4.69 used of $5.00</div></div>
+    <div class="card kpi"><div class="kpi-label">Playground today</div><div class="kpi-value num">17:14<small>of 30:00</small></div><div class="kpi-foot">free-credit daily limit</div></div>
+    <div class="card kpi"><div class="kpi-label">Plan</div><div class="kpi-value num" style="font-size:30px;padding:6px 0">Free credit</div><div class="kpi-foot">becomes paid credit with your first top-up</div></div>
+  </div>
+  <div class="grid cols-2">
+    <section class="card">
+      <header class="card-head"><h2 class="card-title">Add credit</h2><span class="card-note">card payment through Stripe</span></header>
+      <div class="card-body stack">
+        <div class="amounts pg-row"><button class="btn" type="button" aria-pressed="true">$10</button><button class="btn" type="button">$25</button><button class="btn" type="button">$100</button><button class="btn" type="button">$500</button><button class="btn" type="button">Other amount</button></div>
+        <div><button class="btn btn-primary" type="button">Continue to payment · $10.00</button></div>
+        <label class="check"><input type="checkbox" /><div><b style="font-family:var(--font-sans)">Top up automatically</b><span>Add $25 when the balance falls below $5, with the card you pay with now. You can turn it off any time.</span></div></label>
+        <div class="notice"><i data-icon="info"></i><div>Credit is added when the payment clears and never expires.</div></div>
+      </div>
+    </section>
+    <section class="card">
+      <header class="card-head"><h2 class="card-title">What your first top-up changes</h2></header>
+      <div class="table-wrap" style="padding-top:8px"><table class="data">
+        <thead><tr><th></th><th>Free credit</th><th>Paid credit</th></tr></thead>
+        <tbody>
+          <tr><td>Playground session</td><td>5 min</td><td>60 min</td></tr>
+          <tr><td>Playground per day</td><td>30 min</td><td>no daily limit</td></tr>
+          <tr><td>Live API keys</td><td class="faint">no (test keys only)</td><td>yes</td></tr>
+          <tr><td>Dedicated deploys</td><td class="faint">no</td><td>yes</td></tr>
+          <tr><td>Waking cold models</td><td>1 a day</td><td>as needed</td></tr>
+          <tr><td>When credit runs out</td><td>session stops at $0</td><td>may go to −$25, repaid by the next top-up</td></tr>
+          <tr><td>Live sessions</td><td>1</td><td>20 per org (1 playground per person)</td></tr>
+        </tbody></table></div>
+    </section>
+  </div>
+  <section class="mk-notes"><h2>Design notes · top-up</h2><ul>
+    <li>Reached from the in-session "credit low" banner (<code>semafore.credits.low</code>), the Get code drawer and the API tab. Existing Billing page components; the regime table is new and states ADR-151 §11.2 in plain words.</li>
+    <li>Auto-recharge is designed but built after Stripe test mode (B7); it shows here only once enabled.</li>
+    <li><span class="gap">Gaps:</span> the regime and "playground minutes today" on the billing read (R4); Stripe has never run in test mode (B7), so this step can't yet be demonstrated end to end.</li>
+  </ul></section>
+</div>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>
