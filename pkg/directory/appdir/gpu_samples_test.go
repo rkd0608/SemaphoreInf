@@ -17,7 +17,9 @@ INSERT INTO app_allocations (allocation_id, cluster, app, spec_sha256, state, co
 VALUES ($1, 'c', $2, 'x', 'running', 'ctl', 1, $3, 'h100', 'aws/us-east-1')`, f.agent.ID, f.app, f.org); err != nil {
 		t.Fatal(err)
 	}
-	res, err := f.s.PutGPUSample(ctx, f.agent, []GPUReading{h100(87, 61234)})
+	first := h100(87, 61234)
+	first.DriverVersion, first.CUDAVersion = "570.86.15", "12.8"
+	res, err := f.s.PutGPUSample(ctx, f.agent, []GPUReading{first})
 	if err != nil || res.Off {
 		t.Fatalf("put %+v %v", res, err)
 	}
@@ -29,7 +31,8 @@ VALUES ($1, 'c', $2, 'x', 'running', 'ctl', 1, $3, 'h100', 'aws/us-east-1')`, f.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.GPU == nil || len(w.GPU.GPUs) != 1 || w.GPU.GPUs[0].UtilPct != 87 || len(w.GPU.History) != 1 || w.GPU.History[0].UtilPct != 87 {
+	if w.GPU == nil || len(w.GPU.GPUs) != 1 || w.GPU.GPUs[0].UtilPct != 87 || len(w.GPU.History) != 1 || w.GPU.History[0].UtilPct != 87 ||
+		w.GPU.GPUs[0].DriverVersion != "570.86.15" || w.GPU.GPUs[0].CUDAVersion != "12.8" {
 		t.Fatalf("gpu %+v", w.GPU)
 	}
 	// The history keeps the newest points in order, bounded.
@@ -82,6 +85,8 @@ func TestValidGPUSampleRefusesNonsense(t *testing.T) {
 		"same index":    {h100(1, 1), h100(2, 2)},
 		"too hot":       {{Name: "x", MemTotalMiB: 1, TempC: &hot}},
 		"negative watt": {{Name: "x", MemTotalMiB: 1, TempC: &temp, PowerW: &power}},
+		"driver text":   {{Name: "x", MemTotalMiB: 1, DriverVersion: "570.86; rm -rf"}},
+		"cuda text":     {{Name: "x", MemTotalMiB: 1, CUDAVersion: "12.8-beta"}},
 	} {
 		if err := validGPUSample(gpus); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", name, err)

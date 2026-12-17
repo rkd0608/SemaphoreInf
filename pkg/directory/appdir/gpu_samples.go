@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"time"
 	"unicode"
 
@@ -31,6 +32,10 @@ type GPUReading struct {
 	TempC       *float64 `json:"temp_c,omitempty"`
 	PowerW      *float64 `json:"power_w,omitempty"`
 	UUID        string   `json:"uuid,omitempty"` // optional for older agents
+	// DriverVersion and CUDAVersion are the host's NVIDIA driver and the newest CUDA version it
+	// supports (optional for older agents).
+	DriverVersion string `json:"driver_version,omitempty"`
+	CUDAVersion   string `json:"cuda_version,omitempty"`
 }
 
 // GPUPoint is one point of a worker's trend: mean use and memory across its devices.
@@ -80,6 +85,10 @@ func validGPUSample(gpus []GPUReading) error {
 			return fmt.Errorf("%w: temperature", ErrInvalid)
 		case g.PowerW != nil && (*g.PowerW < 0 || *g.PowerW > 5000):
 			return fmt.Errorf("%w: power", ErrInvalid)
+		case g.DriverVersion != "" && !driverVersion.MatchString(g.DriverVersion):
+			return fmt.Errorf("%w: driver version", ErrInvalid)
+		case g.CUDAVersion != "" && !driverVersion.MatchString(g.CUDAVersion):
+			return fmt.Errorf("%w: cuda version", ErrInvalid)
 		}
 		seen[g.Index] = true
 		if g.UUID != "" {
@@ -88,6 +97,9 @@ func validGPUSample(gpus []GPUReading) error {
 	}
 	return nil
 }
+
+// driverVersion is a dotted numeric version such as 570.86.15 or 12.8.
+var driverVersion = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,4}){0,3}$`)
 
 func printable(s string) bool {
 	for _, r := range s {

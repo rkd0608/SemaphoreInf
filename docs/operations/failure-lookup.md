@@ -67,6 +67,11 @@ showed `reason: process_exited` with an empty `tail`. The worker now logs
 `startup failure output unavailable` at WARN when it still has nothing to attach.
 Apps with runtime secrets still capture no output (ADR-067).
 
+When the output names CUDA or the driver (for example `driver on your system is too old`),
+compare the image's CUDA version with the worker's: the worker read and the console worker page
+show `driver_version` and `cuda_version`, the newest CUDA the host driver supports (ADR-143).
+Nebius GPU workers boot a CUDA 12 driver today.
+
 ## Alarms
 
 `infra/terraform/staging/observability.tf` adds, for each of api, controller and gateway, a metric

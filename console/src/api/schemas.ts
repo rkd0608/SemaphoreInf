@@ -325,6 +325,9 @@ export const gpuReading = z.object({
   mem_total_mib: z.number(),
   temp_c: z.number().optional(),
   power_w: z.number().optional(),
+  // The host's NVIDIA driver and the newest CUDA it supports (older agents omit them).
+  driver_version: z.string().optional(),
+  cuda_version: z.string().optional(),
 });
 export const workerGpu = z.object({
   sampled_at: time,

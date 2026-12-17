@@ -10,6 +10,10 @@ export interface GpuSummary {
   readonly memTotal: number;
   readonly devices: string;
   readonly stale: boolean;
+  /** The newest CUDA version the host driver supports, when the agent reports it. */
+  readonly cuda?: string;
+  /** The host's NVIDIA driver version, when the agent reports it. */
+  readonly driver?: string;
 }
 
 export function gpuSummary(gpu: WorkerGPU | undefined, now: number): GpuSummary | null {
@@ -23,6 +27,8 @@ export function gpuSummary(gpu: WorkerGPU | undefined, now: number): GpuSummary 
     memTotal: gpu.gpus.reduce((sum, g) => sum + g.mem_total_mib, 0),
     devices: names.size > 1 ? `${n} GPUs` : n === 1 ? name : `${n} × ${name}`,
     stale: now - Date.parse(gpu.sampled_at) > STALE_MS,
+    cuda: gpu.gpus.find((g) => g.cuda_version)?.cuda_version,
+    driver: gpu.gpus.find((g) => g.driver_version)?.driver_version,
   };
 }
 

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,6 +35,10 @@ type GPUReading struct {
 	TempC       *float64 `json:"temp_c,omitempty"`
 	PowerW      *float64 `json:"power_w,omitempty"`
 	UUID        string   `json:"uuid,omitempty"` // the device's stable identity; indexes can change
+	// DriverVersion and CUDAVersion are the host's NVIDIA driver and the newest CUDA version it
+	// supports, so an image built for a newer CUDA is caught before it crash-loops.
+	DriverVersion string `json:"driver_version,omitempty"`
+	CUDAVersion   string `json:"cuda_version,omitempty"`
 }
 
 const gpuQuery = "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,uuid"
@@ -67,7 +72,62 @@ func SampleGPUs(ctx context.Context, nvidiaSMI string, only ...string) ([]GPURea
 		}
 		return nil, fmt.Errorf("gpu: nvidia-smi failed: %w", err)
 	}
-	return ParseGPUQuery(out)
+	readings, err := ParseGPUQuery(out)
+	if err != nil {
+		return nil, err
+	}
+	driver, cuda := hostDriver(ctx, nvidiaSMI)
+	for i := range readings {
+		readings[i].DriverVersion, readings[i].CUDAVersion = driver, cuda
+	}
+	return readings, nil
+}
+
+// The driver does not change while the host runs, so it is read once per nvidia-smi path.
+var (
+	driverMu   sync.Mutex
+	driverSeen = map[string][2]string{}
+)
+
+// hostDriver returns the NVIDIA driver version and the newest CUDA version it supports, as
+// `nvidia-smi -q` prints them; empty when they cannot be read. A failed read is retried on the
+// next sample.
+func hostDriver(ctx context.Context, nvidiaSMI string) (driver, cuda string) {
+	driverMu.Lock()
+	defer driverMu.Unlock()
+	if v, ok := driverSeen[nvidiaSMI]; ok {
+		return v[0], v[1]
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, nvidiaSMI, "-q").Output()
+	if err != nil {
+		return "", ""
+	}
+	driver, cuda = ParseDriverQuery(out)
+	if driver != "" {
+		driverSeen[nvidiaSMI] = [2]string{driver, cuda}
+	}
+	return driver, cuda
+}
+
+var driverField = regexp.MustCompile(`(?m)^\s*(Driver Version|CUDA Version)\s*:\s*([0-9]{1,4}(?:\.[0-9]{1,4}){0,3})\s*$`)
+
+// ParseDriverQuery reads the driver and CUDA versions from `nvidia-smi -q` output.
+func ParseDriverQuery(out []byte) (driver, cuda string) {
+	for _, m := range driverField.FindAllSubmatch(out, -1) {
+		switch string(m[1]) {
+		case "Driver Version":
+			if driver == "" {
+				driver = string(m[2])
+			}
+		case "CUDA Version":
+			if cuda == "" {
+				cuda = string(m[2])
+			}
+		}
+	}
+	return driver, cuda
 }
 
 // ParseGPUQuery reads nvidia-smi's CSV for gpuQuery, one device per line.

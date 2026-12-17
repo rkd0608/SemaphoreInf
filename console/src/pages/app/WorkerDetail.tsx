@@ -120,6 +120,9 @@ export function WorkerDetail() {
               unit={`of ${formatMiB(gpu.memTotal)}`}
               foot={<Meter ratio={gpu.memTotal === 0 ? null : gpu.memUsed / gpu.memTotal} label="Share of GPU memory in use" />}
             />
+            {gpu.cuda && (
+              <Kpi label="CUDA (driver maximum)" value={gpu.cuda} foot={gpu.driver ? `NVIDIA driver ${gpu.driver}` : undefined} />
+            )}
           </>
         )}
       </div>

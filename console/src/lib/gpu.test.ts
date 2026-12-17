@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { faultedGPUs, faultLabel, formatMiB, gpuSetLabel, gpuSetRows, gpuSummary } from "./gpu";
 
-const reading = (util: number, used: number, extra: Record<string, number> = {}) => ({ index: 0, name: "NVIDIA H100 80GB HBM3", util_pct: util, mem_used_mib: used, mem_total_mib: 81_920, ...extra });
+const reading = (util: number, used: number, extra: Record<string, number | string> = {}) => ({ index: 0, name: "NVIDIA H100 80GB HBM3", util_pct: util, mem_used_mib: used, mem_total_mib: 81_920, ...extra });
 const now = Date.parse("2026-11-20T12:00:00Z");
 
 describe("gpu summary", () => {
@@ -15,7 +15,12 @@ describe("gpu summary", () => {
   it("marks a reading older than a minute as stale", () => {
     expect(gpuSummary({ sampled_at: "2026-11-20T11:58:30Z", gpus: [reading(10, 1)], history: [] }, now)?.stale).toBe(true);
   });
-  it("names mixed devices plainly", () => {
+  it("carries the host driver and the newest CUDA it supports", () => {
+    const g = gpuSummary({ sampled_at: "2026-11-20T12:00:00Z", gpus: [{ ...reading(1, 1), driver_version: "570.86.15", cuda_version: "12.8" }], history: [] }, now);
+    expect(g).toMatchObject({ cuda: "12.8", driver: "570.86.15" });
+    expect(gpuSummary({ sampled_at: "2026-11-20T12:00:00Z", gpus: [reading(1, 1)], history: [] }, now)?.cuda).toBeUndefined();
+  });
+    it("names mixed devices plainly", () => {
     const g = gpuSummary({ sampled_at: "2026-11-20T12:00:00Z", gpus: [reading(1, 1), { ...reading(1, 1), index: 1, name: "NVIDIA L4" }], history: [] }, now);
     expect(g?.devices).toBe("2 GPUs");
   });
