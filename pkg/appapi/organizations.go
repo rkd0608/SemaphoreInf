@@ -234,6 +234,8 @@ func (s *Server) orgReply(w http.ResponseWriter, code int, data any, err error) 
 		replyCode(w, codePushRateLimited, nil, err.Error())
 	case errors.Is(err, appdir.ErrListRequiresPaging):
 		replyCode(w, codeListPaging, nil, "list requires page=1 and cursor pagination")
+	case errors.Is(err, appdir.ErrImageCUDA):
+		replyCode(w, codeImageCUDA, nil, err.Error())
 	case errors.Is(err, appdir.ErrOrgImageProof), errors.Is(err, appdir.ErrInvalid):
 		reply(w, http.StatusBadRequest, nil, err.Error())
 	case errors.Is(err, appdir.ErrCostWindowInvalid), errors.Is(err, appdir.ErrCostBudgetInvalid), errors.Is(err, appdir.ErrWindowInvalid):

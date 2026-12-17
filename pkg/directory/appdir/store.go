@@ -86,6 +86,8 @@ type Store struct {
 	functionAdmission bool
 	// startGuard bounds identical start-up failures per revision (ADR-144); nil is the default.
 	startGuard *StartGuardPolicy
+	// placementCUDA holds the GPU placements' driver facts for the deploy preflight (ADR-145).
+	placementCUDA []PlacementCUDA
 }
 
 // livenessConns is the dedicated lease-renewal pool size: one renewal at a time, plus one

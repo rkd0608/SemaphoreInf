@@ -173,6 +173,16 @@ func runDurable(command string, args []string) error {
 		return err
 	}
 	store.SetStartGuardPolicy(startGuard)
+	if catalog := os.Getenv("SEMA_ARTIFACT_PLACEMENT_CATALOG"); catalog != "" {
+		// The image CUDA preflight's driver facts (ADR-145); off unless a profile declares one.
+		facts, err := placementCUDAFacts(catalog)
+		if err != nil {
+			return err
+		}
+		if err := store.SetPlacementCUDA(facts); err != nil {
+			return err
+		}
+	}
 	var secret []byte
 	if raw := os.Getenv("SEMA_APP_SECRET_KEY"); raw != "" {
 		if secret, err = appsecret.Key(raw); err != nil {

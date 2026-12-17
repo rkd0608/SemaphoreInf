@@ -75,6 +75,7 @@ func TestOrgReplySpecificCodes(t *testing.T) {
 		{appdir.ErrInsufficientCredit, 402, "insufficient_credit"},
 		{appdir.ErrSpendLimitReached, 402, "spend_limit_reached"},
 		{fmt.Errorf("wrapped: %w", appdir.ErrOrgStageRequired), 409, "stage_required"},
+		{&appdir.ImageCUDAError{}, 422, "image_cuda_incompatible"},
 	} {
 		rec := httptest.NewRecorder()
 		s.orgReply(rec, http.StatusOK, nil, tc.err)

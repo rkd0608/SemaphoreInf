@@ -155,6 +155,9 @@ func (s *Store) StageOrgDeploymentWithImageProof(ctx context.Context, token, org
 	if err != nil {
 		return OrgDeployment{}, err
 	}
+	if err := s.checkImageCUDA(app, spec, proof); err != nil {
+		return OrgDeployment{}, err
+	}
 	request := app + "\x00" + digest + "\x00" + strings.Join(refs, "\x00")
 	if image != nil {
 		request += "\x00" + image.Reference + "\x00" + image.ConfigDigest
