@@ -20,6 +20,10 @@ import (
 	"github.com/semaphoreinf/platform/pkg/placement"
 )
 
+// LegacyRealtimePrefix is the managed session WebSocket route. It moved from /v1/realtime/ so
+// that path can serve the OpenAI-shaped front door (ADR-151 §12).
+const LegacyRealtimePrefix = "/v1/legacy-realtime/"
+
 type Authority interface {
 	Fleet(context.Context) (placement.FleetSnapshot, error)
 	Activate(context.Context, uint64, directory.ActivationRequest, map[string]admission.Profile, time.Time) (directory.ActivationReceipt, error)
@@ -103,8 +107,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/v1/realtime/") && h.config.Realtime != nil {
-		id := strings.TrimPrefix(r.URL.Path, "/v1/realtime/")
+	if strings.HasPrefix(r.URL.Path, LegacyRealtimePrefix) && h.config.Realtime != nil {
+		id := strings.TrimPrefix(r.URL.Path, LegacyRealtimePrefix)
 		if r.Method != http.MethodGet || !validID.MatchString(id) {
 			http.NotFound(w, r)
 			return

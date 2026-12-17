@@ -145,7 +145,7 @@ func TestPgManagedPythonStreaming(t *testing.T) {
 	if mesh != runtime.Mesh(id) {
 		t.Fatal("retry replaced Python process")
 	}
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/realtime/stream"
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/legacy-realtime/stream"
 	// Rejected before upgrade, not merely after opening an unauthorized socket.
 	if conn, response, err := websocket.Dial(ctx, wsURL, nil); err == nil {
 		_ = conn.CloseNow()

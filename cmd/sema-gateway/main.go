@@ -86,7 +86,7 @@ func run() error {
 		return err
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/v1/realtime/{session}", gateway.NewTerminus(hub, slog.Default()))
+	mux.Handle(gateway.LegacyRealtimeRoute, gateway.NewTerminus(hub, slog.Default()))
 	server := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
