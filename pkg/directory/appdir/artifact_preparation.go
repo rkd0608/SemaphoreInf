@@ -109,6 +109,15 @@ func (s *Store) enrollArtifactPreparation(ctx context.Context, org, app, revisio
 		return ArtifactPreparationJob{}, ErrArtifactUnprepared
 	}
 	job.SpecSHA256, job.ArtifactSHA256 = v.SpecSHA256, v.ArtifactSHA256
+	if reuse {
+		reused, err := reusePreparedArtifacts(ctx, tx, &job)
+		if err != nil {
+			return ArtifactPreparationJob{}, err
+		}
+		if reused {
+			return job, tx.Commit(ctx)
+		}
+	}
 	err = tx.QueryRow(ctx, `
 INSERT INTO app_org_artifact_preparation (org_id,app,revision_id,job_id,token_hash,spec_sha256,artifact_sha256,expires_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp()+interval '20 minutes')
@@ -134,6 +143,37 @@ WHERE org_id=$1 AND app=$2 AND revision_id=$3 AND spec_sha256=$4 AND artifact_sh
 		return ArtifactPreparationJob{}, err
 	}
 	return job, nil
+}
+
+// reusePreparedArtifacts records the revision as prepared, without a new job, when another
+// revision of the same app already verified the same artifact manifest. Objects live under
+// release-artifacts/{org}/{app}/{artifact digest}/, so both revisions read the very objects that
+// were verified; a revision that changed only env or command no longer downloads its weights
+// again. A live unfinished job for the revision keeps its ownership.
+func reusePreparedArtifacts(ctx context.Context, tx pgx.Tx, job *ArtifactPreparationJob) (bool, error) {
+	var prepared time.Time
+	err := tx.QueryRow(ctx, `
+INSERT INTO app_org_artifact_preparation
+ (org_id,app,revision_id,job_id,token_hash,spec_sha256,artifact_sha256,expires_at,grants_issued_at,prepared_at)
+SELECT $1,$2,$3,$4,$5,$6,$7,clock_timestamp(),clock_timestamp(),clock_timestamp()
+WHERE EXISTS(SELECT 1 FROM app_org_artifact_preparation
+ WHERE org_id=$1 AND app=$2 AND revision_id<>$3 AND artifact_sha256=$7 AND prepared_at IS NOT NULL)
+ON CONFLICT (org_id,app,revision_id) DO UPDATE SET
+ job_id=EXCLUDED.job_id, token_hash=EXCLUDED.token_hash, expires_at=EXCLUDED.expires_at,
+ grants_issued_at=EXCLUDED.grants_issued_at, prepared_at=EXCLUDED.prepared_at, failure_reason='', retry_at=NULL
+WHERE app_org_artifact_preparation.prepared_at IS NULL AND app_org_artifact_preparation.expires_at<=clock_timestamp()
+ AND app_org_artifact_preparation.spec_sha256=EXCLUDED.spec_sha256
+ AND app_org_artifact_preparation.artifact_sha256=EXCLUDED.artifact_sha256
+RETURNING prepared_at`, job.Organization, job.App, job.Revision, job.ID, hashKey(newOrgID("apj_")),
+		job.SpecSHA256, job.ArtifactSHA256).Scan(&prepared)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	job.Token, job.ExpiresAt, job.PreparedAt = "", prepared, &prepared
+	return true, nil
 }
 
 func (s *Store) ArtifactPreparationInput(ctx context.Context, id, token string) (ArtifactPreparationJob, json.RawMessage, error) {

@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -63,5 +65,78 @@ func TestGPUSetReadingsKeepOnlyTheSet(t *testing.T) {
 	}
 	if _, err := SetReadings(all, []string{"GPU-0000000f-1234-1234-1234-123456789abc"}); err == nil {
 		t.Fatal("a set with no reading was reported")
+	}
+}
+
+// The worker reports its driver and the newest CUDA it supports, read once from nvidia-smi -q,
+// so a CUDA 13 image on a CUDA 12 driver is visible before it crash-loops.
+func TestSampleGPUsReportsDriverAndCUDAVersion(t *testing.T) {
+	dir := t.TempDir()
+	calls := dir + "/calls"
+	script := `#!/bin/sh
+echo "$1" >> ` + calls + `
+if [ "$1" = "-q" ]; then
+  printf '==============NVSMI LOG==============\n\nTimestamp                                 : Wed Dec 16 2026\nDriver Version                            : 570.86.15\nCUDA Version                              : 12.8\n\nAttached GPUs                             : 1\n'
+  exit 0
+fi
+echo "0, NVIDIA H100 80GB HBM3, 3, 512, 81559, 31, 70.1, GPU-0f0e0d0c-0b0a-0908-0706-050403020100"
+`
+	smi := dir + "/nvidia-smi"
+	if err := os.WriteFile(smi, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		readings, err := SampleGPUs(t.Context(), smi)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(readings) != 1 || readings[0].DriverVersion != "570.86.15" || readings[0].CUDAVersion != "12.8" {
+			t.Fatalf("readings %+v", readings)
+		}
+	}
+	raw, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), "-q\n"); n != 1 {
+		t.Fatalf("driver read %d times, want once", n)
+	}
+}
+
+func TestParseDriverQueryIgnoresOtherFields(t *testing.T) {
+	driver, cuda := ParseDriverQuery([]byte("Driver Version : 580.65.06\nCUDA Version : 13.0\n    VBIOS Version : 96.00.99.00.01\n"))
+	if driver != "580.65.06" || cuda != "13.0" {
+		t.Fatalf("got %q %q", driver, cuda)
+	}
+	if d, c := ParseDriverQuery([]byte("No devices were found\n")); d != "" || c != "" {
+		t.Fatalf("invented %q %q", d, c)
+	}
+}
+
+// A failed driver read is not repeated on every sample.
+func TestDriverReadFailureBacksOff(t *testing.T) {
+	dir := t.TempDir()
+	calls := dir + "/calls"
+	script := `#!/bin/sh
+echo "$1" >> ` + calls + `
+if [ "$1" = "-q" ]; then exit 3; fi
+echo "0, NVIDIA H100 80GB HBM3, 3, 512, 81559, 31, 70.1, GPU-0f0e0d0c-0b0a-0908-0706-050403020101"
+`
+	smi := dir + "/nvidia-smi"
+	if err := os.WriteFile(smi, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		readings, err := SampleGPUs(t.Context(), smi)
+		if err != nil || len(readings) != 1 || readings[0].DriverVersion != "" {
+			t.Fatalf("readings %+v %v", readings, err)
+		}
+	}
+	raw, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), "-q\n"); n != 1 {
+		t.Fatalf("failed driver read tried %d times, want once", n)
 	}
 }

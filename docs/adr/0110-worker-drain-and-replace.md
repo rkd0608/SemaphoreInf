@@ -2,6 +2,22 @@
 
 Status: accepted 2026-11-20 for P22-C1.
 
+**2026-12-16 amendment: in-place replacement.** On prod a replace of the only worker of a
+`scaling.max_replicas: 1` app stayed `pending` forever: the extra worker it asked for was capped
+by `max_replicas`, so the old one was never drained. A replace is now in place (drain now, and
+the scaler allocates after the release) when the worker serves no ready, draining or recycling
+replica, or when the workers of the revision that existed at the request (the replaced one
+included) already reach `max_replicas`. The reply carries `mode` (`surge` or `in_place`) and a
+`notice`; for a serving worker in place the notice warns of a gap in service. The controller's
+reconcile pass applies the same rule, so stuck replacements finish, with one bound: it drains a
+*serving* worker on its own only for a request newer than 15 minutes
+(`inPlaceReconcileWindow`). An older pending request, such as one left before this change, waits
+until the operator repeats `app replace`, which then applies it in place with the gap notice.
+Workers that serve nothing are finished at any age. "Serving" means a ready, draining or
+recycling replica at the moment of the check: a replica restarting after a crash counts as not
+serving. The room count includes workers in every placement of the revision, so an app spread
+over several placements may be replaced in place where the scaler could have surged.
+
 ## Context
 
 P22-C1 needs "drain and replace a worker from the CLI and the API, with audit. Acceptance:

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
 // Drain and replace a worker (P22-C1, ADR-110). A drain is the compact release mark ADR-073
@@ -24,13 +26,66 @@ type WorkerReplacement struct {
 	RequestedBy string     `json:"requested_by,omitempty"`
 	RequestedAt time.Time  `json:"requested_at"`
 	DoneAt      *time.Time `json:"done_at,omitempty"`
+	// Mode is "surge" (a new worker starts before the old one drains) or "in_place" (the old
+	// worker drains first and a new one is allocated after it).
+	Mode string `json:"mode,omitempty"`
+	// Notice says what the caller should expect, such as a gap in service.
+	Notice string `json:"notice,omitempty"`
 }
 
 const (
 	replacementPending = "pending"
 	replacementDone    = "done"
 	maxReplacementPass = 50
+
+	replaceSurge   = "surge"
+	replaceInPlace = "in_place"
+
+	// inPlaceReconcileWindow bounds how old a pending replacement of a serving worker may be for
+	// the controller to finish it in place on its own. An older request (for example one left
+	// pending before in-place replacement existed) never drains a serving worker unasked: the
+	// operator repeats `app replace` to apply it.
+	inPlaceReconcileWindow = 15 * time.Minute
+
+	noticeInPlaceIdle = "The worker serves no ready replica, so it is retired now and a new worker is allocated after it."
+	noticeInPlaceGap  = "scaling.max_replicas leaves no room for a second worker, so this worker drains first and a new one is allocated after it: expect a gap in service until the new worker is ready."
 )
+
+// replacePlan decides how one worker is replaced. A worker serving no ready replica is replaced
+// in place: there is nothing to keep serving while a new one starts. A serving worker surges
+// unless scaling.max_replicas leaves no room for one more worker beside those that existed when
+// the replacement was requested (worker included); then it too is replaced in place, with a gap. Without this a
+// max_replicas 1 app waited forever for a surge worker the scaler could never start.
+func replacePlan(ctx context.Context, tx pgx.Tx, org, app, revision, worker string, requested time.Time) (mode, notice string, err error) {
+	var serving bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_replicas WHERE agent_id=$1 AND app=$2
+ AND org_revision_id=$3 AND state IN ('ready','draining','recycling'))`, worker, app, revision).Scan(&serving); err != nil {
+		return "", "", err
+	}
+	if !serving {
+		return replaceInPlace, noticeInPlaceIdle, nil
+	}
+	var raw []byte
+	if err := tx.QueryRow(ctx, `SELECT spec FROM app_org_revisions WHERE org_id=$1 AND app=$2 AND revision_id=$3`, org, app, revision).Scan(&raw); err != nil {
+		return "", "", err
+	}
+	spec, err := appspec.Parse(raw)
+	if err != nil {
+		return "", "", err
+	}
+	var existing int
+	// Other pending replacements are not counted: each frees its worker's room as it finishes.
+	if err := tx.QueryRow(ctx, `
+SELECT count(*)::int FROM app_allocations WHERE org_id=$1 AND app=$2 AND org_revision_id=$3
+ AND created_at<$4 AND release_requested_at IS NULL AND state IN ('intent','running','unknown')`,
+		org, app, revision, requested).Scan(&existing); err != nil {
+		return "", "", err
+	}
+	if existing >= spec.Scaling.MaxReplicas {
+		return replaceInPlace, noticeInPlaceGap, nil
+	}
+	return replaceSurge, "", nil
+}
 
 // DrainOrgWorker stops new admissions on one organization worker without ending its sessions.
 func (s *Store) DrainOrgWorker(ctx context.Context, token, org, app, worker string) (WorkerRelease, error) {
@@ -119,20 +174,53 @@ SELECT replacement_id, app, revision_id, state, requested_by, requested_at, done
 FROM app_worker_replacements WHERE worker_id=$1 AND state='pending'`, worker).
 			Scan(&out.ID, &out.App, &out.Revision, &out.State, &out.RequestedBy, &out.RequestedAt, &out.DoneAt)
 		if err == nil {
-			out.Worker = worker
-			return nil
+			out.Worker, out.Mode = worker, replaceSurge
+			// Repeating the request applies it even when the pending row is too old for the
+			// controller to finish in place on its own. Room is counted as of the original request,
+			// so a surge worker that request already started never counts against it.
+			mode, notice, err := replacePlan(ctx, tx, org, resolvedApp, revision, worker, out.RequestedAt)
+			if err != nil || mode != replaceInPlace {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `UPDATE app_worker_replacements SET state='done',done_at=clock_timestamp()
+ WHERE replacement_id=$1 RETURNING state, done_at`, out.ID).Scan(&out.State, &out.DoneAt); err != nil {
+				return err
+			}
+			out.Mode, out.Notice = mode, notice
+			var receipt WorkerRelease
+			return drainWorker(ctx, tx, org, resolvedApp, worker, ReleaseReplace, actor, &receipt)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		out = WorkerReplacement{ID: newOrgID("rpl_"), Worker: worker, App: resolvedApp, Revision: revision, State: replacementPending, RequestedBy: actor.id}
-		if err := tx.QueryRow(ctx, `
-INSERT INTO app_worker_replacements (replacement_id, org_id, app, revision_id, worker_id, requested_by)
-VALUES ($1,$2,$3,$4,$5,$6) RETURNING requested_at`,
-			out.ID, org, resolvedApp, revision, worker, actor.id).Scan(&out.RequestedAt); err != nil {
+		var now time.Time
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 			return err
 		}
-		return auditOrg(ctx, tx, org, actor, "worker.replace_requested", worker)
+		mode, notice, err := replacePlan(ctx, tx, org, resolvedApp, revision, worker, now)
+		if err != nil {
+			return err
+		}
+		out = WorkerReplacement{ID: newOrgID("rpl_"), Worker: worker, App: resolvedApp, Revision: revision, State: replacementPending,
+			RequestedBy: actor.id, Mode: mode, Notice: notice}
+		if mode == replaceInPlace {
+			out.State = replacementDone
+		}
+		if err := tx.QueryRow(ctx, `
+INSERT INTO app_worker_replacements (replacement_id, org_id, app, revision_id, worker_id, requested_by, state, done_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $7='done' THEN clock_timestamp() END) RETURNING requested_at, done_at`,
+			out.ID, org, resolvedApp, revision, worker, actor.id, out.State).Scan(&out.RequestedAt, &out.DoneAt); err != nil {
+			return err
+		}
+		if err := auditOrg(ctx, tx, org, actor, "worker.replace_requested", worker); err != nil {
+			return err
+		}
+		if mode == replaceInPlace {
+			// The scaler allocates the new worker once this one is released.
+			var receipt WorkerRelease
+			return drainWorker(ctx, tx, org, resolvedApp, worker, ReleaseReplace, actor, &receipt)
+		}
+		return nil
 	})
 	return out, err
 }
@@ -151,10 +239,11 @@ func (s *Store) OrgWorkerReplacement(ctx context.Context, token, org, app, worke
 		}
 		out.Worker = worker
 		err = tx.QueryRow(ctx, `
-SELECT replacement_id, app, revision_id, state, requested_by, requested_at, done_at
+SELECT replacement_id, app, revision_id, state, requested_by, requested_at, done_at,
+ CASE WHEN state='done' AND replacement_allocation_id IS NULL THEN 'in_place' ELSE 'surge' END
 FROM app_worker_replacements WHERE org_id=$1 AND worker_id=$2 AND ($3='' OR app=$3)
 ORDER BY requested_at DESC LIMIT 1`, org, worker, scoped).
-			Scan(&out.ID, &out.App, &out.Revision, &out.State, &out.RequestedBy, &out.RequestedAt, &out.DoneAt)
+			Scan(&out.ID, &out.App, &out.Revision, &out.State, &out.RequestedBy, &out.RequestedAt, &out.DoneAt, &out.Mode)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -251,6 +340,30 @@ func (s *Store) finishReplacement(ctx context.Context, id, org, app, worker stri
 	}
 	if err != nil {
 		return false, err
+	}
+	// A replacement that can never surge (the worker stopped serving, or max_replicas has no
+	// room) is finished in place: drain now, and the scaler allocates after the release. A stale
+	// request for a serving worker is left pending until the operator repeats it.
+	mode, notice, err := replacePlan(ctx, tx, org, app, revision, worker, requested)
+	if err != nil {
+		return false, err
+	}
+	// A serving worker is drained unasked only for a recent request.
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return false, err
+	}
+	staleGap := notice == noticeInPlaceGap && now.Sub(requested) > inPlaceReconcileWindow
+	if mode == replaceInPlace && !staleGap {
+		if _, err := tx.Exec(ctx, `UPDATE app_worker_replacements SET state='done',done_at=clock_timestamp() WHERE replacement_id=$1`, id); err != nil {
+			return false, err
+		}
+		var receipt WorkerRelease
+		if err := drainWorker(ctx, tx, org, app, worker, ReleaseReplace,
+			orgActor{kind: "operator", id: "controller"}, &receipt); err != nil && !errors.Is(err, ErrStateConflict) {
+			return false, err
+		}
+		return true, tx.Commit(ctx)
 	}
 	var replacement string
 	// Existing workers and allocations admitted before this request cannot satisfy it.
