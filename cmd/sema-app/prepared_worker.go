@@ -91,6 +91,9 @@ func runPreparedWorker(args []string) error {
 	default:
 		return fmt.Errorf("--worker-path must be %q or %q", workerPathDial, workerPathLink)
 	}
+	// From here on, WARN and ERROR lines are kept and sent once the worker has joined.
+	agentLog, restoreLog := installAgentLogTee()
+	defer restoreLog()
 	if *requireRemap || *gpuProfile != "" {
 		// Before enrolling: a worker that cannot isolate container root must never take an
 		// allocation (CORE-02c, ADR-069), and a GPU worker that cannot serve its pinned
@@ -218,6 +221,8 @@ func runPreparedWorker(args []string) error {
 	if err != nil {
 		return err
 	}
+	stopAgentLog := shipAgentLog(agentLog, directory.ShipAgentLog)
+	defer stopAgentLog()
 	limits, err := agentSlotLimits(ctx, slotLimits, gpuSlot)
 	if err != nil {
 		return fmt.Errorf("prepared-worker container limits: %w", err)
@@ -227,7 +232,12 @@ func runPreparedWorker(args []string) error {
 	if *identity == "nebius" {
 		placementAuth = agent.NebiusRegistryAuth(agent.NebiusMetadataToken)
 	}
-	return runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, gpuSlot, *ttl, store, agentMetrics, limits, placementAuth, serving)
+	err = runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, gpuSlot, *ttl, store, agentMetrics, limits, placementAuth, serving)
+	if err != nil && ctx.Err() == nil {
+		// Logged, not only returned, so the deferred final flush carries it off the machine.
+		slog.Error("prepared worker stopped", "allocation_id", *allocation, "error", err)
+	}
+	return err
 }
 
 // preparedServingSet builds the local serving set for --serving-check=local (ADR-117), or nil

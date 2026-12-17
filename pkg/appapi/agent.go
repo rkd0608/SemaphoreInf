@@ -47,6 +47,8 @@ type agentRequest struct {
 	RecycleReport *appdir.RecycleFailureWrite `json:"recycle_report,omitempty"`
 	// LogBatch is followed app output (ADR-103).
 	LogBatch *appdir.LogBatch `json:"log_batch,omitempty"`
+	// AgentLog is the prepared worker agent's own WARN and ERROR lines.
+	AgentLog *appdir.AgentLogBatch `json:"agent_log,omitempty"`
 	// GPUs is the worker's GPU reading (ADR-107).
 	GPUs []appdir.GPUReading `json:"gpus,omitempty"`
 	// Image is the image ID a prepared replica's container runs (ADR-112).
@@ -124,7 +126,7 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	})
 	// Only a prepared worker's epoch credential receives hosted runtime secrets or reports
 	// startup and stop confirmation through the agent API.
-	for _, path := range []string{"secrets", "startup_phase", "image_identity", "recycle_phase", "release_evidence", "startup_failure", "recycle_failure", "retire", "stopped", "reaped"} {
+	for _, path := range []string{"secrets", "agent_log", "startup_phase", "image_identity", "recycle_phase", "release_evidence", "startup_failure", "recycle_failure", "retire", "stopped", "reaped"} {
 		call(path, func(context.Context, agentRequest) (any, error) { return nil, appdir.ErrStateConflict })
 	}
 }

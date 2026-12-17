@@ -72,6 +72,7 @@ type Server struct {
 	adminToken         string
 	secretKey          []byte
 	log                *slog.Logger
+	agentLogs          agentLogLimiter
 	series             SeriesReader
 	models             *modelAPIs
 	streamTiming       streamTiming
