@@ -243,6 +243,7 @@ func runDurable(command string, args []string) error {
 				}
 				go shipper.Run(ctx)
 				go runCostBudgets(ctx, store)
+				go runHealthSummary(ctx, store)
 				return runFleetController(ctx, store, placements, *id, *cluster, *ttl, *maxAllocations,
 					scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: *provisionGrace}, fleetMetrics)
 			}
@@ -277,6 +278,7 @@ func runDurable(command string, args []string) error {
 		// Every controller ships; a batch two of them send is folded by event ID (ADR-101).
 		go shipper.Run(ctx)
 		go runCostBudgets(ctx, store)
+		go runHealthSummary(ctx, store)
 		return runController(ctx, store, provider, *id, *cluster, *ttl, scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: grace},
 			*maxAllocations, pricing, controllerMetrics)
 	}

@@ -1,4 +1,11 @@
 mock_provider "aws" {
+  alias = "us_east_1"
+  mock_resource "aws_sns_topic" {
+    defaults = { arn = "arn:aws:sns:us-east-1:012345678901:stage-api-availability-alarms" }
+  }
+}
+
+mock_provider "aws" {
   mock_data "aws_route53_zone" {
     defaults = { arn = "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ", name = "staging.example.com" }
   }
@@ -352,7 +359,62 @@ run "no_service_log_alarms_without_central_logs" {
     central_service_logs = false
   }
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.service_level) == 0 && length(aws_sns_topic.service_log_alarms) == 0
+    condition = (length(aws_cloudwatch_metric_alarm.service_level) == 0 && length(aws_sns_topic.service_log_alarms) == 0 &&
+    length(aws_cloudwatch_metric_alarm.controller_silent) == 0 && length(aws_cloudwatch_log_metric_filter.fleet_health) == 0)
     error_message = "Alarms exist only where service logs reach CloudWatch."
+  }
+}
+
+run "platform_alarms_watch_api_fleet_and_controller" {
+  command = apply
+  variables {
+    central_service_logs   = true
+    api_availability_check = true
+    alarm_email            = "oncall@example.test"
+  }
+  assert {
+    condition = (aws_route53_health_check.api[0].resource_path == "/v1/auth/providers" &&
+      aws_route53_health_check.api[0].fqdn == "api.staging.example.com" && aws_route53_health_check.api[0].type == "HTTPS" &&
+      aws_cloudwatch_metric_alarm.api_unreachable[0].namespace == "AWS/Route53" &&
+      aws_cloudwatch_metric_alarm.api_unreachable[0].dimensions.HealthCheckId == aws_route53_health_check.api[0].id &&
+      aws_cloudwatch_metric_alarm.api_unreachable[0].treat_missing_data == "breaching" &&
+    aws_cloudwatch_metric_alarm.api_unreachable[0].alarm_actions == toset([aws_sns_topic.api_availability_alarms[0].arn]))
+    error_message = "The outside-in API check probes /v1/auth/providers and alarms to its us-east-1 topic, also when Route 53 stops reporting."
+  }
+  assert {
+    condition     = length(aws_sns_topic_subscription.api_availability_alarm_email) == 1
+    error_message = "The alarm address also receives the us-east-1 availability alarms."
+  }
+  assert {
+    condition = (toset(keys(aws_cloudwatch_log_metric_filter.fleet_health)) == toset(["summaries", "gpu-unready", "replica-starts", "replica-failures"]) &&
+      alltrue([for k, f in aws_cloudwatch_log_metric_filter.fleet_health :
+      f.pattern == "{ $.msg = \"fleet health summary\" }" && f.log_group_name == aws_cloudwatch_log_group.service["controller"].name]) &&
+    aws_cloudwatch_log_metric_filter.fleet_health["gpu-unready"].metric_transformation[0].value == "$.gpu_allocations_unready")
+    error_message = "Fleet metrics read the controller's health summary line and its JSON fields."
+  }
+  assert {
+    condition = alltrue([for a in [aws_cloudwatch_metric_alarm.api_no_healthy_target[0], aws_cloudwatch_metric_alarm.api_5xx[0],
+      aws_cloudwatch_metric_alarm.gpu_machine_unready[0], aws_cloudwatch_metric_alarm.replica_start_failures[0], aws_cloudwatch_metric_alarm.controller_silent[0]] :
+    a.alarm_actions == toset([aws_sns_topic.service_log_alarms[0].arn]) && a.ok_actions == toset([aws_sns_topic.service_log_alarms[0].arn])])
+    error_message = "Every platform alarm and recovery notifies the environment's alarm topic."
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.controller_silent[0].treat_missing_data == "breaching" && aws_cloudwatch_metric_alarm.api_no_healthy_target[0].treat_missing_data == "breaching"
+    error_message = "A silent controller or a balancer with no API metrics is an outage, not OK."
+  }
+  assert {
+    condition     = length([for q in aws_cloudwatch_metric_alarm.replica_start_failures[0].metric_query : q if q.return_data == true]) == 1
+    error_message = "The start failure alarm evaluates one ratio expression."
+  }
+}
+
+run "no_api_check_unless_requested" {
+  command = plan
+  variables {
+    central_service_logs = true
+  }
+  assert {
+    condition     = length(aws_route53_health_check.api) == 0 && length(aws_cloudwatch_metric_alarm.api_unreachable) == 0 && length(aws_cloudwatch_metric_alarm.controller_silent) == 1
+    error_message = "The paid Route 53 check exists only where api_availability_check is set."
   }
 }
