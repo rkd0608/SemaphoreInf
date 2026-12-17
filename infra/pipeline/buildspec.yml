@@ -21,5 +21,11 @@ phases:
       - go version
       - go build ./cmd/... ./pkg/...
       - python3 infra/deploy/semafore_deploy.py build
-      - python3 infra/deploy/semafore_deploy.py release --env "$SEMAFORE_ENV"
+      # The release gates every host restart and then runs the release canary (ADR-145) when
+      # infra/canary/canary.json enables this environment; a failed gate rolls the release back.
+      # SEMAFORE_CANARY_GPU=1 (set on the CodeBuild project) lets it rent an H100 for the 8B app.
+      - |
+        gpu=""
+        if [ "${SEMAFORE_CANARY_GPU:-0}" = 1 ]; then gpu="--canary-gpu"; fi
+        python3 infra/deploy/semafore_deploy.py release --env "$SEMAFORE_ENV" $gpu
       - python3 infra/deploy/semafore_deploy.py status --env "$SEMAFORE_ENV"
