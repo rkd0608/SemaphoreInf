@@ -1,9 +1,16 @@
 # reality-quest-vision on vLLM v0.32.0-cu129 with CUDA 12 torchcodec — 2026-12-17
 
 Prod evidence for [ADR-146](../adr/0146-vllm-cu129-torchcodec-image.md). Image files:
-[`infra/engine-images/vllm-openai-v0.32.0-cu129/`](../../infra/engine-images/vllm-openai-v0.32.0-cu129/).
+[`infra/engines/vllm-0.32-cu129/`](../../infra/engines/vllm-0.32-cu129/).
 
 ## Image
+
+The serving image was built from commit `4a979c0`, whose Dockerfile named the amd64 manifest
+`be7326dd…` and had no `ai.semafore.engine*` labels. The Dockerfile now in
+`infra/engines/vllm-0.32-cu129/` is the catalog form (FROM the index digest `bc0445da…`, built for
+`linux/amd64`, so the same base layers; catalog labels; fix id `torchcodec-cu129`). Its first
+build goes to the platform-owned public repository ADR-149 calls for, once the user approves that
+repository; until then the catalog entry stays `pending_build` and the app keeps the image below.
 
 | | |
 | --- | --- |

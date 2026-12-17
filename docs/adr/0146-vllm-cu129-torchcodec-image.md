@@ -16,14 +16,14 @@ from PyPI, where the wheel is built for CUDA 13 (`libtorchcodec_*.so` needs `lib
 The rest of the image (torch `2.13.0+cu129`, CUDA 12.9.1) is consistent.
 
 Rejected: deleting or masking torchcodec at start-up (`sh -c`), which hides the defect in every
-deployment's command and breaks audio input; NVIDIA forward-compatibility libraries, which need a host setup we have
-not verified on our workers (ADR-145 treats them as an explicit opt-in); waiting
+deployment's command and breaks audio input; NVIDIA forward-compatibility libraries, which need
+a host setup we have not verified on our workers (ADR-145 treats them as an explicit opt-in); waiting
 for driver 580+ workers (in progress separately), which leaves the game without vision today.
 
 ## Decision
 
-1. **A derived image, one change.** `infra/engine-images/vllm-openai-v0.32.0-cu129/Dockerfile`
-   is `FROM` the base's amd64 manifest digest and replaces torchcodec with
+1. **A derived image, one change.** `infra/engines/vllm-0.32-cu129/Dockerfile`
+   is `FROM` the base's index digest (built with `--platform linux/amd64`) and replaces torchcodec with
    `0.16.0+cu129`, the newest build PyTorch publishes for cu129 (torchcodec 0.16 supports
    torch ≥ 2.11; vLLM at that commit needs ≥ 0.14). It is installed with
    `--index-url https://download.pytorch.org/whl/cu129 --no-deps --require-hashes`, so the
