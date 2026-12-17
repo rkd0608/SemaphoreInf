@@ -62,8 +62,8 @@ type previewModel struct {
 
 // SweepCatalogLossCap computes every preview's unrecovered cost for the month, alerts once per
 // scope and level at 80% and 100%, and marks models past a cap start-on-request for the rest
-// of the month. With revenue nil every cost counts as loss and the 30-day review is skipped,
-// so a missing ledger can only make previews colder, never close their API.
+// of the month. With revenue nil (no ledger yet) every cost counts as loss, so the sweep only
+// alerts: it marks nothing start-on-request and skips the 30-day review.
 func (s *Store) SweepCatalogLossCap(ctx context.Context, revenue CatalogRevenueReader) (CatalogLossReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, catalogLossTimeout)
 	defer cancel()
@@ -104,7 +104,8 @@ func (s *Store) SweepCatalogLossCap(ctx context.Context, revenue CatalogRevenueR
 				report.Alerts = append(report.Alerts, fmt.Sprintf("%s:%d", m.id, level))
 			}
 		}
-		if level == 100 {
+		// Without the ledger the loss is only an upper bound: alert, but keep previews warm.
+		if level == 100 && revenue != nil {
 			if err := s.setStartOnRequest(ctx, []string{m.id}, report.Period); err != nil {
 				return report, err
 			}
@@ -120,7 +121,7 @@ func (s *Store) SweepCatalogLossCap(ctx context.Context, revenue CatalogRevenueR
 		if alerted {
 			report.Alerts = append(report.Alerts, fmt.Sprintf("%s:%d", catalogTotalScope, level))
 		}
-		if level == 100 {
+		if level == 100 && revenue != nil {
 			ids := make([]string, len(models))
 			for i, m := range models {
 				ids[i] = m.id
@@ -223,6 +224,9 @@ ON CONFLICT DO NOTHING`, scope, period, level, loss, limit)
 
 func (s *Store) setStartOnRequest(ctx context.Context, models []string, period string) error {
 	return s.catalogTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM catalog_models WHERE model_id = ANY($1) ORDER BY model_id FOR UPDATE`, models); err != nil {
+			return fmt.Errorf("start on request: %w", err)
+		}
 		tag, err := tx.Exec(ctx, `
 UPDATE catalog_models SET start_on_request_period=$2, updated_at=clock_timestamp()
 WHERE model_id = ANY($1) AND start_on_request_period IS DISTINCT FROM $2`, models, period)

@@ -126,8 +126,25 @@ END $$;
 
 -- A revision is immutable once it leaves candidate, except its state, lifecycle dates and a
 -- licence class change; the price rule's capacity inputs and evidence never change after.
+-- States move only candidate -> serving -> deprecated -> retired; a retired row is frozen and
+-- the alias's own revision must stay serving. Published revisions are never deleted.
 CREATE OR REPLACE FUNCTION catalog_revision_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.state <> 'candidate' THEN
+            RAISE EXCEPTION 'catalog revision %@% was published and is never deleted', OLD.model_id, OLD.revision_id
+                USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN OLD;
+    END IF;
+    IF OLD.state = 'retired' AND ROW(NEW.*) IS DISTINCT FROM ROW(OLD.*) THEN
+        RAISE EXCEPTION 'catalog revision %@% is retired', OLD.model_id, OLD.revision_id USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.state <> OLD.state AND (OLD.state, NEW.state) NOT IN
+        (('candidate','serving'), ('serving','deprecated'), ('deprecated','retired')) THEN
+        RAISE EXCEPTION 'catalog revision %@% cannot move from % to %', OLD.model_id, OLD.revision_id, OLD.state, NEW.state
+            USING ERRCODE = 'check_violation';
+    END IF;
     IF OLD.state <> 'candidate' AND (
         NEW.model_id, NEW.revision_id, NEW.release_id, NEW.weights_repo, NEW.weights_commit, NEW.weights_digest,
         NEW.engine_name, NEW.engine_version, NEW.engine_image_digest, NEW.protocol_version, NEW.app,
@@ -144,18 +161,24 @@ BEGIN
         RAISE EXCEPTION 'catalog revision %@% is immutable once published', OLD.model_id, OLD.revision_id
             USING ERRCODE = 'check_violation';
     END IF;
-    IF OLD.state = 'retired' AND NEW.state <> 'retired' THEN
-        RAISE EXCEPTION 'catalog revision %@% is retired', OLD.model_id, OLD.revision_id USING ERRCODE = 'check_violation';
-    END IF;
-    IF OLD.state IN ('deprecated','retired') AND NEW.state IN ('candidate','serving') THEN
-        RAISE EXCEPTION 'catalog revision %@% cannot return to %', OLD.model_id, OLD.revision_id, NEW.state
+    IF NEW.state <> 'serving' AND EXISTS (SELECT 1 FROM catalog_models m
+            WHERE m.model_id = NEW.model_id AND m.alias_revision = NEW.revision_id) THEN
+        RAISE EXCEPTION 'catalog revision %@% is the alias and must stay serving', NEW.model_id, NEW.revision_id
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
 END $$;
-DROP TRIGGER IF EXISTS catalog_revision_guard ON catalog_revisions;
-CREATE TRIGGER catalog_revision_guard BEFORE UPDATE ON catalog_revisions
-FOR EACH ROW EXECUTE FUNCTION catalog_revision_guard();
+
+-- The alias may only point at a serving revision.
+CREATE OR REPLACE FUNCTION catalog_alias_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.alias_revision IS NOT NULL AND NEW.alias_revision IS DISTINCT FROM OLD.alias_revision AND NOT EXISTS (
+            SELECT 1 FROM catalog_revisions r
+            WHERE r.model_id = NEW.model_id AND r.revision_id = NEW.alias_revision AND r.state = 'serving') THEN
+        RAISE EXCEPTION 'the alias of % may only point at a serving revision', NEW.model_id USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END $$;
 
 -- Append-only: the model page shows when and why the alias moved.
 CREATE TABLE IF NOT EXISTS catalog_alias_history (
@@ -185,9 +208,23 @@ CREATE OR REPLACE FUNCTION catalog_append_only() RETURNS trigger LANGUAGE plpgsq
 BEGIN
     RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'check_violation';
 END $$;
-DROP TRIGGER IF EXISTS catalog_alias_history_append_only ON catalog_alias_history;
-CREATE TRIGGER catalog_alias_history_append_only BEFORE UPDATE OR DELETE ON catalog_alias_history
-FOR EACH ROW EXECUTE FUNCTION catalog_append_only();
-DROP TRIGGER IF EXISTS catalog_audit_append_only ON catalog_audit;
-CREATE TRIGGER catalog_audit_append_only BEFORE UPDATE OR DELETE ON catalog_audit
-FOR EACH ROW EXECUTE FUNCTION catalog_append_only();
+-- Triggers are created once, never dropped and re-created, so a host restart leaves no window
+-- without the guards and takes no ACCESS EXCLUSIVE lock on a table being read.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'catalog_revision_guard' AND tgrelid = 'catalog_revisions'::regclass) THEN
+        CREATE TRIGGER catalog_revision_guard BEFORE UPDATE OR DELETE ON catalog_revisions
+        FOR EACH ROW EXECUTE FUNCTION catalog_revision_guard();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'catalog_alias_guard' AND tgrelid = 'catalog_models'::regclass) THEN
+        CREATE TRIGGER catalog_alias_guard BEFORE UPDATE OF alias_revision ON catalog_models
+        FOR EACH ROW EXECUTE FUNCTION catalog_alias_guard();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'catalog_alias_history_append_only' AND tgrelid = 'catalog_alias_history'::regclass) THEN
+        CREATE TRIGGER catalog_alias_history_append_only BEFORE UPDATE OR DELETE ON catalog_alias_history
+        FOR EACH ROW EXECUTE FUNCTION catalog_append_only();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'catalog_audit_append_only' AND tgrelid = 'catalog_audit'::regclass) THEN
+        CREATE TRIGGER catalog_audit_append_only BEFORE UPDATE OR DELETE ON catalog_audit
+        FOR EACH ROW EXECUTE FUNCTION catalog_append_only();
+    END IF;
+END $$;

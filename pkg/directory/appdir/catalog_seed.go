@@ -23,7 +23,7 @@ func (s *Store) SeedCatalog(ctx context.Context, seed *modelapi.Catalog) (seeded
 			return fmt.Errorf("seed lock: %w", err)
 		}
 		var empty bool
-		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM catalog_models)`).Scan(&empty); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM catalog_models WHERE legacy IS NOT NULL)`).Scan(&empty); err != nil {
 			return fmt.Errorf("seed: %w", err)
 		}
 		if !empty {

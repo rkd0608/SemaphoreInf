@@ -77,7 +77,7 @@ func mapCatalogPgError(err error) error {
 		return err
 	}
 	switch pg.Code {
-	case "23514", "22007", "22008", "22P02", "23502": // check, bad date/value, not null
+	case "23514", "22007", "22008", "22P02", "23502", "22001", "22021": // check, bad date/value, not null, too long, bad bytes
 		return fmt.Errorf("%w: %s", ErrCatalogInvalid, pg.Message)
 	case "23505": // unique
 		return fmt.Errorf("%w: %s", ErrCatalogConflict, pg.Detail)
@@ -103,6 +103,17 @@ func auditCatalog(ctx context.Context, tx pgx.Tx, actor, action, target string, 
 // catalog-* app prefix is reserved to it.
 func (s *Store) SetCatalogOwnerOrg(ctx context.Context, actor, org string) error {
 	return s.catalogTx(ctx, func(tx pgx.Tx) error {
+		current, err := catalogOwnerOrg(ctx, tx)
+		if err != nil && !errors.Is(err, ErrCatalogNotConfigured) {
+			return err
+		}
+		var revisions bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM catalog_revisions)`).Scan(&revisions); err != nil {
+			return fmt.Errorf("set catalog owner: %w", err)
+		}
+		if revisions && current != "" && current != org {
+			return catalogConflict("catalog revisions already run in org %s; the owner cannot change", current)
+		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO catalog_settings (singleton, owner_org) VALUES (TRUE, $1)
 ON CONFLICT (singleton) DO UPDATE SET owner_org=EXCLUDED.owner_org, updated_at=clock_timestamp()`, org); err != nil {

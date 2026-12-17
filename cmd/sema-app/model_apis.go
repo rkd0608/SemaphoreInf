@@ -20,6 +20,9 @@ import (
 func enableModelAPIs(ctx context.Context, server *appapi.Server, db catalogDB, getenv func(string) string) error {
 	path := getenv("SEMA_MODEL_CATALOG")
 	if path == "" {
+		if getenv("SEMA_MODEL_CATALOG_DB") == "1" {
+			return errors.New("SEMA_MODEL_CATALOG_DB=1 needs SEMA_MODEL_CATALOG, the seed and on-switch of Model APIs")
+		}
 		return nil
 	}
 	file, err := os.Open(path)

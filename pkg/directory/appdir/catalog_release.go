@@ -176,6 +176,12 @@ UPDATE catalog_releases SET licence_class=$2, licence_reviewed_by=$3, licence_re
 WHERE release_id=$1`, id, class, strings.TrimSpace(reviewer), strings.TrimSpace(reason)); err != nil {
 		return fmt.Errorf("review licence: %w", err)
 	}
+	// Release, then models in key order, then revisions: the catalog's one lock order.
+	if _, err := tx.Exec(ctx, `
+SELECT 1 FROM catalog_models WHERE model_id IN (SELECT model_id FROM catalog_revisions WHERE release_id=$1)
+ORDER BY model_id FOR UPDATE`, id); err != nil {
+		return fmt.Errorf("review licence: %w", err)
+	}
 	rows, err := tx.Query(ctx, `
 UPDATE catalog_revisions SET licence_class=$2 WHERE release_id=$1 AND state <> 'retired' RETURNING model_id`, id, class)
 	if err != nil {

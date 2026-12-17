@@ -26,8 +26,12 @@ CREATE TABLE IF NOT EXISTS catalog_prices (
     -- Never below the 40% floor (B8 §9): 0.6 × price × minutes of paid capacity ≥ GPU cost.
     CHECK (0.6 * micros_per_minute * 60 * sessions_per_replica * utilisation >= gpu_hourly_cost_micros::numeric * gpus_per_replica)
 );
-CREATE INDEX IF NOT EXISTS catalog_prices_effective ON catalog_prices (model_id, revision_id, effective_from DESC);
+-- The UNIQUE index above serves "the price in effect at t" (model, revision, latest effective_from).
+CREATE INDEX IF NOT EXISTS catalog_prices_gpu_price ON catalog_prices (gpu_price_id);
 
-DROP TRIGGER IF EXISTS catalog_prices_append_only ON catalog_prices;
-CREATE TRIGGER catalog_prices_append_only BEFORE UPDATE OR DELETE ON catalog_prices
-FOR EACH ROW EXECUTE FUNCTION catalog_append_only();
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'catalog_prices_append_only' AND tgrelid = 'catalog_prices'::regclass) THEN
+        CREATE TRIGGER catalog_prices_append_only BEFORE UPDATE OR DELETE ON catalog_prices
+        FOR EACH ROW EXECUTE FUNCTION catalog_append_only();
+    END IF;
+END $$;

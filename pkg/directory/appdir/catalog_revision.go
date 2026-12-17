@@ -145,7 +145,7 @@ func (s *Store) AddCatalogRevision(ctx context.Context, actor, model string, in 
 			return err
 		}
 		var appOwner string
-		err = tx.QueryRow(ctx, `SELECT tenant_id FROM app_registry WHERE app=$1`, in.App).Scan(&appOwner)
+		err = tx.QueryRow(ctx, `SELECT tenant_id FROM app_registry WHERE app=$1`, in.App).Scan(&appOwner) // app is the key
 		if err == nil && appOwner != owner {
 			return catalogConflict("app %s belongs to another org", in.App)
 		}
@@ -153,7 +153,9 @@ func (s *Store) AddCatalogRevision(ctx context.Context, actor, model string, in 
 			return fmt.Errorf("add revision: %w", err)
 		}
 		var repo, commit, class, releaseState string
-		err = tx.QueryRow(ctx, `SELECT repo, revision, licence_class, state FROM catalog_releases WHERE release_id=$1`,
+		// FOR SHARE: a concurrent licence review (FOR UPDATE) either finishes first, so this reads
+		// its class, or waits for this insert and then updates the new revision too.
+		err = tx.QueryRow(ctx, `SELECT repo, revision, licence_class, state FROM catalog_releases WHERE release_id=$1 FOR SHARE`,
 			in.ReleaseID).Scan(&repo, &commit, &class, &releaseState)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: release %s", ErrNotFound, in.ReleaseID)
@@ -202,13 +204,55 @@ WHERE catalog_revisions.state = 'candidate'`,
 	return out, err
 }
 
+// lockedRevision is a revision read under the publish path's locks.
+type lockedRevision struct {
+	state, class, app, tier, conformanceSHA, releaseID string
+	passed, playgroundOnly                             bool
+}
+
+// lockCatalogRevision locks, in order, the release (FOR UPDATE: publish writes it), the model
+// and the revision, and reads what publishing checks.
+func lockCatalogRevision(ctx context.Context, tx pgx.Tx, model, rev string) (lockedRevision, error) {
+	var r lockedRevision
+	err := tx.QueryRow(ctx, `SELECT release_id FROM catalog_revisions WHERE model_id=$1 AND revision_id=$2::date`, model, rev).Scan(&r.releaseID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	if err != nil {
+		return r, fmt.Errorf("lock revision: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM catalog_releases WHERE release_id=$1 FOR UPDATE`, r.releaseID); err != nil {
+		return r, fmt.Errorf("lock revision: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT playground_only FROM catalog_models WHERE model_id=$1 FOR UPDATE`, model).Scan(&r.playgroundOnly); err != nil {
+		return r, fmt.Errorf("lock revision: %w", err)
+	}
+	var releaseID string
+	err = tx.QueryRow(ctx, `
+SELECT state, licence_class, app, serving_tier, conformance_sha256, conformance_passed, release_id
+FROM catalog_revisions WHERE model_id=$1 AND revision_id=$2::date FOR UPDATE`, model, rev).Scan(
+		&r.state, &r.class, &r.app, &r.tier, &r.conformanceSHA, &r.passed, &releaseID)
+	if err != nil {
+		return r, fmt.Errorf("lock revision: %w", err)
+	}
+	if releaseID != r.releaseID {
+		return r, catalogConflict("revision %s@%s changed while publishing; retry", model, rev)
+	}
+	return r, nil
+}
+
 func readCatalogRevision(ctx context.Context, q costQuerier, model, rev string) (CatalogRevision, error) {
+	return readCatalogRevisionLocked(ctx, q, model, rev, "")
+}
+
+// readCatalogRevisionLocked reads a revision, taking lock ("FOR SHARE", "FOR UPDATE" or "").
+func readCatalogRevisionLocked(ctx context.Context, q costQuerier, model, rev, lock string) (CatalogRevision, error) {
 	var r CatalogRevision
 	var replacement *string
 	err := q.QueryRow(ctx, `
 SELECT model_id, to_char(revision_id,'YYYY-MM-DD'), release_id, app, serving_tier, licence_class, state,
        published_at, retires_at, to_char(replacement,'YYYY-MM-DD')
-FROM catalog_revisions WHERE model_id=$1 AND revision_id=$2::date`, model, rev).Scan(
+FROM catalog_revisions WHERE model_id=$1 AND revision_id=$2::date `+lock, model, rev).Scan(
 		&r.Model, &r.Revision, &r.ReleaseID, &r.App, &r.ServingTier, &r.LicenceClass, &r.State,
 		&r.PublishedAt, &r.RetiresAt, &replacement)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -235,32 +279,39 @@ func (s *Store) PublishCatalogRevision(ctx context.Context, actor, model, rev st
 		if err != nil {
 			return err
 		}
-		var state, class, app, tier, conformanceSHA, releaseID string
-		var passed, playgroundOnly, priced, appOwned bool
-		err = tx.QueryRow(ctx, `
-SELECT r.state, r.licence_class, r.app, r.serving_tier, r.conformance_sha256, r.conformance_passed, r.release_id,
-       m.playground_only,
-       EXISTS (SELECT 1 FROM catalog_prices p WHERE p.model_id=r.model_id AND p.revision_id=r.revision_id),
-       EXISTS (SELECT 1 FROM app_registry a WHERE a.app=r.app AND a.tenant_id=$3 AND a.state='active')
-FROM catalog_revisions r JOIN catalog_models m USING (model_id)
-WHERE r.model_id=$1 AND r.revision_id=$2::date FOR UPDATE OF r, m`, model, rev, owner).Scan(
-			&state, &class, &app, &tier, &conformanceSHA, &passed, &releaseID, &playgroundOnly, &priced, &appOwned)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+		r, err := lockCatalogRevision(ctx, tx, model, rev)
+		if err != nil {
+			return err
 		}
+		var releaseState, releaseClass string
+		var appOwned, priced bool
+		err = tx.QueryRow(ctx, `
+SELECT l.state, l.licence_class,
+       EXISTS (SELECT 1 FROM app_registry a WHERE a.app=$3 AND a.tenant_id=$4 AND a.state='active'),
+       EXISTS (SELECT 1 FROM catalog_prices p JOIN catalog_revisions v USING (model_id, revision_id)
+               WHERE p.model_id=$1 AND p.revision_id=$2::date AND p.effective_from <= clock_timestamp()
+                 AND p.benchmark_ref=v.benchmark_sha256 AND p.gpu_type=v.gpu_type
+                 AND p.gpus_per_replica=v.gpus_per_replica AND p.sessions_per_replica=v.sessions_per_replica)
+FROM catalog_releases l WHERE l.release_id=$5`, model, rev, r.app, owner, r.releaseID).Scan(
+			&releaseState, &releaseClass, &appOwned, &priced)
 		if err != nil {
 			return fmt.Errorf("publish revision: %w", err)
 		}
 		switch {
-		case state != "candidate":
-			return catalogConflict("revision %s@%s is %s, not a candidate", model, rev, state)
-		case !passed || conformanceSHA == "":
+		case r.state != "candidate":
+			return catalogConflict("revision %s@%s is %s, not a candidate", model, rev, r.state)
+		case releaseState == "rejected":
+			return catalogConflict("release %s was rejected", r.releaseID)
+		case r.class != releaseClass:
+			return catalogConflict("the release's licence class changed; register the revision again")
+		case !r.passed || r.conformanceSHA == "":
 			return catalogConflict("publishing needs a passing conformance report")
 		case !appOwned:
-			return catalogConflict("app %s must be deployed in the catalog org first", app)
-		case !priced && class == modelapi.LicenceCommercial && !playgroundOnly:
-			return catalogConflict("publishing an API model needs a price; add one or keep it playground-only")
+			return catalogConflict("app %s must be deployed in the catalog org first", r.app)
+		case !priced && r.class == modelapi.LicenceCommercial && !r.playgroundOnly:
+			return catalogConflict("publishing an API model needs a price in effect, computed from this revision's benchmark; add one or keep it playground-only")
 		}
+		app, tier, releaseID := r.app, r.tier, r.releaseID
 		if _, err := tx.Exec(ctx, `
 UPDATE catalog_revisions SET state='serving', published_at=clock_timestamp() WHERE model_id=$1 AND revision_id=$2::date`,
 			model, rev); err != nil {
@@ -307,7 +358,8 @@ func (s *Store) MoveCatalogAlias(ctx context.Context, actor, model, rev, reason 
 		} else if err != nil {
 			return fmt.Errorf("move alias: %w", err)
 		}
-		r, err := readCatalogRevision(ctx, tx, model, rev)
+		// Model, then revision: the one lock order every catalog write uses.
+		r, err := readCatalogRevisionLocked(ctx, tx, model, rev, "FOR SHARE")
 		if err != nil {
 			return err
 		}
@@ -356,18 +408,20 @@ func (s *Store) DeprecateCatalogRevision(ctx context.Context, actor, model, rev 
 		if retiresAt.Before(now.Add(CatalogRetireNotice)) {
 			return catalogInvalid("retires_at must be at least 90 days ahead")
 		}
-		var state string
 		var isAlias bool
-		err = tx.QueryRow(ctx, `
-SELECT r.state, m.alias_revision IS NOT DISTINCT FROM r.revision_id
-FROM catalog_revisions r JOIN catalog_models m USING (model_id)
-WHERE r.model_id=$1 AND r.revision_id=$2::date FOR UPDATE OF r`, model, rev).Scan(&state, &isAlias)
+		err = tx.QueryRow(ctx, `SELECT alias_revision IS NOT DISTINCT FROM $2::date FROM catalog_models WHERE model_id=$1 FOR UPDATE`,
+			model, rev).Scan(&isAlias)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("deprecate revision: %w", err)
 		}
+		cur, err := readCatalogRevisionLocked(ctx, tx, model, rev, "FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		state := cur.State
 		if state != "serving" {
 			return catalogConflict("only a serving revision can be deprecated; %s is %s", rev, state)
 		}
@@ -435,10 +489,18 @@ func (s *Store) WithdrawCatalogModel(ctx context.Context, actor, model string, a
 func (s *Store) RetireDueCatalogRevisions(ctx context.Context) (int, error) {
 	var n int
 	err := s.catalogTx(ctx, func(tx pgx.Tx) error {
+		// Models first, in key order, so concurrent sweeps and operator writes never deadlock.
+		if _, err := tx.Exec(ctx, `
+SELECT 1 FROM catalog_models WHERE model_id IN (
+  SELECT model_id FROM catalog_revisions WHERE state='deprecated' AND retires_at <= clock_timestamp())
+ORDER BY model_id FOR UPDATE`); err != nil {
+			return fmt.Errorf("retire revisions: %w", err)
+		}
 		rows, err := tx.Query(ctx, `
-UPDATE catalog_revisions SET state='retired'
-WHERE state='deprecated' AND retires_at <= clock_timestamp()
-RETURNING model_id, to_char(revision_id,'YYYY-MM-DD')`)
+UPDATE catalog_revisions r SET state='retired'
+WHERE r.state='deprecated' AND r.retires_at <= clock_timestamp()
+  AND NOT EXISTS (SELECT 1 FROM catalog_models m WHERE m.model_id=r.model_id AND m.alias_revision=r.revision_id)
+RETURNING r.model_id, to_char(r.revision_id,'YYYY-MM-DD')`)
 		if err != nil {
 			return fmt.Errorf("retire revisions: %w", err)
 		}

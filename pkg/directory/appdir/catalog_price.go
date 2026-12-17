@@ -61,12 +61,20 @@ func (s *Store) AddCatalogPrice(ctx context.Context, actor, model, rev string, i
 		}
 		var state, tier, gpuType, benchmarkSHA string
 		var gpus, sessions *int
-		var warm bool
+		var warm, isAlias bool
+		// Model, then revision: the catalog's one lock order.
+		err = tx.QueryRow(ctx, `SELECT warm_pilot, alias_revision IS NOT DISTINCT FROM $2::date FROM catalog_models WHERE model_id=$1 FOR UPDATE`,
+			model, rev).Scan(&warm, &isAlias)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("add price: %w", err)
+		}
 		err = tx.QueryRow(ctx, `
-SELECT r.state, r.serving_tier, r.gpu_type, r.gpus_per_replica, r.sessions_per_replica, r.benchmark_sha256, m.warm_pilot
-FROM catalog_revisions r JOIN catalog_models m USING (model_id)
-WHERE r.model_id=$1 AND r.revision_id=$2::date FOR UPDATE OF r`, model, rev).Scan(
-			&state, &tier, &gpuType, &gpus, &sessions, &benchmarkSHA, &warm)
+SELECT state, serving_tier, gpu_type, gpus_per_replica, sessions_per_replica, benchmark_sha256
+FROM catalog_revisions WHERE model_id=$1 AND revision_id=$2::date FOR UPDATE`, model, rev).Scan(
+			&state, &tier, &gpuType, &gpus, &sessions, &benchmarkSHA)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -102,10 +110,12 @@ WHERE gpu_type=$1 AND effective_from <= $2 ORDER BY effective_from DESC LIMIT 1`
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrCatalogInvalid, err)
 		}
-		if state != "candidate" {
-			if err := checkPriceNotice(ctx, tx, model, rev, effective, now, micros); err != nil {
-				return err
-			}
+		prior, err := priorPrice(ctx, tx, model, rev, effective)
+		if err != nil {
+			return err
+		}
+		if state != "candidate" && prior > 0 && micros > prior && effective.Before(now.Add(CatalogPriceIncreaseNotice)) {
+			return catalogConflict("a price increase on a serving revision takes effect at least 30 days after it is announced")
 		}
 		id, err := newCatalogID("cpr_")
 		if err != nil {
@@ -119,7 +129,8 @@ VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,$11::numeric/10000,$12::numeric/100
 			inputs.UtilisationBP, inputs.MarginBP, benchmarkSHA, actor); err != nil {
 			return fmt.Errorf("add price: %w", err)
 		}
-		if !effective.After(now) {
+		// Only a cut to the alias's price in effect now counts as repricing after a failed review.
+		if isAlias && !effective.After(now) && prior > 0 && micros < prior {
 			if err := reopenAfterReview(ctx, tx, model, "repriced"); err != nil {
 				return err
 			}
@@ -132,23 +143,19 @@ VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,$11::numeric/10000,$12::numeric/100
 	return out, err
 }
 
-// checkPriceNotice refuses an increase over the price that would otherwise apply at
-// effective, unless it starts at least 30 days after now.
-func checkPriceNotice(ctx context.Context, tx pgx.Tx, model, rev string, effective, now time.Time, micros int64) error {
+// priorPrice is the price that would otherwise apply at effective, or 0 when none would.
+func priorPrice(ctx context.Context, tx pgx.Tx, model, rev string, effective time.Time) (int64, error) {
 	var prior int64
 	err := tx.QueryRow(ctx, `
 SELECT micros_per_minute FROM catalog_prices WHERE model_id=$1 AND revision_id=$2::date AND effective_from <= $3
 ORDER BY effective_from DESC LIMIT 1`, model, rev, effective).Scan(&prior)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return 0, nil
 	}
 	if err != nil {
-		return fmt.Errorf("price notice: %w", err)
+		return 0, fmt.Errorf("prior price: %w", err)
 	}
-	if micros > prior && effective.Before(now.Add(CatalogPriceIncreaseNotice)) {
-		return catalogConflict("a price increase on a serving revision takes effect at least 30 days after it is announced")
-	}
-	return nil
+	return prior, nil
 }
 
 // catalogPriceAt is the revision's price in effect at t, or nil when none is.
