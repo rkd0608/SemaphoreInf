@@ -173,6 +173,7 @@ type PreparedWorkerClient struct {
 	base, allocation, worker string
 	http                     *http.Client
 	afterJoin                func(context.Context, appdir.Member) error
+	beforeLeave              func(context.Context)
 	setLinkGateways          func(identity string, addresses []string) error
 	ingress                  WorkerIngress
 	mu                       sync.Mutex
@@ -199,6 +200,9 @@ type PreparedWorkerOptions struct {
 	// It is set by workers in link mode that use control-plane discovery.
 	SetLinkGateways        func(identity string, addresses []string) error
 	ExpectedHostAssignment *appdir.HostAssignment
+	// BeforeLeave runs before a clean leave ends the epoch, while its credential still writes:
+	// the worker sends its last log lines here.
+	BeforeLeave func(context.Context)
 }
 
 func NewPreparedWorkerClientWith(base, allocation, workerToken string, opts PreparedWorkerOptions) (*PreparedWorkerClient, error) {
@@ -220,7 +224,7 @@ func NewPreparedWorkerClientWith(base, allocation, workerToken string, opts Prep
 	}
 	return &PreparedWorkerClient{
 		base: strings.TrimRight(base, "/"), allocation: allocation, worker: workerToken,
-		http: client, afterJoin: opts.AfterJoin, ingress: opts.Ingress, setLinkGateways: opts.SetLinkGateways, expectedHostAssignment: assigned,
+		http: client, afterJoin: opts.AfterJoin, beforeLeave: opts.BeforeLeave, ingress: opts.Ingress, setLinkGateways: opts.SetLinkGateways, expectedHostAssignment: assigned,
 	}, nil
 }
 
@@ -471,6 +475,9 @@ func (c *PreparedWorkerClient) Leave(ctx context.Context, m appdir.Member) error
 	a, err := c.current()
 	if err != nil {
 		return err
+	}
+	if c.beforeLeave != nil {
+		c.beforeLeave(ctx)
 	}
 	return a.Leave(ctx, m)
 }

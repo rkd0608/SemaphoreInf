@@ -10,21 +10,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
 // stagedFake is the deploy fake plus the deployments API, with scripted status read errors.
 type stagedFake struct {
 	*fakeDeploySteps
-	statusErr  func(poll int) error
-	secrets    map[string][]string
-	keys       []string
-	stagedRefs []string
-	stageState []string // the state each stage call returns; empty means "staged"
-	opStates   func(poll int) (state string, ready bool)
-	promoteErr func(n int) error
-	promotes   int
-	opPolls    int
+	statusErr func(poll int) error
+	secrets   map[string][]string
+	// runningDigest is the running revision's spec digest; runningIsPut makes it the digest
+	// of the spec the deploy sent, as when nothing changed.
+	runningDigest string
+	runningIsPut  bool
+	keys          []string
+	stagedRefs    []string
+	stageState    []string // the state each stage call returns; empty means "staged"
+	opStates      func(poll int) (state string, ready bool)
+	promoteErr    func(n int) error
+	promotes      int
+	opPolls       int
 }
 
 func (f *stagedFake) appStatus(ctx context.Context, org, app string) (deployedStatus, error) {
@@ -37,9 +42,19 @@ func (f *stagedFake) appStatus(ctx context.Context, org, app string) (deployedSt
 	return status, nil
 }
 
-func (f *stagedFake) revisionSecrets(_ context.Context, _, _, revision string) ([]string, error) {
+func (f *stagedFake) revision(_ context.Context, _, _, revision string) (appdir.OrgRevision, error) {
 	f.calls = append(f.calls, "secrets:"+revision)
-	return f.secrets[revision], nil
+	digest := f.runningDigest
+	if f.runningIsPut {
+		parsed, err := appspec.Parse(f.putSpec)
+		if err != nil {
+			return appdir.OrgRevision{}, err
+		}
+		if digest, err = parsed.Digest(); err != nil {
+			return appdir.OrgRevision{}, err
+		}
+	}
+	return appdir.OrgRevision{ID: revision, SecretVersions: f.secrets[revision], SpecSHA256: digest}, nil
 }
 
 func (f *stagedFake) stageDeployment(_ context.Context, _, _, key string, spec, _ []byte, artifactID string, refs []string) (appdir.OrgDeployment, error) {
@@ -127,6 +142,65 @@ func TestDeployRestagesAnEndedStagedDeployment(t *testing.T) {
 	}
 	if len(steps.keys) != 2 || !strings.HasPrefix(steps.keys[1], steps.keys[0]+"-") || len(steps.keys[1]) > 80 {
 		t.Fatalf("keys = %v, want a second, suffixed key", steps.keys)
+	}
+}
+
+// Deploying A, then B, then A again finds A's old deployment promoted but no longer running: it
+// is staged again rather than reported live while B serves.
+func TestDeployRestagesAnEarlierReleaseThatWasReplaced(t *testing.T) {
+	dir := writeDeployProject(t, nil, nil)
+	base := &fakeDeploySteps{putErr: stageRequired(), statuses: []deployedStatus{runningStatus(), runningStatus(), readyStatus()}}
+	steps := &stagedFake{fakeDeploySteps: base, stageState: []string{"promoted"}, opStates: func(int) (string, bool) { return "staged", true }}
+	status, err := runDeployFlow(context.Background(), testDeployPlan(t, dir), steps, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(steps.keys) != 2 || !strings.HasPrefix(steps.keys[1], steps.keys[0]+"-") || steps.promotes != 1 {
+		t.Fatalf("keys = %v promotes = %d, want a fresh stage that is promoted", steps.keys, steps.promotes)
+	}
+	if status.ActiveRevision != "rev_2" || base.polls < 3 {
+		t.Fatalf("reported live on %+v after %d polls", status.OrgAppStatus, base.polls)
+	}
+}
+
+// The running revision's old release is never reported live as the candidate.
+func TestStagedCandidateIsLiveOnlyOnItsRevision(t *testing.T) {
+	c := &stagedCandidate{revision: "rev_2", promoted: true}
+	if c.isLive(runningStatus()) {
+		t.Fatal("rev_1 serving counted as the candidate live")
+	}
+	if !c.isLive(readyStatus()) || !(*stagedCandidate)(nil).isLive(runningStatus()) {
+		t.Fatal("live release not recognized")
+	}
+}
+
+// An unchanged, digest-pinned app.json on an app with bound secret versions starts no rollout:
+// the API asked for a stage only because deploy sends no secret versions.
+func TestDeployLeavesAnUnchangedReleaseAlone(t *testing.T) {
+	dir := writeDeployProject(t, nil, nil)
+	base := &fakeDeploySteps{putErr: stageRequired(), statuses: []deployedStatus{runningStatus(), runningStatus()}}
+	steps := &stagedFake{fakeDeploySteps: base, secrets: map[string][]string{"rev_1": {"sv_a"}}, runningIsPut: true}
+	var out bytes.Buffer
+	status, err := runDeployFlow(context.Background(), testDeployPlan(t, dir), steps, &out)
+	if err != nil {
+		t.Fatalf("deploy: %v\n%s", err, out.String())
+	}
+	if len(steps.keys) != 0 || steps.promotes != 0 || status.ActiveRevision != "rev_1" || !strings.Contains(out.String(), "nothing to stage") {
+		t.Fatalf("keys = %v promotes = %d status = %+v\n%s", steps.keys, steps.promotes, status.OrgAppStatus, out.String())
+	}
+}
+
+// A candidate that cannot start says how to drop the staged deployment.
+func TestDeployCandidateFailureNamesTheCancelCommand(t *testing.T) {
+	dir := writeDeployProject(t, nil, nil)
+	failed := candidateStatus()
+	failed.DesiredRevision = "rev_2"
+	failed.Runtime = &appdir.OrgAppRuntime{Revisions: []appdir.AppRevisionRuntime{{RevisionID: "rev_2", Preparation: "failed"}}}
+	base := &fakeDeploySteps{putErr: stageRequired(), statuses: []deployedStatus{runningStatus(), failed}}
+	steps := &stagedFake{fakeDeploySteps: base, opStates: func(int) (string, bool) { return "staged", false }}
+	_, err := runDeployFlow(context.Background(), testDeployPlan(t, dir), steps, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "sema-app deployment cancel --app my-app --operation dep_1") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

@@ -226,6 +226,7 @@ run "nebius_only_omits_aws_image_builder" {
       !contains(flatten(local.nebius_worker_paths), "/v1/agent-tokens"),
       !contains(flatten(local.nebius_worker_paths), "/v1/worker-enrollment/*/challenge"),
       !contains(flatten(local.nebius_worker_paths), "/v1/worker-enrollment/*/status"),
+      contains(flatten(local.nebius_worker_paths), "/v1/agent/agent_log"),
     ])
     error_message = "Only the default-deny worker listener accepts outside traffic, with operator routes excluded."
   }

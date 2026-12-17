@@ -110,7 +110,13 @@ func TestPgPreparedWorkerShipsItsLogThroughTheAPI(t *testing.T) {
 	api := httptest.NewServer(mux)
 	defer api.Close()
 	front, _ := ingress.NewWorker(1, func(context.Context, string, int64) error { return nil })
-	client, err := NewPreparedWorkerClientWith(api.URL, allocation, worker.Token, PreparedWorkerOptions{Ingress: front})
+	var client *PreparedWorkerClient
+	var lastErr error
+	last := appdir.AgentLogBatch{Seq: 2, Lines: []appdir.AgentLogLine{{At: time.Now(), Level: "WARN", Msg: "prepared worker leaving"}}}
+	client, err = NewPreparedWorkerClientWith(api.URL, allocation, worker.Token, PreparedWorkerOptions{
+		Ingress:     front,
+		BeforeLeave: func(ctx context.Context) { lastErr = client.ShipAgentLog(ctx, last) },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +127,8 @@ func TestPgPreparedWorkerShipsItsLogThroughTheAPI(t *testing.T) {
 	if err := client.ShipAgentLog(t.Context(), batch); !errors.Is(err, appdir.ErrFenced) {
 		t.Fatalf("before join: %v", err)
 	}
-	if _, err := client.Join(t.Context(), appdir.KindAgent, allocation, "127.0.0.1", time.Minute); err != nil {
+	member, err := client.Join(t.Context(), appdir.KindAgent, allocation, "127.0.0.1", time.Minute)
+	if err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // a retry is stored and logged once
@@ -152,5 +159,13 @@ func TestPgPreparedWorkerShipsItsLogThroughTheAPI(t *testing.T) {
 	}
 	if count != 1 || text != "agent error: container start failed" {
 		t.Fatalf("customer line %q x%d", text, count)
+	}
+	// The last lines are sent before a clean leave ends the epoch, so they are still stored.
+	if err := client.Leave(t.Context(), member); err != nil || lastErr != nil {
+		t.Fatalf("leave %v, last lines %v", err, lastErr)
+	}
+	if err := db.QueryRow(t.Context(), `SELECT count(*) FROM app_log_batches
+		WHERE org_id=$1 AND replica_id=$2 AND incarnation LIKE 'platform:agent:%'`, org.ID, allocation).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("last lines stored %d times: %v", count, err)
 	}
 }

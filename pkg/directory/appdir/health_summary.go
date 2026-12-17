@@ -11,7 +11,7 @@ import (
 // The controller logs a fleet health summary every minute so the platform's alarms can watch
 // what customers feel: GPU machines that cost money but serve nobody, and replicas that fail to
 // start. CloudWatch metric filters read the numbers from the log line (see
-// infra/terraform/staging/observability.tf); nothing here sends metrics itself.
+// infra/terraform/staging/alarms.tf); nothing here sends metrics itself.
 
 // HealthSummary is one reading of fleet health.
 type HealthSummary struct {

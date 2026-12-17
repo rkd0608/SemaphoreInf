@@ -9,7 +9,7 @@ import (
 )
 
 // The controller logs one fleet health summary a minute. CloudWatch metric filters turn its
-// fields into the alarms in infra/terraform/staging/observability.tf, so the message and field
+// fields into the alarms in infra/terraform/staging/alarms.tf, so the message and field
 // names below are an interface: change them only together with those filters.
 const (
 	healthSummaryMessage  = "fleet health summary"

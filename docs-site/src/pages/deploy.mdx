@@ -56,7 +56,9 @@ Pressing Ctrl-C, or reaching `--timeout`, only stops the waiting. The deployment
 
 ## Deploying a change
 
-The first `deploy` of an app makes it live directly. Running `deploy` again with a changed `app.json` updates the running app in one command: the API refuses to replace a running release in place ([`stage_required`](/errors#stage_required)), so `deploy` stages the change beside it, waits until the new release has a ready replica, promotes it and waits until it serves. The running release keeps serving until the promotion; if the new release never becomes ready, nothing changes for your users. The staged release keeps the secret versions the running release uses.
+The first `deploy` of an app makes it live directly. Running `deploy` again with a changed `app.json` updates the running app in one command: the API refuses to replace a running release in place ([`stage_required`](/errors#stage_required)), so `deploy` stages the change beside it, waits until the new release has a ready replica, promotes it and waits until it serves. The running release keeps serving until the promotion; if the new release never becomes ready, nothing changes for your users. The staged release keeps the secret versions the running release uses (`deploy` prints them); to bind newer versions, stage with `--secret-versions`. Running `deploy` with an unchanged `app.json` whose image is pinned by digest changes nothing.
+
+If the new release cannot start, `deploy` stops, the running release keeps serving, and `deploy` prints the command to cancel the staged release.
 
 If you stop waiting (Ctrl-C or `--timeout`), the staged release keeps starting and `deploy` prints the command to promote it. Running the same `deploy` again finds the same staged release instead of starting another.
 

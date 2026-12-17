@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/semaphoreinf/platform/cmd/sema-app/term"
+	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
@@ -27,8 +28,9 @@ var errStageRequired = errors.New("the app is running a different release; the c
 
 // stagedDeploySteps are the deployment API calls for updating a running app.
 type stagedDeploySteps interface {
-	// revisionSecrets lists the secret versions a revision binds, so a staged update keeps them.
-	revisionSecrets(ctx context.Context, org, app, revision string) ([]string, error)
+	// revision reads a revision: its spec digest and the secret versions it binds, so a staged
+	// update keeps them.
+	revision(ctx context.Context, org, app, revision string) (appdir.OrgRevision, error)
 	stageDeployment(ctx context.Context, org, app, key string, spec, proof []byte, artifactID string, refs []string) (appdir.OrgDeployment, error)
 	deployment(ctx context.Context, org, app, operation string) (appdir.OrgDeployment, error)
 	promoteDeployment(ctx context.Context, org, app, operation string) (appdir.OrgDeployment, error)
@@ -67,13 +69,23 @@ func stagedDeployKey(org, app string, spec, proof []byte, artifactID string, ref
 func runStagedUpdate(ctx context.Context, plan deployPlan, steps deploySteps, staged stagedDeploySteps, spec, proof []byte, artifactID string, view deployView) (deployedStatus, error) {
 	task := view.start("Staging the update", fmt.Sprintf("%s is running another release; staging this one beside it", plan.name))
 	done := plan.trace.phase("api_stage")
-	op, current, err := stageRelease(ctx, plan, steps, staged, spec, proof, artifactID)
+	op, current, refs, unchanged, err := stageRelease(ctx, plan, steps, staged, spec, proof, artifactID)
 	done(err)
+	if unchanged {
+		// The API asked for a stage only because this deploy sends no secret versions; the
+		// running release already is this app.json and keeps its own.
+		task.end(nil, "Unchanged", current.ActiveRevision)
+		view.plain("%s already runs this app.json (%s); nothing to stage.", plan.name, revisionDetail(current.ActiveRevision))
+		return waitForDeploy(ctx, plan, steps, current, view)
+	}
 	task.end(err, "Staged", op.ID)
 	if err != nil {
 		return current, fmt.Errorf("stage %s: %w", plan.name, err)
 	}
 	view.plain("Staged %s (%s). The running release keeps serving until a new replica is ready; then deploy promotes it.", op.ID, revisionDetail(op.RevisionID))
+	if len(refs) > 0 {
+		view.plain("  Kept the running release's secret versions: %s. To bind newer ones, stage with: sema-app deployment stage --secret-versions <ids>", strings.Join(refs, ", "))
+	}
 	current.DesiredRevision = op.RevisionID
 	candidate := &stagedCandidate{steps: staged, operation: op.ID, revision: op.RevisionID, promoted: op.State == "promoted"}
 	done = plan.trace.phase("wait_for_ready")
@@ -83,25 +95,54 @@ func runStagedUpdate(ctx context.Context, plan deployPlan, steps deploySteps, st
 }
 
 // stageRelease reads the running release, keeps its secret versions and stages the new spec.
-func stageRelease(ctx context.Context, plan deployPlan, steps deploySteps, staged stagedDeploySteps, spec, proof []byte, artifactID string) (appdir.OrgDeployment, deployedStatus, error) {
-	current, err := steps.appStatus(ctx, plan.org, plan.name)
+// unchanged reports that the running release already is this spec, with a digest-pinned image.
+func stageRelease(ctx context.Context, plan deployPlan, steps deploySteps, staged stagedDeploySteps, spec, proof []byte, artifactID string) (op appdir.OrgDeployment, current deployedStatus, refs []string, unchanged bool, err error) {
+	current, err = steps.appStatus(ctx, plan.org, plan.name)
 	if err != nil {
-		return appdir.OrgDeployment{}, current, fmt.Errorf("read the running release: %w", err)
+		return op, current, nil, false, fmt.Errorf("read the running release: %w", err)
 	}
-	var refs []string
 	if current.ActiveRevision != "" {
-		if refs, err = staged.revisionSecrets(ctx, plan.org, plan.name, current.ActiveRevision); err != nil {
-			return appdir.OrgDeployment{}, current, fmt.Errorf("read the running release's secret versions: %w", err)
+		running, err := staged.revision(ctx, plan.org, plan.name, current.ActiveRevision)
+		if err != nil {
+			return op, current, nil, false, fmt.Errorf("read the running release's secret versions: %w", err)
 		}
+		if sameRelease(spec, running) && current.DesiredRevision == current.ActiveRevision {
+			return op, current, nil, true, nil
+		}
+		refs = running.SecretVersions
 	}
 	key := stagedDeployKey(plan.org, plan.name, spec, proof, artifactID, refs)
-	op, err := staged.stageDeployment(ctx, plan.org, plan.name, key, spec, proof, artifactID, refs)
-	if err == nil && op.State != "staged" && op.State != "promoted" {
-		// This exact release was staged before and that attempt ended (cancelled or replaced
-		// by another stage): stage it again under a new key.
+	op, err = staged.stageDeployment(ctx, plan.org, plan.name, key, spec, proof, artifactID, refs)
+	if err == nil && !stageIsCurrent(op, current) {
+		// This exact release was staged before and that attempt ended: cancelled, replaced by
+		// another stage, or promoted and since replaced (deploying A, then B, then A again).
+		// Stage it again under a new key.
 		op, err = staged.stageDeployment(ctx, plan.org, plan.name, key+"-"+time.Now().UTC().Format("20060102t150405"), spec, proof, artifactID, refs)
 	}
-	return op, current, err
+	return op, current, refs, false, err
+}
+
+// stageIsCurrent is a stage reply the wait can follow: still staged, or promoted and running.
+func stageIsCurrent(op appdir.OrgDeployment, current deployedStatus) bool {
+	switch op.State {
+	case "staged":
+		return true
+	case "promoted":
+		return op.RevisionID == current.ActiveRevision
+	}
+	return false
+}
+
+// sameRelease reports that spec is exactly the running revision's spec and pins its image by
+// digest, so staging it would start a new replica of what already runs. A tag-only image may
+// have moved, so it always stages.
+func sameRelease(spec []byte, running appdir.OrgRevision) bool {
+	parsed, err := appspec.Parse(spec)
+	if err != nil || !strings.Contains(parsed.Image, "@sha256:") {
+		return false
+	}
+	digest, err := parsed.Digest()
+	return err == nil && running.SpecSHA256 != "" && digest == running.SpecSHA256
 }
 
 // advance promotes the candidate once it has a ready replica. It returns an error only when the
@@ -141,6 +182,20 @@ func (c *stagedCandidate) advance(ctx context.Context, plan deployPlan, view dep
 	return nil
 }
 
+// isLive reports that status serves the candidate's revision (or there is no candidate).
+func (c *stagedCandidate) isLive(status deployedStatus) bool {
+	return deployIsLive(status) && (c == nil || status.ActiveRevision == c.revision)
+}
+
+// failedHint tells the developer how to drop a staged deployment whose candidate cannot start.
+func (c *stagedCandidate) failedHint(app string) string {
+	if c == nil || c.promoted {
+		return ""
+	}
+	return fmt.Sprintf("The staged deployment %s stays staged and the running release keeps serving; fix app.json and deploy again, or drop it with: sema-app deployment cancel --app %s --operation %s",
+		c.operation, app, c.operation)
+}
+
 // stoppedHint tells the developer how to finish an unpromoted staged deployment by hand.
 func (c *stagedCandidate) stoppedHint(app string) string {
 	if c == nil || c.promoted {
@@ -173,10 +228,10 @@ func (s cliDeploySteps) deploymentRequest(ctx context.Context, method, org, app,
 	return nil
 }
 
-func (s cliDeploySteps) revisionSecrets(ctx context.Context, org, app, revision string) ([]string, error) {
+func (s cliDeploySteps) revision(ctx context.Context, org, app, revision string) (appdir.OrgRevision, error) {
 	var row appdir.OrgRevision
 	err := s.deploymentRequest(ctx, http.MethodGet, org, app, "/revisions/"+url.PathEscape(revision), "", nil, &row)
-	return row.SecretVersions, err
+	return row, err
 }
 
 func (s cliDeploySteps) stageDeployment(ctx context.Context, org, app, key string, spec, proof []byte, artifactID string, refs []string) (appdir.OrgDeployment, error) {

@@ -212,6 +212,12 @@ func runPreparedWorker(args []string) error {
 	defer stopIngress()
 	directory, err = appapi.NewPreparedWorkerClientWith(base, *allocation, token, appapi.PreparedWorkerOptions{
 		HTTP: client, Ingress: front, SetLinkGateways: setLinkGateways,
+		BeforeLeave: func(ctx context.Context) {
+			// Leaving ends the epoch, after which the API refuses its log lines.
+			flush, cancel := context.WithTimeout(ctx, agentLogFinalFlush)
+			defer cancel()
+			agentLog.flush(flush, directory.ShipAgentLog)
+		},
 		AfterJoin: func(ctx context.Context, _ appdir.Member) error {
 			// Downloads only when the local bundle is absent; otherwise rechecks every file.
 			_, err := prepareWorkerArtifact(ctx, store, *allocation, token)
@@ -225,6 +231,7 @@ func runPreparedWorker(args []string) error {
 	defer stopAgentLog()
 	limits, err := agentSlotLimits(ctx, slotLimits, gpuSlot)
 	if err != nil {
+		slog.Error("prepared worker container limits", "allocation_id", *allocation, "error", err)
 		return fmt.Errorf("prepared-worker container limits: %w", err)
 	}
 	// Nebius workers pull placement mirrors with their VM's own service account token.

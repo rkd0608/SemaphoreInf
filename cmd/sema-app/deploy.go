@@ -404,14 +404,18 @@ func waitForDeployCandidate(ctx context.Context, plan deployPlan, steps deploySt
 				task.end(errDeployBlocked, "", "")
 				return status, err
 			}
-			if deployIsLive(status) {
+			if candidate.isLive(status) {
 				task.end(nil, "Live", liveDetail(status))
 				printDeployLive(view, plan, status)
 				return status, nil
 			}
 			if block := deployBlock(status); block != "" {
 				task.end(errDeployBlocked, "", "")
-				return status, fmt.Errorf("%s cannot start: %s", plan.name, block)
+				message := fmt.Sprintf("%s cannot start: %s", plan.name, block)
+				if hint := candidate.failedHint(plan.name); hint != "" {
+					message += ". " + hint
+				}
+				return status, errors.New(message)
 			}
 			for _, line := range deployProgress(status) {
 				if !seen[line] {
