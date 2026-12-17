@@ -50,6 +50,8 @@ export function AppOverview() {
   const phase = app.traffic_phase;
   const starting = phase === "warming" || rolling;
   const runtime = useAppRuntime(org.id, app.app, starting);
+  const failedRevision = app.desired_revision_id || app.active_revision_id;
+  const startFailed = runtime.data?.runtime?.revisions.find((r) => r.revision_id === failedRevision)?.start_failed;
   const actions: TrafficAction[] = phase === "serving" || phase === "warming" ? ["pause", "suspend"] : phase === "paused" ? ["resume", "suspend"] : phase === "suspended" ? ["resume"] : [];
 
   const run = (action: TrafficAction) =>
@@ -70,6 +72,11 @@ export function AppOverview() {
       {(phase === "draining" || phase === "cleanup_pending") && (
         <Notice tone="warn">
           <strong>{phase === "draining" ? "Draining sessions." : "Waiting for workers to confirm they stopped."}</strong> The app can be resumed once this finishes.
+        </Notice>
+      )}
+      {startFailed && (
+        <Notice tone="bad">
+          <strong>{startFailed.message}.</strong> No new workers start for revision <span className="mono">{shortId(failedRevision)}</span> and its workers are released{rolling ? "; the active revision keeps serving" : ""}. Fix the app and deploy again, or deploy the same release again to retry. <Link to="diagnostics" style={{ textDecoration: "underline" }}>See the app's output</Link>
         </Notice>
       )}
       {starting && runtime.data?.runtime && <StartupProgress runtime={runtime.data.runtime} revision={app.desired_revision_id || app.active_revision_id} />}

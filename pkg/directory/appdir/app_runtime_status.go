@@ -31,6 +31,8 @@ type AppRevisionRuntime struct {
 	Readiness   string `json:"readiness"`
 	// PreparationFailure is the last automatic preparation failure, when preparation failed.
 	PreparationFailure string `json:"preparation_failure,omitempty"`
+	// StartFailed is set when the crash-loop guard failed the revision's start-up (ADR-144).
+	StartFailed *RevisionStartFailure `json:"start_failed,omitempty"`
 }
 
 type AppReplicaRuntime struct {
@@ -98,9 +100,21 @@ ORDER BY (v.revision_id=s.active_revision_id) DESC, v.revision_id`, org, app)
 	if err != nil {
 		return nil, err
 	}
-	status.Revisions, err = pgx.CollectRows(rows, pgx.RowToStructByPos[AppRevisionRuntime])
+	status.Revisions, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (AppRevisionRuntime, error) {
+		var r AppRevisionRuntime
+		err := row.Scan(&r.RevisionID, &r.Active, &r.Desired, &r.Preparation, &r.Readiness, &r.PreparationFailure)
+		return r, err
+	})
 	if err != nil {
 		return nil, err
+	}
+	for i := range status.Revisions {
+		if status.Revisions[i].StartFailed, err = readStartGuard(ctx, tx, org, app, status.Revisions[i].RevisionID); err != nil {
+			return nil, err
+		}
+		if status.Revisions[i].StartFailed != nil {
+			status.Revisions[i].Readiness = "start_failed"
+		}
 	}
 	rows, err = tx.Query(ctx, `
 SELECT r.replica_id,v.revision_id,COALESCE(a.allocation_id,''),r.generation,

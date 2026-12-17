@@ -37,4 +37,19 @@ describe("startupSteps", () => {
     const steps = startupSteps({ ...base, allocations: [{ allocation_id: "a1", revision_id: rev, phase: "running" }] }, rev);
     expect(steps[0]?.label).toBe("Machine starting");
   });
+
+  it("says the revision failed start-up and hides the rest once the crash-loop guard stopped it", () => {
+    const steps = startupSteps(
+      {
+        revisions: [{ revision_id: rev, preparation: "prepared", preparation_failure: "", start_failed: { phase: "application_startup", reason: "process_exited", failures: 3, window_seconds: 1800, replica_id: "r3", failed_at: "t", message: "revision failed: app exited during start-up 3 times" } }],
+        allocations: [{ allocation_id: "a1", revision_id: rev, phase: "draining" }],
+        replicas: [],
+      },
+      rev,
+    );
+    expect(steps).toHaveLength(1);
+    expect(steps[0]?.label).toBe("Start-up failed");
+    expect(steps[0]?.failed).toBe(true);
+    expect(steps[0]?.detail).toContain("app exited during start-up 3 times");
+  });
 });

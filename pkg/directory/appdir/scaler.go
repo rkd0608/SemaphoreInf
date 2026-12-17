@@ -61,6 +61,9 @@ type ScaleReport struct {
 	// StartBackoff counts starts deferred after a revision's recent dead starts. StartsHalted
 	// counts starts refused because the revision reached its bound of consecutive dead starts.
 	StartBackoff, StartsHalted int
+	// StartFailedHalted counts starts refused because the revision's start-up failed the same
+	// way too often (ADR-144). ReleasedStartFailed counts its workers released.
+	StartFailedHalted, ReleasedStartFailed int
 	// ProviderFailures counts provider-side outcomes separately from directory quota refusal.
 	ProviderFailures ProviderCreateFailures
 }
@@ -163,11 +166,12 @@ func RunScaler(ctx context.Context, cfg ScalerConfig) error {
 			}
 			if err != nil && ctx.Err() == nil {
 				cfg.Logger.Warn("scale pass", "error", err)
-			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.ReleasedOperator+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused+report.NoCapacity+report.StartBackoff+report.StartsHalted > 0 ||
+			} else if report.Allocated+report.Retired+report.ReleasedDead+report.ReleasedStale+report.ReleasedOperator+report.CandidateAllocated+report.SurgeRefused+report.QuotaRefused+report.NoCapacity+report.StartBackoff+report.StartsHalted+report.StartFailedHalted+report.ReleasedStartFailed > 0 ||
 				report.ProviderFailures != (ProviderCreateFailures{}) {
 				cfg.Logger.Info("scale pass", "allocated", report.Allocated, "retired", report.Retired, "released_dead", report.ReleasedDead,
 					"released_stale", report.ReleasedStale, "released_operator", report.ReleasedOperator, "candidate_allocated", report.CandidateAllocated, "surge_refused", report.SurgeRefused,
 					"quota_refused", report.QuotaRefused, "no_capacity", report.NoCapacity, "start_backoff", report.StartBackoff, "starts_halted", report.StartsHalted,
+					"start_failed_halted", report.StartFailedHalted, "released_start_failed", report.ReleasedStartFailed,
 					"provider_failures", report.ProviderFailures)
 			}
 			if replaced, err := a.cfg.Store.ReconcileReplacements(ctx); err != nil && ctx.Err() == nil {
@@ -286,6 +290,8 @@ func (a *Allocator) releasePass(ctx context.Context, cfg ScalerConfig, report *S
 			result = errors.Join(result, err)
 		} else if worker.reason == ReleaseOperator {
 			report.ReleasedOperator++
+		} else if worker.reason == ReleaseStartFailed {
+			report.ReleasedStartFailed++
 		} else {
 			report.ReleasedStale++
 		}
@@ -338,6 +344,15 @@ type allocationRetirement struct {
 
 // releasable separates startup failures from workers that must drain before release.
 func (a *Allocator) releasable(ctx context.Context, grace time.Duration) (dead []string, retiring []allocationRetirement, err error) {
+	// A worker of a revision whose start-up failed (ADR-144) is released like a stale one.
+	startFailed := "false"
+	var guarded bool
+	if err := a.cfg.Store.pool.QueryRow(ctx, `SELECT to_regclass('app_revision_start_guards') IS NOT NULL`).Scan(&guarded); err != nil {
+		return nil, nil, err
+	}
+	if guarded {
+		startFailed = `x.org_revision_id IS NOT NULL AND ` + startGuardReleasable
+	}
 	rows, err := a.cfg.Store.pool.Query(ctx, `
 SELECT x.allocation_id,x.release_requested_at IS NOT NULL,
   CASE WHEN x.org_revision_id IS NULL THEN (g.app IS NULL OR g.state<>'active' OR g.spec_sha256<>x.spec_sha256)
@@ -347,7 +362,8 @@ SELECT x.allocation_id,x.release_requested_at IS NOT NULL,
         OR x.org_revision_id NOT IN (s.active_revision_id,s.desired_revision_id)) END AS stale,
   x.created_at < now() - make_interval(secs => COALESCE((g.spec->'health'->>'startup_timeout_s')::float8, 900) + 30 + $2::float8)
     AND NOT EXISTS (SELECT 1 FROM app_replicas r WHERE r.agent_id=x.allocation_id
-                    AND r.state IN ('starting','ready','draining','recycling')) AS dead
+                    AND r.state IN ('starting','ready','draining','recycling')) AS dead,
+  `+startFailed+` AS start_failed
 FROM app_allocations x LEFT JOIN app_registry g ON g.app=x.app
 LEFT JOIN app_org_revision_state s ON s.org_id=x.org_id AND s.app=x.app
 WHERE x.cluster=$1 AND x.state='running' AND NOT x.orphan`, a.cfg.Cluster, grace.Seconds())
@@ -357,8 +373,8 @@ WHERE x.cluster=$1 AND x.state='running' AND NOT x.orphan`, a.cfg.Cluster, grace
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		var operatorRelease, isStale, isDead bool
-		if err := rows.Scan(&id, &operatorRelease, &isStale, &isDead); err != nil {
+		var operatorRelease, isStale, isDead, isStartFailed bool
+		if err := rows.Scan(&id, &operatorRelease, &isStale, &isDead, &isStartFailed); err != nil {
 			return nil, nil, err
 		}
 		switch {
@@ -366,6 +382,8 @@ WHERE x.cluster=$1 AND x.state='running' AND NOT x.orphan`, a.cfg.Cluster, grace
 			retiring = append(retiring, allocationRetirement{id, ReleaseOperator})
 		case isStale:
 			retiring = append(retiring, allocationRetirement{id, ReleaseStale})
+		case isStartFailed:
+			retiring = append(retiring, allocationRetirement{id, ReleaseStartFailed})
 		case isDead:
 			dead = append(dead, id)
 		}

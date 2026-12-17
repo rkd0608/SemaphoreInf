@@ -84,6 +84,8 @@ type Store struct {
 	// admission holds the per-transaction admission time limits (plan 25 D2).
 	admission         AdmissionTimeouts
 	functionAdmission bool
+	// startGuard bounds identical start-up failures per revision (ADR-144); nil is the default.
+	startGuard *StartGuardPolicy
 }
 
 // livenessConns is the dedicated lease-renewal pool size: one renewal at a time, plus one

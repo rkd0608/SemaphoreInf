@@ -177,6 +177,14 @@ func statusFields(m term.Mode, app appdir.OrgApp) []term.Field {
 			fields = append(fields, term.Field{Label: "Starting", Value: m.Paint(term.ToneAmber, line)})
 		}
 	}
+	if app.Runtime != nil {
+		for _, r := range app.Runtime.Revisions {
+			if f := r.StartFailed; f != nil {
+				fields = append(fields, term.Field{Label: "Failed", Value: m.Paint(term.ToneError, f.Message) +
+					dim(" · revision "+short(r.RevisionID, 12)+" · no new workers start · since "+f.FailedAt.Local().Format("15:04"))})
+			}
+		}
+	}
 	if app.Runtime != nil && app.Runtime.PlacementBlocked != nil {
 		b := app.Runtime.PlacementBlocked
 		fields = append(fields, term.Field{Label: "Blocked", Value: m.Paint(term.ToneError, b.Reason) + dim(" · since "+b.Since.Local().Format("15:04"))})

@@ -663,6 +663,9 @@ const (
 	ReleaseReplace  = "replace"
 	// ReleaseGPUFault marks a worker whose GPU set lost a device to a hardware fault (Plan 38 M4).
 	ReleaseGPUFault = "gpu_fault"
+	// ReleaseStartFailed marks a worker of a revision whose start-up the crash-loop guard
+	// failed (ADR-144).
+	ReleaseStartFailed = "start_failed"
 )
 
 // Release terminates a running allocation at the operator's request. A failed termination

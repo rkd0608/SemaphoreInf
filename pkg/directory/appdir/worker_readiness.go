@@ -185,6 +185,11 @@ SELECT EXISTS(SELECT 1 FROM app_replicas WHERE agent_id=$1 AND agent_epoch=$2
  AND state IN ('starting','ready','draining','recycling','failed','retiring'))`, m.ID, m.Epoch).Scan(&open); err != nil || open {
 			return err
 		}
+		// A revision whose start-up failed the same way too often starts nothing more
+		// (ADR-144); the controller releases this worker.
+		if failed, err := checkStartGuard(ctx, tx, a.Revision, d.startGuardPolicy()); err != nil || failed != nil {
+			return err
+		}
 		spec, err := appspec.Parse(a.Spec)
 		if err != nil {
 			return err
