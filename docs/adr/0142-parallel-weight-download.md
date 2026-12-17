@@ -22,9 +22,11 @@ one HTTP connection. Every part paid a request round trip and TCP slow start.
 1. A bundle downloads up to four files at once, and their parts share 16 concurrent streams
    (`weightDownloadFiles`, `weightDownloadStreams` in `pkg/appartifact/parallel_download.go`).
    The transport keeps one idle connection per stream.
-2. Each part is written at its own offset in the file. After all parts land, the whole file is
-   hashed and must equal the manifest's SHA-256 before it is linked into the organization's
-   blob store. Integrity is unchanged: a wrong part fails the file, as before; container start
+2. Each part is written at its own offset in the file and hashed in part order as soon as every
+   earlier part has landed (`hashInOrder`), while it is still in the page cache. The file's
+   SHA-256 must equal the manifest's before it is linked into the organization's blob store.
+   Files with the same contents in one bundle are prepared one after another, so the second
+   links the first's stored copy. Integrity is unchanged: a wrong part fails the file, as before; container start
    verifies the bundle again.
 3. Progress reporting (`WithDownloadProgress`) counts bytes from all streams.
 4. A revision whose artifact manifest digest matches an already prepared revision of the same
@@ -37,10 +39,27 @@ one HTTP connection. Every part paid a request round trip and TCP slow start.
 ## Consequences
 
 - Expected time for 17.5 GB at 16 streams is bounded by the VM's network and disk rather than
-  by request latency. Not yet measured on a GPU; record the `artifact bundle prepared` log line's
+  by one connection. Not yet measured on a GPU; record the `artifact bundle prepared` log line's
   duration and the `weights` progress on the next prod start.
-- Peak memory is unchanged (parts stream to disk). The file is read once more to hash it; that
-  read comes from the page cache.
+- Local evidence (2026-12-16, an httptest store with a token-bucket cap per connection and a
+  delay per request, comparing the old sequential path with this one on 16 MiB parts):
+
+  | Per stream | Latency | Data | Sequential | Parallel |
+  |---|---|---|---|---|
+  | 60 MB/s | 30 ms | 4 files x 8 parts, 537 MB | 11.7 s (46 MB/s) | 0.97 s (551 MB/s) |
+  | 60 MB/s, 1000 MB/s total | 30 ms | 4 x 8, 537 MB | 12.6 s (42 MB/s) | 1.0 s (536 MB/s) |
+  | 100 MB/s | 50 ms | 1 file x 32 parts | 8.4 s (64 MB/s) | 1.1 s (472 MB/s) |
+  | no cap | 0 ms | 2 x 8, 268 MB | 0.38 s | 0.37 s |
+
+  About 500 MB/s is the ceiling of the test Mac (disk and SHA-256). Latency alone does not
+  explain the 50 MB/s seen on prod (sequential reaches 320 MB/s at 30 ms without a per-stream
+  cap); a per-connection cap does, and that is what parallel streams remove.
+- The new ceiling is the disk: the API host's gp3 root volume defaults to 125 MiB/s (17.5 GB in
+  about 140 s), and the Nebius workers' NETWORK_SSD boot disk throughput is unmeasured. Hashing
+  in part order keeps verification off the disk; a full read-back would have cost up to another
+  140 s there.
+- Peak memory is unchanged (parts stream to disk).
+- There is no retry per part: one throttled request fails the bundle, as before.
 - Still open (unchanged by this ADR): the first copy of a new manifest to a placement runs
   through the AWS-hosted controller before the first worker; apps with no artifact bundle get no
   image mirror (`fleet_placement_copy.go`, `placementTarget`), so their image comes from its

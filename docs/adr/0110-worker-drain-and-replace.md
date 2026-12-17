@@ -9,7 +9,14 @@ the scaler allocates after the release) when the worker serves no ready, drainin
 replica, or when the workers of the revision that existed at the request (the replaced one
 included) already reach `max_replicas`. The reply carries `mode` (`surge` or `in_place`) and a
 `notice`; for a serving worker in place the notice warns of a gap in service. The controller's
-reconcile pass applies the same rule, so replacements already stuck pending finish.
+reconcile pass applies the same rule, so stuck replacements finish, with one bound: it drains a
+*serving* worker on its own only for a request newer than 15 minutes
+(`inPlaceReconcileWindow`). An older pending request, such as one left before this change, waits
+until the operator repeats `app replace`, which then applies it in place with the gap notice.
+Workers that serve nothing are finished at any age. "Serving" means a ready, draining or
+recycling replica at the moment of the check: a replica restarting after a crash counts as not
+serving. The room count includes workers in every placement of the revision, so an app spread
+over several placements may be replaced in place where the scaler could have surged.
 
 ## Context
 

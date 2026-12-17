@@ -120,8 +120,20 @@ func (b blobStore) materialize(ctx context.Context, client *http.Client, payload
 		mu     sync.Mutex
 	)
 	streams := make(chan struct{}, weightDownloadStreams)
+	// Files with the same contents are prepared one after another: the first stores the copy
+	// and the rest link it, instead of downloading the same bytes twice or racing to discard a
+	// corrupt stored copy.
+	same := map[string]*sync.Mutex{}
+	for _, f := range files {
+		if same[f.SHA256] == nil {
+			same[f.SHA256] = &sync.Mutex{}
+		}
+	}
 	err := runBounded(ctx, len(files), weightDownloadFiles, func(ctx context.Context, i int) error {
 		file := files[i]
+		lock := same[file.SHA256]
+		lock.Lock()
+		defer lock.Unlock()
 		reused, err := b.reuse(ctx, payload, file)
 		if err != nil {
 			return fmt.Errorf("prepare artifact %s: %w", file.Path, err)

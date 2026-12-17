@@ -41,6 +41,12 @@ const (
 	replaceSurge   = "surge"
 	replaceInPlace = "in_place"
 
+	// inPlaceReconcileWindow bounds how old a pending replacement of a serving worker may be for
+	// the controller to finish it in place on its own. An older request (for example one left
+	// pending before in-place replacement existed) never drains a serving worker unasked: the
+	// operator repeats `app replace` to apply it.
+	inPlaceReconcileWindow = 15 * time.Minute
+
 	noticeInPlaceIdle = "The worker serves no ready replica, so it is retired now and a new worker is allocated after it."
 	noticeInPlaceGap  = "scaling.max_replicas leaves no room for a second worker, so this worker drains first and a new one is allocated after it: expect a gap in service until the new worker is ready."
 )
@@ -169,7 +175,23 @@ FROM app_worker_replacements WHERE worker_id=$1 AND state='pending'`, worker).
 			Scan(&out.ID, &out.App, &out.Revision, &out.State, &out.RequestedBy, &out.RequestedAt, &out.DoneAt)
 		if err == nil {
 			out.Worker, out.Mode = worker, replaceSurge
-			return nil
+			// Repeating the request is a fresh decision: if the worker can no longer surge, it is
+			// replaced in place now, even when the pending row is too old for the controller to.
+			var now time.Time
+			if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+				return err
+			}
+			mode, notice, err := replacePlan(ctx, tx, org, resolvedApp, revision, worker, now)
+			if err != nil || mode != replaceInPlace {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `UPDATE app_worker_replacements SET state='done',done_at=clock_timestamp()
+ WHERE replacement_id=$1 RETURNING state, done_at`, out.ID).Scan(&out.State, &out.DoneAt); err != nil {
+				return err
+			}
+			out.Mode, out.Notice = mode, notice
+			var receipt WorkerRelease
+			return drainWorker(ctx, tx, org, resolvedApp, worker, ReleaseReplace, actor, &receipt)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -323,10 +345,19 @@ func (s *Store) finishReplacement(ctx context.Context, id, org, app, worker stri
 		return false, err
 	}
 	// A replacement that can never surge (the worker stopped serving, or max_replicas has no
-	// room) is finished in place: drain now, and the scaler allocates after the release.
-	if mode, _, err := replacePlan(ctx, tx, org, app, revision, worker, requested); err != nil {
+	// room) is finished in place: drain now, and the scaler allocates after the release. A stale
+	// request for a serving worker is left pending until the operator repeats it.
+	mode, notice, err := replacePlan(ctx, tx, org, app, revision, worker, requested)
+	if err != nil {
 		return false, err
-	} else if mode == replaceInPlace {
+	}
+	// A serving worker is drained unasked only for a recent request.
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return false, err
+	}
+	staleGap := notice == noticeInPlaceGap && now.Sub(requested) > inPlaceReconcileWindow
+	if mode == replaceInPlace && !staleGap {
 		if _, err := tx.Exec(ctx, `UPDATE app_worker_replacements SET state='done',done_at=clock_timestamp() WHERE replacement_id=$1`, id); err != nil {
 			return false, err
 		}

@@ -104,3 +104,69 @@ func TestRunBoundedStopsAtFirstFailure(t *testing.T) {
 		t.Fatal("failing call never ran")
 	}
 }
+
+// Parts are hashed in order whatever order they finish in, and a part that never finished
+// fails the file.
+func TestHashInOrderAcceptsAnyFinishOrderAndRefusesGaps(t *testing.T) {
+	data := make([]byte, 2*ObjectChunkBytes+77)
+	for i := range data {
+		data[i] = byte(i * 13)
+	}
+	path := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sizes := []int64{ObjectChunkBytes, ObjectChunkBytes, 77}
+	run := func(order ...int) (string, error) {
+		done := make(chan int, len(order))
+		for _, i := range order {
+			done <- i
+		}
+		close(done)
+		h := sha256.New()
+		err := hashInOrder(t.Context(), h, f, sizes, done)
+		return fmt.Sprintf("%x", h.Sum(nil)), err
+	}
+	want := fmt.Sprintf("%x", sha256.Sum256(data))
+	for _, order := range [][]int{{0, 1, 2}, {2, 1, 0}, {1, 2, 0}} {
+		if got, err := run(order...); err != nil || got != want {
+			t.Fatalf("order %v: %s %v", order, got, err)
+		}
+	}
+	if _, err := run(0, 2); err == nil {
+		t.Fatal("a missing part was accepted")
+	}
+}
+
+// Two bundle files with the same contents are downloaded once: the second links the first's
+// stored copy.
+func TestSameContentsDownloadOnce(t *testing.T) {
+	data := []byte("identical weights")
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("X-Amz-Version-Id", "v1")
+		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+		_, _ = w.Write(data)
+	}))
+	t.Cleanup(server.Close)
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(data))
+	files := []appspec.ArtifactFile{
+		{Path: "a/weights.bin", Size: int64(len(data)), SHA256: digest},
+		{Path: "b/weights.bin", Size: int64(len(data)), SHA256: digest},
+	}
+	grant := ObjectGrant{URL: server.URL + "/obj?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=60&X-Amz-Signature=test&versionId=v1", Version: "v1"}
+	store := blobStore{dir: t.TempDir()}
+	report, err := store.materialize(t.Context(), http.DefaultClient, t.TempDir(), files, []ObjectGrant{grant, grant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 1 || report.Reused != 1 {
+		t.Fatalf("requests %d, report %+v", requests.Load(), report)
+	}
+}

@@ -80,3 +80,29 @@ VALUES ('rpl_stuck',$1,$2,$3,$4)`, f.org, fleetApp, revision, old)
 		t.Fatalf("repeat reconcile: %d %v", n, err)
 	}
 }
+
+// A replacement of a serving worker left pending long ago (for example before in-place
+// replacement existed) is not drained by the controller on its own: that would cut service
+// unasked. Repeating the request applies it in place, with the gap notice.
+func TestPgStaleReplacementOfAServingWorkerWaitsForTheOperator(t *testing.T) {
+	f := newPreparedFleet(t, 1)
+	f.scale(ScaleReport{Allocated: 1})
+	revision := f.active()
+	old := f.open()[revision][0]
+	f.ready(old, "serving-replica")
+	f.exec(`INSERT INTO app_worker_replacements (replacement_id, org_id, app, revision_id, worker_id, requested_at)
+VALUES ('rpl_old',$1,$2,$3,$4,now()-interval '2 hours')`, f.org, fleetApp, revision, old)
+	if n, err := f.s.ReconcileReplacements(f.ctx); err != nil || n != 0 {
+		t.Fatalf("reconcile: %d %v", n, err)
+	}
+	if f.releaseRequested(old) {
+		t.Fatal("a stale request drained a serving worker unasked")
+	}
+	got, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	if err != nil || got.ID != "rpl_old" || got.Mode != replaceInPlace || got.State != replacementDone || !strings.Contains(got.Notice, "gap") {
+		t.Fatalf("repeat: %+v %v", got, err)
+	}
+	if !f.releaseRequested(old) {
+		t.Fatal("repeated request did not drain")
+	}
+}

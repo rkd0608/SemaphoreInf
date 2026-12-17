@@ -30,3 +30,13 @@ func (t *outputTail) String() string {
 	defer t.mu.Unlock()
 	return string(t.buf)
 }
+
+// Reset forgets the kept bytes, so a new container never reports an earlier one's output.
+func (t *outputTail) Reset() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = t.buf[:0]
+}

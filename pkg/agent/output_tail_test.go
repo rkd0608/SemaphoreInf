@@ -93,3 +93,20 @@ func TestFollowOutputDuringStart(t *testing.T) {
 		t.Fatalf("followed %q", got)
 	}
 }
+
+// A recycled or recreated container starts with an empty tail: an earlier session's output is
+// never reported as the current container's.
+func TestOutputTailResetForgetsEarlierContainer(t *testing.T) {
+	tail := newOutputTail(16)
+	_, _ = tail.Write([]byte("previous session"))
+	tail.Reset()
+	if got := tail.String(); got != "" {
+		t.Fatalf("kept %q after reset", got)
+	}
+	_, _ = tail.Write([]byte("0123456789abcdefXYZ"))
+	if got := tail.String(); got != "3456789abcdefXYZ" {
+		t.Fatalf("bounded tail %q", got)
+	}
+	var none *outputTail
+	none.Reset()
+}

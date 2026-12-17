@@ -87,7 +87,12 @@ func SampleGPUs(ctx context.Context, nvidiaSMI string, only ...string) ([]GPURea
 var (
 	driverMu   sync.Mutex
 	driverSeen = map[string][2]string{}
+	// driverMissed holds when a failed read may be tried again, so a faulted GPU or a slow
+	// nvidia-smi costs one query per driverRetryAfter, not one per sample.
+	driverMissed = map[string]time.Time{}
 )
+
+const driverRetryAfter = 5 * time.Minute
 
 // hostDriver returns the NVIDIA driver version and the newest CUDA version it supports, as
 // `nvidia-smi -q` prints them; empty when they cannot be read. A failed read is retried on the
@@ -98,16 +103,21 @@ func hostDriver(ctx context.Context, nvidiaSMI string) (driver, cuda string) {
 	if v, ok := driverSeen[nvidiaSMI]; ok {
 		return v[0], v[1]
 	}
+	if retry, ok := driverMissed[nvidiaSMI]; ok && time.Now().Before(retry) {
+		return "", ""
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, nvidiaSMI, "-q").Output()
-	if err != nil {
+	if err == nil {
+		driver, cuda = ParseDriverQuery(out)
+	}
+	if driver == "" {
+		driverMissed[nvidiaSMI] = time.Now().Add(driverRetryAfter)
 		return "", ""
 	}
-	driver, cuda = ParseDriverQuery(out)
-	if driver != "" {
-		driverSeen[nvidiaSMI] = [2]string{driver, cuda}
-	}
+	delete(driverMissed, nvidiaSMI)
+	driverSeen[nvidiaSMI] = [2]string{driver, cuda}
 	return driver, cuda
 }
 

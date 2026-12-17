@@ -112,3 +112,31 @@ func TestParseDriverQueryIgnoresOtherFields(t *testing.T) {
 		t.Fatalf("invented %q %q", d, c)
 	}
 }
+
+// A failed driver read is not repeated on every sample.
+func TestDriverReadFailureBacksOff(t *testing.T) {
+	dir := t.TempDir()
+	calls := dir + "/calls"
+	script := `#!/bin/sh
+echo "$1" >> ` + calls + `
+if [ "$1" = "-q" ]; then exit 3; fi
+echo "0, NVIDIA H100 80GB HBM3, 3, 512, 81559, 31, 70.1, GPU-0f0e0d0c-0b0a-0908-0706-050403020101"
+`
+	smi := dir + "/nvidia-smi"
+	if err := os.WriteFile(smi, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		readings, err := SampleGPUs(t.Context(), smi)
+		if err != nil || len(readings) != 1 || readings[0].DriverVersion != "" {
+			t.Fatalf("readings %+v %v", readings, err)
+		}
+	}
+	raw, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), "-q\n"); n != 1 {
+		t.Fatalf("failed driver read tried %d times, want once", n)
+	}
+}
