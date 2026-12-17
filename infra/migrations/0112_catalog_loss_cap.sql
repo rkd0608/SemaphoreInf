@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS catalog_start_requests (
     org_id                TEXT NOT NULL CHECK (org_id <> ''),
     user_id               TEXT NOT NULL DEFAULT '' CHECK (length(user_id) <= 200),
     purpose               TEXT NOT NULL CHECK (purpose IN ('api','playground')),
+    -- strict: a free-credit-only payer, held to one start per user per UTC day.
+    strict                BOOLEAN NOT NULL DEFAULT FALSE,
     requested_at          TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     estimated_cost_micros BIGINT NOT NULL CHECK (estimated_cost_micros >= 0),
     admitted              BOOLEAN NOT NULL,
@@ -56,3 +58,4 @@ CREATE TABLE IF NOT EXISTS catalog_start_requests (
 );
 CREATE INDEX IF NOT EXISTS catalog_start_requests_recent ON catalog_start_requests (requested_at) WHERE admitted;
 CREATE INDEX IF NOT EXISTS catalog_start_requests_model ON catalog_start_requests (model_id, requested_at);
+CREATE INDEX IF NOT EXISTS catalog_start_requests_daily ON catalog_start_requests (org_id, user_id, requested_at) WHERE admitted;

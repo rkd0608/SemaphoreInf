@@ -3,6 +3,7 @@ package appdir
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/semaphoreinf/platform/pkg/realtime"
 )
@@ -70,5 +71,53 @@ func TestPgCatalogResolverImplementsContract(t *testing.T) {
 	}
 	if _, err := r.Resolve(ctx, realtime.ModelRef{Raw: "x"}, api); !errors.Is(err, realtime.ErrInvalidModel) {
 		t.Fatalf("bad kind: %v", err)
+	}
+}
+
+func TestPgCatalogResolverRequestStart(t *testing.T) {
+	f := newCatalogFixture(t)
+	ctx := t.Context()
+	f.reviewedGPUCost(t, "H100", 3_000_000)
+	f.servingModel(t, "qwen/a", "2026-12-17", "apache-2.0", "catalog-qwen-a-20261217", false)
+	f.servingModel(t, "qwen/b", "2026-12-17", "apache-2.0", "catalog-qwen-b-20261217", false)
+	r := CatalogResolver{Store: f.Store}
+	start := func(model, user string, strict bool) error {
+		return r.RequestStart(ctx, realtime.StartRequest{PayerOrgID: "org_free", PlaygroundUserID: user, OwnerOrgID: f.org,
+			ModelRef: model, Revision: "2026-12-17", Strict: strict})
+	}
+	if err := start("qwen/a", "u1", true); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	// One start per strict user per UTC day, on any model, until midnight.
+	err := start("qwen/b", "u1", true)
+	var typed *realtime.Error
+	if !errors.Is(err, realtime.ErrStartLimitReached) || !errors.As(err, &typed) || typed.RetryAfter <= 0 || typed.RetryAfter > 24*time.Hour {
+		t.Fatalf("daily limit: %v", err)
+	}
+	if realtime.ErrStartLimitReached.RetryAfter != time.Hour {
+		t.Fatal("the shared sentinel was modified")
+	}
+	if err := start("qwen/b", "u2", true); err != nil {
+		t.Fatalf("another user: %v", err)
+	}
+	for range 3 { // paying orgs have no daily limit
+		if err := start("qwen/a", "u1", false); err != nil {
+			t.Fatalf("paying start: %v", err)
+		}
+	}
+	// Past the loss cap: 503 start_unavailable.
+	f.exec(t, `UPDATE catalog_models SET loss_micros=$1, loss_period=to_char(now() AT TIME ZONE 'UTC','YYYY-MM'), loss_swept_at=clock_timestamp()
+WHERE model_id='qwen/a'`, CatalogModelLossCapMicros)
+	if err := start("qwen/a", "u3", false); !errors.Is(err, realtime.ErrStartUnavailable) {
+		t.Fatalf("loss cap: %v", err)
+	}
+	if err := start("qwen/nothing", "u3", false); !errors.Is(err, realtime.ErrStartUnavailable) {
+		t.Fatalf("unknown model: %v", err)
+	}
+	// The resolver reports start-on-request for the month the cap was passed.
+	f.exec(t, `UPDATE catalog_models SET start_on_request_period=to_char(now() AT TIME ZONE 'UTC','YYYY-MM') WHERE model_id='qwen/b'`)
+	ref, _ := realtime.ParseModelRef("qwen/b")
+	if got, err := r.Resolve(ctx, ref, realtime.Caller{OrgID: "org_free", Purpose: realtime.PurposePlayground}); err != nil || !got.StartOnRequest {
+		t.Fatalf("start on request: %+v %v", got, err)
 	}
 }

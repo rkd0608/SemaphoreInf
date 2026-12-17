@@ -93,9 +93,15 @@ func (s *Store) SweepCatalogLossCap(ctx context.Context, revenue CatalogRevenueR
 		loss := max(cost-earned, 0)
 		report.TotalLossMicros += loss
 		// Start requests read this between sweeps; their estimates since now count on top.
+		// Without the ledger gross cost is only an upper bound, so the start gate sees 0 and
+		// only the estimates of starts since this sweep (the same "alert, stay warm" rule).
+		recorded := loss
+		if revenue == nil {
+			recorded = 0
+		}
 		if _, err := s.pool.Exec(ctx, `
 UPDATE catalog_models SET loss_micros=$2, loss_period=$3, loss_swept_at=$4 WHERE model_id=$1`,
-			m.id, loss, report.Period, now); err != nil {
+			m.id, recorded, report.Period, now); err != nil {
 			return report, fmt.Errorf("record loss %s: %w", m.id, err)
 		}
 		row := CatalogModelLoss{Model: m.id, CostMicros: cost, RevenueMicros: earned, LossMicros: loss,

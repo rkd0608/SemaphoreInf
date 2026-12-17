@@ -84,7 +84,8 @@ func (s *Store) publicEntry(ctx context.Context, m publicModelRow, rev string, n
 	// warm: a replica of the revision's app is running now (app_allocations, migration 0006).
 	err := s.pool.QueryRow(ctx, `
 SELECT r.engine_name, r.engine_version, r.serving_tier, r.licence_class, r.capabilities, r.control_schema, r.samples,
-       EXISTS (SELECT 1 FROM app_allocations a WHERE a.app = r.app AND a.state = 'running')
+       EXISTS (SELECT 1 FROM app_allocations a WHERE a.app = r.app AND a.state = 'running'
+               AND a.org_id = (SELECT owner_org FROM catalog_settings))
 FROM catalog_revisions r WHERE r.model_id=$1 AND r.revision_id=$2::date AND r.state <> 'candidate'`, m.id, rev).Scan(
 		&engine, &version, &tier, &class, &caps, &controls, &samples, &warm)
 	if errors.Is(err, pgx.ErrNoRows) {

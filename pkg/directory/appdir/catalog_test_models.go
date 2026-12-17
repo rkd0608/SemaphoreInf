@@ -135,7 +135,7 @@ func (s *Store) seedTestModel(ctx context.Context, actor string, seed catalogTes
 	if _, err := s.PublishCatalogRevision(ctx, actor, model, seed.Revision); err != nil && !errors.Is(err, ErrCatalogConflict) {
 		return fmt.Errorf("test model %s: %w", model, err)
 	}
-	if err := s.MoveCatalogAlias(ctx, actor, model, seed.Revision, "test model seeded"); err != nil {
+	if err := s.MoveCatalogAlias(ctx, actor, model, seed.Revision, "test model seeded"); err != nil && !errors.Is(err, ErrCatalogConflict) {
 		return fmt.Errorf("test model %s: %w", model, err)
 	}
 	in.Status = "live"

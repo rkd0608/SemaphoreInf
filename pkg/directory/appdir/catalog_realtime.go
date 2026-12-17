@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/semaphoreinf/platform/pkg/modelapi"
 	"github.com/semaphoreinf/platform/pkg/realtime"
@@ -15,7 +16,10 @@ type CatalogResolver struct {
 	Store *Store
 }
 
-var _ realtime.Resolver = CatalogResolver{}
+var (
+	_ realtime.Resolver      = CatalogResolver{}
+	_ realtime.StartRequests = CatalogResolver{}
+)
 
 // Resolve maps a reference and caller to the app that serves it, or a typed refusal.
 func (c CatalogResolver) Resolve(ctx context.Context, ref realtime.ModelRef, caller realtime.Caller) (realtime.Resolution, error) {
@@ -44,7 +48,40 @@ func (c CatalogResolver) Resolve(ctx context.Context, ref realtime.ModelRef, cal
 		Licence: realtime.LicenceClass(res.LicenceClass), Metered: res.MicrosPerMinute > 0,
 		PriceMicrosPerMinute: res.MicrosPerMinute, MaxSessionSeconds: res.MaxSessionSeconds,
 		IdleTimeoutSeconds: res.IdleTimeoutSeconds, AdapterVersion: res.AdapterVersion, Capabilities: res.Capabilities,
+		StartOnRequest: res.StartOnRequest,
 	}, nil
+}
+
+// RequestStart records a session's request to start a cold catalog model (Plan 39 §9a): a
+// strict payer's user is held to one a day (429 until the next UTC midnight), and a preview
+// start is refused once it would pass the loss cap (503). Unknown models cannot be started.
+func (c CatalogResolver) RequestStart(ctx context.Context, req realtime.StartRequest) error {
+	ref, err := modelapi.ParseCatalogRef(req.ModelRef)
+	if err != nil {
+		return realtime.ErrStartUnavailable
+	}
+	rev := req.Revision
+	if rev == "" {
+		rev = ref.Revision
+	}
+	purpose := "api"
+	if req.PlaygroundUserID != "" {
+		purpose = "playground"
+	}
+	d, err := c.Store.RecordCatalogStartRequest(ctx, CatalogStartRequest{
+		Model: ref.Model, Revision: rev, OrgID: req.PayerOrgID, UserID: req.PlaygroundUserID, Purpose: purpose, Strict: req.Strict,
+	})
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrCatalogStartRefused) && d.Refusal == CatalogStartRefusedDailyLimit:
+		limited := *realtime.ErrStartLimitReached
+		limited.RetryAfter = max(time.Until(d.RetryAt).Round(time.Second), time.Second)
+		return &limited
+	case errors.Is(err, ErrCatalogStartRefused), errors.Is(err, ErrNotFound), errors.Is(err, ErrCatalogInvalid):
+		return realtime.ErrStartUnavailable
+	}
+	return fmt.Errorf("request start: %w", err)
 }
 
 // realtimeRefusal turns the store's refusals into the contract's typed errors; anything else

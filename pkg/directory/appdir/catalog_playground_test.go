@@ -48,6 +48,19 @@ func TestPgCatalogTestModels(t *testing.T) {
 		t.Fatalf("second seed: %+v %v", again, err)
 	}
 
+	// test_mode is set only when the seeder creates the model: an update never changes it, and
+	// a test model serves only Semafore's own release.
+	if err := f.PutCatalogModel(ctx, CatalogOperator, "semafore/echo", CatalogModelInput{DisplayName: "Echo", Category: "speech_to_speech",
+		Status: "live", PlaygroundAllowed: true, PlaygroundReason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := f.ResolveCatalogModel(ctx, mustRef(t, "semafore/echo"), false); err != nil || !r.TestMode {
+		t.Fatalf("an update cleared test_mode: %+v %v", r, err)
+	}
+	hf := f.release(t, "apache-2.0", "apache-2.0")
+	if _, err := f.AddCatalogRevision(ctx, CatalogOperator, "semafore/echo", revisionInput(hf.ID, "2026-12-18", "catalog-semafore-echo-20261218", true)); !errors.Is(err, ErrCatalogConflict) {
+		t.Fatalf("a test model took a Hugging Face release: %v", err)
+	}
 	// A test model resolves for API callers too, free.
 	res, err := f.ResolveCatalogModel(ctx, mustRef(t, "semafore/fake-turn"), false)
 	if err != nil || !res.TestMode || res.MicrosPerMinute != 0 || res.App != "catalog-semafore-fake-turn-20261217" {
@@ -128,12 +141,28 @@ func TestPgCatalogColdStartLossCap(t *testing.T) {
 	if !errors.Is(err, ErrCatalogStartRefused) || d.Refusal != CatalogStartRefusedModelCap || d.ModelLossMicros != CatalogModelLossCapMicros-500_000 {
 		t.Fatalf("second start: %+v %v", d, err)
 	}
-	// A sweep replaces the estimates with the real cost (none here), reopening starts.
+	// A sweep replaces the estimates with the real cost (none here), reopening starts. A start
+	// within one warm-up before the sweep still counts: the sweep may not have seen its cost.
 	if _, err := f.SweepCatalogLossCap(ctx, &fakeRevenue{}); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := start("qwen/a", "playground"); err != nil || !d.Admitted || d.ModelLossMicros != 0 {
+	if d, err := start("qwen/a", "playground"); err != nil || !d.Admitted || d.ModelLossMicros != 1_000_000 {
 		t.Fatalf("after sweep: %+v %v", d, err)
+	}
+	f.exec(t, `UPDATE catalog_start_requests SET requested_at = requested_at - interval '1 hour'`)
+	if _, err := f.SweepCatalogLossCap(ctx, &fakeRevenue{}); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := start("qwen/a", "playground"); err != nil || d.ModelLossMicros != 0 {
+		t.Fatalf("after a later sweep: %+v %v", d, err)
+	}
+	// Without the revenue ledger the sweep's gross cost does not close starts.
+	f.catalogWorker(t, "catalog-qwen-a-20261217", time.Hour, 400_000_000)
+	if _, err := f.SweepCatalogLossCap(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := start("qwen/a", "playground"); err != nil || !d.Admitted {
+		t.Fatalf("no ledger: %+v %v", d, err)
 	}
 	// The all-preview cap.
 	setLoss("qwen/b", CatalogTotalLossCapMicros-500_000)
@@ -144,7 +173,7 @@ func TestPgCatalogColdStartLossCap(t *testing.T) {
 	if err := f.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE admitted), count(*) FILTER (WHERE NOT admitted) FROM catalog_start_requests`).Scan(&admitted, &refused); err != nil {
 		t.Fatal(err)
 	}
-	if admitted != 2 || refused != 2 {
+	if admitted != 4 || refused != 2 {
 		t.Fatalf("recorded %d admitted, %d refused", admitted, refused)
 	}
 	if _, err := f.RecordCatalogStartRequest(ctx, CatalogStartRequest{Model: "qwen/a", Revision: "2026-12-17", OrgID: "org_x", Purpose: "batch"}); !errors.Is(err, ErrCatalogInvalid) {

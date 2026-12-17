@@ -24,8 +24,9 @@ type CatalogModelInput struct {
 	PlaygroundAllowed bool   `json:"playground_allowed"`
 	PlaygroundReason  string `json:"playground_reason"`
 	WarmPilot         bool   `json:"warm_pilot"`
-	// TestMode marks a CPU fake (Plan 39 §9a): free, never priced, outside the loss cap.
-	TestMode bool `json:"test_mode"`
+	// TestMode marks a CPU fake (Plan 39 §9a): free, never priced, outside the loss cap. Only
+	// the test-model seeder sets it, when it creates the model; no update changes it.
+	TestMode bool `json:"-"`
 }
 
 // CatalogEvidence points at a sema-bench report.json and carries what was derived from it.
@@ -113,7 +114,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 ON CONFLICT (model_id) DO UPDATE SET display_name=EXCLUDED.display_name, tagline=EXCLUDED.tagline,
   provider=EXCLUDED.provider, category=EXCLUDED.category, status=EXCLUDED.status,
   playground_allowed=EXCLUDED.playground_allowed, playground_reason=EXCLUDED.playground_reason,
-  warm_pilot=EXCLUDED.warm_pilot, test_mode=EXCLUDED.test_mode, updated_at=clock_timestamp()`,
+  warm_pilot=EXCLUDED.warm_pilot, updated_at=clock_timestamp()`,
 			model, in.DisplayName, in.Tagline, in.Provider, in.Category, in.Status, in.PlaygroundAllowed,
 			strings.TrimSpace(in.PlaygroundReason), in.WarmPilot, in.TestMode); err != nil {
 			return fmt.Errorf("put model: %w", err)
@@ -177,6 +178,15 @@ func (s *Store) AddCatalogRevision(ctx context.Context, actor, model string, in 
 		}
 		if releaseState == "rejected" {
 			return catalogConflict("release %s was rejected", in.ReleaseID)
+		}
+		var testMode bool
+		var source string
+		if err := tx.QueryRow(ctx, `SELECT m.test_mode, l.source FROM catalog_models m, catalog_releases l
+WHERE m.model_id=$1 AND l.release_id=$2`, model, in.ReleaseID).Scan(&testMode, &source); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("add revision: %w", err)
+		}
+		if testMode != (source == "semafore") {
+			return catalogConflict("test models serve only Semafore's own releases, and only test models do")
 		}
 		tag, err := tx.Exec(ctx, `
 INSERT INTO catalog_revisions (model_id, revision_id, release_id, weights_repo, weights_commit, weights_digest,

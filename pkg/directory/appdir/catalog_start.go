@@ -24,6 +24,13 @@ const (
 	// Refusal reasons, as stored and returned.
 	CatalogStartRefusedModelCap = "model_loss_cap"
 	CatalogStartRefusedTotalCap = "catalog_loss_cap"
+	// CatalogStartRefusedDailyLimit: a strict payer's user already started a model today (UTC).
+	CatalogStartRefusedDailyLimit = "daily_start_limit"
+	// CatalogStartRefusedNoCost: a preview without a reviewed GPU cost cannot be charged, so it
+	// is not started.
+	CatalogStartRefusedNoCost = "no_cost_estimate"
+	// CatalogStrictStartsPerDay is how many cold starts a free-credit-only user may request a day.
+	CatalogStrictStartsPerDay = 1
 )
 
 // ErrCatalogStartRefused is returned (wrapped) when a start would pass a loss cap.
@@ -36,6 +43,7 @@ type CatalogStartRequest struct {
 	OrgID    string
 	UserID   string // the playground user; "" for API keys
 	Purpose  string // api or playground
+	Strict   bool   // a free-credit-only payer: one start per user (or org, without a user) per UTC day
 }
 
 // CatalogStartDecision says whether the start may go ahead and what it was charged.
@@ -45,11 +53,15 @@ type CatalogStartDecision struct {
 	EstimatedCostMicros int64  `json:"estimated_cost_micros"`
 	ModelLossMicros     int64  `json:"model_loss_micros"`
 	TotalLossMicros     int64  `json:"total_loss_micros"`
+	// RetryAt is when a refused start may be asked again: the next UTC midnight for the daily
+	// limit, zero for the loss caps (the next sweep decides).
+	RetryAt time.Time `json:"retry_at,omitzero"`
 }
 
-// RecordCatalogStartRequest records a start request and decides it. Previews are charged and
-// capped; warm pilots, tuned models and test models start without a charge. A refusal is
-// recorded and returned with ErrCatalogStartRefused.
+// RecordCatalogStartRequest records a start request and decides it. A strict payer's user gets
+// one admitted start per UTC day, on any model. Previews are charged and capped; warm pilots,
+// tuned models and test models start without a charge. A refusal is recorded and returned
+// with ErrCatalogStartRefused.
 func (s *Store) RecordCatalogStartRequest(ctx context.Context, req CatalogStartRequest) (CatalogStartDecision, error) {
 	if err := validCatalogModel(req.Model); err != nil {
 		return CatalogStartDecision{}, err
@@ -65,22 +77,46 @@ func (s *Store) RecordCatalogStartRequest(ctx context.Context, req CatalogStartR
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, catalogStartLock); err != nil {
 			return fmt.Errorf("start lock: %w", err)
 		}
-		now, err := catalogNow(ctx, tx)
-		if err != nil {
-			return err
-		}
-		var tier *string
 		var warm, testMode bool
-		err = tx.QueryRow(ctx, `SELECT serving_tier, warm_pilot, test_mode FROM catalog_models WHERE model_id=$1 AND legacy IS NULL FOR UPDATE`,
-			req.Model).Scan(&tier, &warm, &testMode)
+		err := tx.QueryRow(ctx, `SELECT warm_pilot, test_mode FROM catalog_models WHERE model_id=$1 AND legacy IS NULL FOR UPDATE`,
+			req.Model).Scan(&warm, &testMode)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("start request: %w", err)
 		}
-		capped := tier != nil && *tier == modelapi.TierPreview && !warm && !testMode
-		if capped {
+		// The requested revision's own tier decides the cap: a pinned preview of a model whose
+		// alias is tuned is still a preview.
+		var tier string
+		err = tx.QueryRow(ctx, `SELECT serving_tier FROM catalog_revisions WHERE model_id=$1 AND revision_id=$2::date AND state <> 'candidate'`,
+			req.Model, req.Revision).Scan(&tier)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("start request: %w", err)
+		}
+		// Read the clock after the model lock, so a sweep that committed first is seen whole.
+		now, err := catalogNow(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if req.Strict {
+			utc := now.UTC()
+			day := time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
+			var used int
+			if err := tx.QueryRow(ctx, `
+SELECT count(*) FROM catalog_start_requests WHERE org_id=$1 AND user_id=$2 AND admitted AND requested_at >= $3`,
+				req.OrgID, req.UserID, day).Scan(&used); err != nil {
+				return fmt.Errorf("start request: %w", err)
+			}
+			if used >= CatalogStrictStartsPerDay {
+				d.Refusal, d.RetryAt = CatalogStartRefusedDailyLimit, day.AddDate(0, 0, 1)
+			}
+		}
+		capped := tier == modelapi.TierPreview && !warm && !testMode
+		if capped && d.Refusal == "" {
 			if d.EstimatedCostMicros, err = coldStartEstimate(ctx, tx, req.Model, req.Revision, now); err != nil {
 				return err
 			}
@@ -88,6 +124,8 @@ func (s *Store) RecordCatalogStartRequest(ctx context.Context, req CatalogStartR
 				return err
 			}
 			switch {
+			case d.EstimatedCostMicros == 0:
+				d.Refusal = CatalogStartRefusedNoCost
 			case d.ModelLossMicros+d.EstimatedCostMicros > CatalogModelLossCapMicros:
 				d.Refusal = CatalogStartRefusedModelCap
 			case d.TotalLossMicros+d.EstimatedCostMicros > CatalogTotalLossCapMicros:
@@ -96,8 +134,9 @@ func (s *Store) RecordCatalogStartRequest(ctx context.Context, req CatalogStartR
 		}
 		d.Admitted = d.Refusal == ""
 		_, err = tx.Exec(ctx, `
-INSERT INTO catalog_start_requests (model_id, revision_id, org_id, user_id, purpose, requested_at, estimated_cost_micros, admitted, refusal)
-VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8,$9)`, req.Model, req.Revision, req.OrgID, req.UserID, req.Purpose, now,
+INSERT INTO catalog_start_requests (model_id, revision_id, org_id, user_id, purpose, strict, requested_at,
+  estimated_cost_micros, admitted, refusal)
+VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8,$9,$10)`, req.Model, req.Revision, req.OrgID, req.UserID, req.Purpose, req.Strict, now,
 			d.EstimatedCostMicros, d.Admitted, d.Refusal)
 		if err != nil {
 			return fmt.Errorf("start request: %w", err)
@@ -115,7 +154,7 @@ VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8,$9)`, req.Model, req.Revision, req.OrgID, 
 
 // coldStartEstimate is the warm-up's GPU cost: the reviewed GPU-hour cost the revision's price
 // was computed from, or the reviewed provider price for its GPU type, times its GPU count.
-// An unpriced revision without a GPU type (or without a reviewed price) is charged nothing.
+// It is 0 for a revision without a GPU type or a reviewed price, which a capped start refuses.
 func coldStartEstimate(ctx context.Context, tx pgx.Tx, model, rev string, now time.Time) (int64, error) {
 	var hourly int64
 	err := tx.QueryRow(ctx, `
@@ -137,7 +176,9 @@ FROM catalog_revisions r WHERE r.model_id=$1 AND r.revision_id=$2::date`, model,
 }
 
 // catalogLossNow is the month-to-date loss of one model and of every preview: the last sweep's
-// figure for this month plus the estimates of starts admitted since that sweep.
+// figure for this month plus the estimates of starts admitted since a warm-up before that
+// sweep. A start's warm-up runs after admission, so a sweep just after it has not yet read its
+// cost; counting a warm-up's length back from the sweep errs on the safe side.
 func catalogLossNow(ctx context.Context, tx pgx.Tx, model string, now time.Time) (modelLoss, total int64, err error) {
 	utc := now.UTC()
 	month := time.Date(utc.Year(), utc.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -148,12 +189,13 @@ WITH per_model AS (
          CASE WHEN m.loss_period = $2 THEN m.loss_micros ELSE 0 END
          + COALESCE((SELECT sum(q.estimated_cost_micros) FROM catalog_start_requests q
                      WHERE q.model_id = m.model_id AND q.admitted AND q.requested_at >= $3
-                       AND (m.loss_period IS DISTINCT FROM $2 OR q.requested_at > m.loss_swept_at)), 0) AS loss
+                       AND (m.loss_period IS DISTINCT FROM $2
+                            OR q.requested_at > m.loss_swept_at - make_interval(secs => $4))), 0) AS loss
   FROM catalog_models m
   WHERE m.serving_tier = 'preview' AND NOT m.warm_pilot AND NOT m.test_mode
 )
 SELECT COALESCE((SELECT loss FROM per_model WHERE model_id = $1), 0)::bigint, COALESCE(sum(loss), 0)::bigint FROM per_model`,
-		model, period, month).Scan(&modelLoss, &total)
+		model, period, month, CatalogColdStartSeconds).Scan(&modelLoss, &total)
 	if err != nil {
 		return 0, 0, fmt.Errorf("catalog loss: %w", err)
 	}
