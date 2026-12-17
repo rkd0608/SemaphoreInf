@@ -96,7 +96,7 @@ const driverRetryAfter = 5 * time.Minute
 
 // hostDriver returns the NVIDIA driver version and the newest CUDA version it supports, as
 // `nvidia-smi -q` prints them; empty when they cannot be read. A failed read is retried on the
-// next sample.
+// next sample after driverRetryAfter.
 func hostDriver(ctx context.Context, nvidiaSMI string) (driver, cuda string) {
 	driverMu.Lock()
 	defer driverMu.Unlock()

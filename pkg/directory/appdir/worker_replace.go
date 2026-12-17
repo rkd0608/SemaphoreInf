@@ -175,13 +175,10 @@ FROM app_worker_replacements WHERE worker_id=$1 AND state='pending'`, worker).
 			Scan(&out.ID, &out.App, &out.Revision, &out.State, &out.RequestedBy, &out.RequestedAt, &out.DoneAt)
 		if err == nil {
 			out.Worker, out.Mode = worker, replaceSurge
-			// Repeating the request is a fresh decision: if the worker can no longer surge, it is
-			// replaced in place now, even when the pending row is too old for the controller to.
-			var now time.Time
-			if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-				return err
-			}
-			mode, notice, err := replacePlan(ctx, tx, org, resolvedApp, revision, worker, now)
+			// Repeating the request applies it even when the pending row is too old for the
+			// controller to finish in place on its own. Room is counted as of the original request,
+			// so a surge worker that request already started never counts against it.
+			mode, notice, err := replacePlan(ctx, tx, org, resolvedApp, revision, worker, out.RequestedAt)
 			if err != nil || mode != replaceInPlace {
 				return err
 			}

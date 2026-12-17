@@ -92,6 +92,7 @@ func TestPgStaleReplacementOfAServingWorkerWaitsForTheOperator(t *testing.T) {
 	f.ready(old, "serving-replica")
 	f.exec(`INSERT INTO app_worker_replacements (replacement_id, org_id, app, revision_id, worker_id, requested_at)
 VALUES ('rpl_old',$1,$2,$3,$4,now()-interval '2 hours')`, f.org, fleetApp, revision, old)
+	f.exec(`UPDATE app_allocations SET created_at=now()-interval '3 hours' WHERE allocation_id=$1`, old)
 	if n, err := f.s.ReconcileReplacements(f.ctx); err != nil || n != 0 {
 		t.Fatalf("reconcile: %d %v", n, err)
 	}
@@ -104,5 +105,30 @@ VALUES ('rpl_old',$1,$2,$3,$4,now()-interval '2 hours')`, f.org, fleetApp, revis
 	}
 	if !f.releaseRequested(old) {
 		t.Fatal("repeated request did not drain")
+	}
+}
+
+// Repeating a replace while its surge worker is still starting keeps the surge: the starting
+// worker does not count against the room the original request had.
+func TestPgRepeatedReplaceKeepsAStartingSurge(t *testing.T) {
+	f := newPreparedFleet(t, 2)
+	f.scale(ScaleReport{Allocated: 1})
+	revision := f.active()
+	old := f.open()[revision][0]
+	f.ready(old, "serving-replica")
+	first, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	if err != nil || first.Mode != replaceSurge || first.State != replacementPending {
+		t.Fatalf("replace: %+v %v", first, err)
+	}
+	f.scale(ScaleReport{Allocated: 1})
+	if n := len(f.open()[revision]); n != 2 {
+		t.Fatalf("surge worker not started: %d workers", n)
+	}
+	again, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	if err != nil || again.ID != first.ID || again.Mode != replaceSurge || again.State != replacementPending {
+		t.Fatalf("repeat: %+v %v", again, err)
+	}
+	if f.releaseRequested(old) {
+		t.Fatal("repeat drained the serving worker before its surge was ready")
 	}
 }
