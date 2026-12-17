@@ -328,6 +328,11 @@ VALUES ($1,$2::date,$3::date,$4,$5)`, model, from, rev, actor, strings.TrimSpace
 		if err := refreshCatalogModel(ctx, tx, model); err != nil {
 			return err
 		}
+		if r.ServingTier == modelapi.TierTuned {
+			if err := reopenAfterReview(ctx, tx, model, "tuned"); err != nil {
+				return err
+			}
+		}
 		return auditCatalog(ctx, tx, actor, "catalog.alias.move", model, map[string]any{"from": from, "to": rev, "reason": reason})
 	})
 }

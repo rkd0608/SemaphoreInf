@@ -119,6 +119,11 @@ VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,$11::numeric/10000,$12::numeric/100
 			inputs.UtilisationBP, inputs.MarginBP, benchmarkSHA, actor); err != nil {
 			return fmt.Errorf("add price: %w", err)
 		}
+		if !effective.After(now) {
+			if err := reopenAfterReview(ctx, tx, model, "repriced"); err != nil {
+				return err
+			}
+		}
 		out = CatalogPrice{ID: id, Model: model, Revision: rev, MicrosPerMinute: micros, EffectiveFrom: effective,
 			GPUType: gpuType, GPUPriceID: gpuPriceID, GPUHourlyCostMicros: gpuCost, GPUsPerReplica: *gpus,
 			SessionsPerReplica: *sessions, UtilisationBP: inputs.UtilisationBP, MarginBP: inputs.MarginBP, BenchmarkRef: benchmarkSHA}
@@ -165,4 +170,17 @@ ORDER BY effective_from DESC LIMIT 1`, model, rev, t).Scan(&p.ID, &p.MicrosPerMi
 	p.Model, p.Revision = model, rev
 	p.UtilisationBP, p.MarginBP = int(utilisation*10000+0.5), int(margin*10000+0.5)
 	return &p, nil
+}
+
+// reopenAfterReview lifts a failed 30-day review's playground-only state once the model is
+// repriced or tuned, and starts a fresh review window.
+func reopenAfterReview(ctx context.Context, tx pgx.Tx, model, why string) error {
+	if _, err := tx.Exec(ctx, `
+UPDATE catalog_models SET playground_only=FALSE, playground_only_reason='',
+  cost_review_due=CASE WHEN serving_tier='preview' THEN clock_timestamp() + interval '30 days' END,
+  updated_at=clock_timestamp()
+WHERE model_id=$1 AND playground_only`, model); err != nil {
+		return fmt.Errorf("reopen after review (%s): %w", why, err)
+	}
+	return nil
 }
