@@ -156,3 +156,21 @@ func (s *Server) sweepCatalogLossCap(w http.ResponseWriter, r *http.Request, c c
 	out, err := c.SweepCatalogLossCap(r.Context(), s.models.revenue)
 	s.catalogReply(w, http.StatusOK, out, err)
 }
+
+func (s *Server) putCatalogSamples(w http.ResponseWriter, r *http.Request, c catalogStore) {
+	model := catalogModelID(r)
+	var body struct {
+		Samples []modelapi.Sample `json:"samples"`
+	}
+	if model == "" || !decodeOrgBody(r, &body) {
+		s.catalogBadRequest(w, `body must be {"samples": [{"url": https URL, "label": text, "duration_s": seconds}]}`)
+		return
+	}
+	err := c.SetCatalogRevisionSamples(r.Context(), catalogActor, model, r.PathValue("date"), body.Samples)
+	s.catalogReply(w, http.StatusOK, map[string]any{"model": model, "revision": r.PathValue("date"), "samples": len(body.Samples)}, err)
+}
+
+func (s *Server) seedCatalogTestModels(w http.ResponseWriter, r *http.Request, c catalogStore) {
+	out, err := c.SeedCatalogTestModels(r.Context(), catalogActor)
+	s.catalogReply(w, http.StatusOK, map[string]any{"test_models": out}, err)
+}

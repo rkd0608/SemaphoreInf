@@ -1,0 +1,878 @@
+{
+ "release": {
+  "source": "semafore",
+  "repo": "semafore-engines",
+  "revision": "3020f108826504977cfbfaf976b639c9480e196e",
+  "licence_id": "apache-2.0",
+  "licence_file_id": "apache-2.0",
+  "licence_url": "https://www.apache.org/licenses/LICENSE-2.0",
+  "modality": "speech_to_speech"
+ },
+ "revision": "2026-12-17",
+ "models": [
+  {
+   "model": "semafore/echo",
+   "display_name": "Semafore echo (test model)",
+   "tagline": "Replies with your own audio. Protocol plumbing: connect, session.update, audio round trip.",
+   "app": "catalog-semafore-echo-20261217",
+   "engine": "echo",
+   "protocol_version": "2026-12-17",
+   "capabilities": {
+    "protocol_version": "2026-12-17",
+    "mode": "turn",
+    "supports_barge_in": true,
+    "supports_audio_truncate": true,
+    "supports_response_cancel": true,
+    "supports_session_resume": false,
+    "supports_text_input": false,
+    "supports_input_transcription": false,
+    "tool_mode": "none",
+    "turn_detection": [
+     "server_vad",
+     null
+    ],
+    "input_formats": [
+     "audio/pcm",
+     "audio/pcmu",
+     "audio/pcma"
+    ],
+    "output_formats": [
+     "audio/pcm",
+     "audio/pcmu",
+     "audio/pcma"
+    ],
+    "voices": [
+     "echo"
+    ],
+    "max_session_seconds": 600,
+    "idle_timeout_seconds": 120,
+    "first_event_timeout_seconds": 10,
+    "supports_item_delete": true,
+    "supports_playback_ack": false,
+    "output_modalities": [
+     [
+      "audio"
+     ]
+    ],
+    "supports_speed": false,
+    "supports_max_output_tokens": false,
+    "duplex_update_after_audio": false
+   },
+   "control_schema": {
+    "schema_version": 1,
+    "model": "semafore/echo",
+    "protocol_version": "2026-12-17",
+    "mode": "turn",
+    "controls": [
+     {
+      "id": "voice",
+      "label": "Voice",
+      "path": "session.audio.output.voice",
+      "type": "select",
+      "options": [
+       {
+        "value": "echo",
+        "label": "echo"
+       }
+      ],
+      "default": "echo",
+      "editable": "never"
+     },
+     {
+      "id": "instructions",
+      "label": "Instructions",
+      "path": "session.instructions",
+      "type": "text",
+      "multiline": true,
+      "default": "",
+      "editable": "any_time"
+     },
+     {
+      "id": "turn_detection",
+      "label": "Turn detection",
+      "path": "session.audio.input.turn_detection.type",
+      "type": "select",
+      "options": [
+       {
+        "value": "server_vad",
+        "label": "Server VAD"
+       },
+       {
+        "value": null,
+        "label": "Push to talk (manual commit)"
+       }
+      ],
+      "default": "server_vad",
+      "editable": "any_time"
+     },
+     {
+      "id": "vad_threshold",
+      "label": "VAD threshold",
+      "path": "session.audio.input.turn_detection.threshold",
+      "type": "number",
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.05,
+      "default": 0.5,
+      "visible_when": {
+       "turn_detection": "server_vad"
+      },
+      "editable": "any_time"
+     },
+     {
+      "id": "vad_silence_ms",
+      "label": "Silence before end of turn (ms)",
+      "path": "session.audio.input.turn_detection.silence_duration_ms",
+      "type": "integer",
+      "min": 0,
+      "max": 10000,
+      "step": 50,
+      "default": 500,
+      "visible_when": {
+       "turn_detection": "server_vad"
+      },
+      "editable": "any_time"
+     },
+     {
+      "id": "vad_prefix_ms",
+      "label": "Audio kept before speech (ms)",
+      "path": "session.audio.input.turn_detection.prefix_padding_ms",
+      "type": "integer",
+      "min": 0,
+      "max": 10000,
+      "step": 50,
+      "default": 300,
+      "visible_when": {
+       "turn_detection": "server_vad"
+      },
+      "editable": "any_time"
+     },
+     {
+      "id": "input_format",
+      "label": "Input audio format",
+      "path": "session.audio.input.format.type",
+      "type": "select",
+      "options": [
+       {
+        "value": "audio/pcm",
+        "label": "audio/pcm"
+       },
+       {
+        "value": "audio/pcmu",
+        "label": "audio/pcmu"
+       },
+       {
+        "value": "audio/pcma",
+        "label": "audio/pcma"
+       }
+      ],
+      "default": "audio/pcm",
+      "editable": "any_time",
+      "advanced": true
+     },
+     {
+      "id": "output_format",
+      "label": "Output audio format",
+      "path": "session.audio.output.format.type",
+      "type": "select",
+      "options": [
+       {
+        "value": "audio/pcm",
+        "label": "audio/pcm"
+       },
+       {
+        "value": "audio/pcmu",
+        "label": "audio/pcmu"
+       },
+       {
+        "value": "audio/pcma",
+        "label": "audio/pcma"
+       }
+      ],
+      "default": "audio/pcm",
+      "editable": "any_time",
+      "advanced": true
+     }
+    ],
+    "actions": [
+     "commit_turn",
+     "cancel_response",
+     "interrupt_by_speaking",
+     "truncate_on_interrupt",
+     "delete_item"
+    ],
+    "tools": false,
+    "limits": {
+     "max_session_seconds": 600,
+     "idle_timeout_seconds": 120,
+     "first_event_timeout_seconds": 10
+    },
+    "notes": []
+   },
+   "conformance": {
+    "path": "semafore-engines/docs/results/raw/2026-12-17-realtime/conformance-semafore-echo.json",
+    "sha256": "35ae53ee1478106ea1e573758cda8b28a0a26698e279584d387be149f668478d",
+    "data": [
+     {
+      "model": "semafore/echo",
+      "protocol_version": {
+       "declared": "2026-12-17",
+       "verified": "pass"
+      },
+      "mode": {
+       "declared": "turn",
+       "verified": "pass"
+      },
+      "supports_barge_in": {
+       "declared": true,
+       "verified": "pass"
+      },
+      "supports_audio_truncate": {
+       "declared": true,
+       "verified": "pass"
+      },
+      "supports_response_cancel": {
+       "declared": true,
+       "verified": "pass"
+      },
+      "supports_session_resume": {
+       "declared": false,
+       "verified": "pass"
+      },
+      "supports_text_input": {
+       "declared": false,
+       "verified": "pass"
+      },
+      "supports_input_transcription": {
+       "declared": false,
+       "verified": "pass"
+      },
+      "tool_mode": {
+       "declared": "none",
+       "verified": "pass"
+      },
+      "turn_detection": {
+       "declared": [
+        "server_vad",
+        null
+       ],
+       "verified": "pass"
+      },
+      "input_formats": {
+       "declared": [
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+       ],
+       "verified": "pass"
+      },
+      "output_formats": {
+       "declared": [
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+       ],
+       "verified": "pass"
+      },
+      "voices": {
+       "declared": [
+        "echo"
+       ],
+       "verified": "pass"
+      },
+      "max_session_seconds": {
+       "declared": 600,
+       "verified": "pass"
+      },
+      "idle_timeout_seconds": {
+       "declared": 120,
+       "verified": "pass"
+      },
+      "first_event_timeout_seconds": {
+       "declared": 10,
+       "verified": "pass"
+      }
+     }
+    ]
+   },
+   "conformant": true,
+   "sessions_per_replica": 32
+  },
+  {
+   "model": "semafore/fake-turn",
+   "display_name": "Semafore fake turn (test model)",
+   "tagline": "Turn-based fake: server VAD, barge-in, cancel, truncate, text in and out; replies with a tone and a fixed transcript.",
+   "app": "catalog-semafore-fake-turn-20261217",
+   "engine": "fake-turn",
+   "protocol_version": "2026-12-17",
+   "capabilities": {
+    "protocol_version": "2026-12-17",
+    "mode": "turn",
+    "supports_barge_in": true,
+    "supports_audio_truncate": true,
+    "supports_response_cancel": true,
+    "supports_session_resume": false,
+    "supports_text_input": true,
+    "supports_input_transcription": true,
+    "tool_mode": "none",
+    "turn_detection": [
+     "server_vad",
+     null
+    ],
+    "input_formats": [
+     "audio/pcm",
+     "audio/pcmu",
+     "audio/pcma"
+    ],
+    "output_formats": [
+     "audio/pcm",
+     "audio/pcmu",
+     "audio/pcma"
+    ],
+    "voices": [
+     "Chelsie",
+     "Ethan"
+    ],
+    "max_session_seconds": 600,
+    "idle_timeout_seconds": 120,
+    "first_event_timeout_seconds": 10,
+    "supports_item_delete": true,
+    "supports_playback_ack": false,
+    "output_modalities": [
+     [
+      "audio"
+     ],
+     [
+      "text"
+     ]
+    ],
+    "supports_speed": false,
+    "supports_max_output_tokens": false,
+    "duplex_update_after_audio": false
+   },
+   "control_schema": {
+    "schema_version": 1,
+    "model": "semafore/fake-turn",
+    "protocol_version": "2026-12-17",
+    "mode": "turn",
+    "controls": [
+     {
+      "id": "voice",
+      "label": "Voice",
+      "path": "session.audio.output.voice",
+      "type": "select",
+      "options": [
+       {
+        "value": "Chelsie",
+        "label": "Chelsie"
+       },
+       {
+        "value": "Ethan",
+        "label": "Ethan"
+       }
+      ],
+      "default": "Chelsie",
+      "editable": "any_time"
+     },
+     {
+      "id": "instructions",
+      "label": "Instructions",
+      "path": "session.instructions",
+      "type": "text",
+      "multiline": true,
+      "default": "",
+      "editable": "any_time"
+     },
+     {
+      "id": "turn_detection",
+      "label": "Turn detection",
+      "path": "session.audio.input.turn_detection.type",
+      "type": "select",
+      "options": [
+       {
+        "value": "server_vad",
+        "label": "Server VAD"
+       },
+       {
+        "value": null,
+        "label": "Push to talk (manual commit)"
+       }
+      ],
+      "default": "server_vad",
+      "editable": "any_time"
+     },
+     {
+      "id": "vad_threshold",
+      "label": "VAD threshold",
+      "path": "session.audio.input.turn_detection.threshold",
+      "type": "number",
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.05,
+      "default": 0.5,
+      "visible_when": {
+       "turn_detection": "server_vad"
+      },
+      "editable": "any_time"
+     },
+     {
+      "id": "vad_silence_ms",
+      "label": "Silence before end of turn (ms)",
+      "path": "session.audio.input.turn_detection.silence_duration_ms",
+      "type": "integer",
+      "min": 0,
+      "max": 10000,
+      "step": 50,
+      "default": 500,
+      "visible_when": {
+       "turn_detection": "server_vad"
+      },
+      "editable": "any_time"
+     },
+     {
+      "id": "vad_prefix_ms",
+      "label": "Audio kept before speech (ms)",
+      "path": "session.audio.input.turn_detection.prefix_padding_ms",
+      "type": "integer",
+      "min": 0,
+      "max": 10000,
+      "step": 50,
+      "default": 300,
+      "visible_when": {
+       "turn_detection": "server_vad"
+      },
+      "editable": "any_time"
+     },
+     {
+      "id": "output_modalities",
+      "label": "Reply as",
+      "path": "session.output_modalities",
+      "type": "select",
+      "options": [
+       {
+        "value": [
+         "audio"
+        ],
+        "label": "audio"
+       },
+       {
+        "value": [
+         "text"
+        ],
+        "label": "text"
+       }
+      ],
+      "default": [
+       "audio"
+      ],
+      "editable": "any_time"
+     },
+     {
+      "id": "input_format",
+      "label": "Input audio format",
+      "path": "session.audio.input.format.type",
+      "type": "select",
+      "options": [
+       {
+        "value": "audio/pcm",
+        "label": "audio/pcm"
+       },
+       {
+        "value": "audio/pcmu",
+        "label": "audio/pcmu"
+       },
+       {
+        "value": "audio/pcma",
+        "label": "audio/pcma"
+       }
+      ],
+      "default": "audio/pcm",
+      "editable": "any_time",
+      "advanced": true
+     },
+     {
+      "id": "output_format",
+      "label": "Output audio format",
+      "path": "session.audio.output.format.type",
+      "type": "select",
+      "options": [
+       {
+        "value": "audio/pcm",
+        "label": "audio/pcm"
+       },
+       {
+        "value": "audio/pcmu",
+        "label": "audio/pcmu"
+       },
+       {
+        "value": "audio/pcma",
+        "label": "audio/pcma"
+       }
+      ],
+      "default": "audio/pcm",
+      "editable": "any_time",
+      "advanced": true
+     },
+     {
+      "id": "input_transcription",
+      "label": "Transcribe my audio",
+      "path": "session.audio.input.transcription",
+      "type": "toggle",
+      "on_value": {},
+      "off_value": null,
+      "default": false,
+      "editable": "any_time"
+     }
+    ],
+    "actions": [
+     "commit_turn",
+     "send_text",
+     "cancel_response",
+     "interrupt_by_speaking",
+     "truncate_on_interrupt",
+     "delete_item"
+    ],
+    "tools": false,
+    "limits": {
+     "max_session_seconds": 600,
+     "idle_timeout_seconds": 120,
+     "first_event_timeout_seconds": 10
+    },
+    "notes": []
+   },
+   "conformance": {
+    "path": "semafore-engines/docs/results/raw/2026-12-17-realtime/conformance-semafore-fake-turn.json",
+    "sha256": "97fe7dc14ef52ac760d236d49ac1afb25c3094452b94c9d8555e506103a9f67d",
+    "data": [
+     {
+      "model": "semafore/fake-turn",
+      "protocol_version": {
+       "declared": "2026-12-17",
+       "verified": "pass"
+      },
+      "mode": {
+       "declared": "turn",
+       "verified": "pass"
+      },
+      "supports_barge_in": {
+       "declared": true,
+       "verified": "pass"
+      },
+      "supports_audio_truncate": {
+       "declared": true,
+       "verified": "pass"
+      },
+      "supports_response_cancel": {
+       "declared": true,
+       "verified": "pass"
+      },
+      "supports_session_resume": {
+       "declared": false,
+       "verified": "pass"
+      },
+      "supports_text_input": {
+       "declared": true,
+       "verified": "pass"
+      },
+      "supports_input_transcription": {
+       "declared": true,
+       "verified": "pass"
+      },
+      "tool_mode": {
+       "declared": "none",
+       "verified": "pass"
+      },
+      "turn_detection": {
+       "declared": [
+        "server_vad",
+        null
+       ],
+       "verified": "pass"
+      },
+      "input_formats": {
+       "declared": [
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+       ],
+       "verified": "pass"
+      },
+      "output_formats": {
+       "declared": [
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+       ],
+       "verified": "pass"
+      },
+      "voices": {
+       "declared": [
+        "Chelsie",
+        "Ethan"
+       ],
+       "verified": "pass"
+      },
+      "max_session_seconds": {
+       "declared": 600,
+       "verified": "pass"
+      },
+      "idle_timeout_seconds": {
+       "declared": 120,
+       "verified": "pass"
+      },
+      "first_event_timeout_seconds": {
+       "declared": 10,
+       "verified": "pass"
+      }
+     }
+    ]
+   },
+   "conformant": true,
+   "sessions_per_replica": 32
+  },
+  {
+   "model": "semafore/fake-duplex",
+   "display_name": "Semafore fake duplex (test model)",
+   "tagline": "Full-duplex fake shaped like PersonaPlex: model turn detection, synthetic responses, response.listen.",
+   "app": "catalog-semafore-fake-duplex-20261217",
+   "engine": "fake-duplex",
+   "protocol_version": "2026-12-17",
+   "capabilities": {
+    "protocol_version": "2026-12-17",
+    "mode": "duplex",
+    "supports_barge_in": false,
+    "supports_audio_truncate": false,
+    "supports_response_cancel": false,
+    "supports_session_resume": false,
+    "supports_text_input": false,
+    "supports_input_transcription": false,
+    "tool_mode": "none",
+    "turn_detection": [
+     "semafore_model"
+    ],
+    "input_formats": [
+     "audio/pcm",
+     "audio/pcmu",
+     "audio/pcma"
+    ],
+    "output_formats": [
+     "audio/pcm",
+     "audio/pcmu",
+     "audio/pcma"
+    ],
+    "voices": [
+     "NATF0",
+     "NATM0"
+    ],
+    "max_session_seconds": 600,
+    "idle_timeout_seconds": 120,
+    "first_event_timeout_seconds": 10,
+    "supports_item_delete": false,
+    "supports_playback_ack": true,
+    "output_modalities": [
+     [
+      "audio"
+     ]
+    ],
+    "supports_speed": false,
+    "supports_max_output_tokens": false,
+    "duplex_update_after_audio": false
+   },
+   "control_schema": {
+    "schema_version": 1,
+    "model": "semafore/fake-duplex",
+    "protocol_version": "2026-12-17",
+    "mode": "duplex",
+    "controls": [
+     {
+      "id": "voice",
+      "label": "Voice",
+      "path": "session.audio.output.voice",
+      "type": "select",
+      "options": [
+       {
+        "value": "NATF0",
+        "label": "NATF0"
+       },
+       {
+        "value": "NATM0",
+        "label": "NATM0"
+       }
+      ],
+      "default": "NATF0",
+      "editable": "before_first_audio"
+     },
+     {
+      "id": "instructions",
+      "label": "Instructions",
+      "path": "session.instructions",
+      "type": "text",
+      "multiline": true,
+      "default": "",
+      "editable": "before_first_audio"
+     },
+     {
+      "id": "turn_detection",
+      "label": "Turn detection",
+      "path": "session.audio.input.turn_detection.type",
+      "type": "select",
+      "options": [
+       {
+        "value": "semafore_model",
+        "label": "Model decides (full duplex)"
+       }
+      ],
+      "default": "semafore_model",
+      "editable": "never"
+     },
+     {
+      "id": "input_format",
+      "label": "Input audio format",
+      "path": "session.audio.input.format.type",
+      "type": "select",
+      "options": [
+       {
+        "value": "audio/pcm",
+        "label": "audio/pcm"
+       },
+       {
+        "value": "audio/pcmu",
+        "label": "audio/pcmu"
+       },
+       {
+        "value": "audio/pcma",
+        "label": "audio/pcma"
+       }
+      ],
+      "default": "audio/pcm",
+      "editable": "any_time",
+      "advanced": true
+     },
+     {
+      "id": "output_format",
+      "label": "Output audio format",
+      "path": "session.audio.output.format.type",
+      "type": "select",
+      "options": [
+       {
+        "value": "audio/pcm",
+        "label": "audio/pcm"
+       },
+       {
+        "value": "audio/pcmu",
+        "label": "audio/pcmu"
+       },
+       {
+        "value": "audio/pcma",
+        "label": "audio/pcma"
+       }
+      ],
+      "default": "audio/pcm",
+      "editable": "any_time",
+      "advanced": true
+     }
+    ],
+    "actions": [
+     "playback_ack"
+    ],
+    "tools": false,
+    "limits": {
+     "max_session_seconds": 600,
+     "idle_timeout_seconds": 120,
+     "first_event_timeout_seconds": 10
+    },
+    "notes": [
+     "Voice and instructions apply before the first audio only."
+    ]
+   },
+   "conformance": {
+    "path": "semafore-engines/docs/results/raw/2026-12-17-realtime/conformance-semafore-fake-duplex.json",
+    "sha256": "878a60cf30796549ca39f8b3c6c0fed288e504c3b44863a3ab8a07bf2f708004",
+    "data": [
+     {
+      "model": "semafore/fake-duplex",
+      "protocol_version": {
+       "declared": "2026-12-17",
+       "verified": "pass"
+      },
+      "mode": {
+       "declared": "duplex",
+       "verified": "pass"
+      },
+      "supports_barge_in": {
+       "declared": false,
+       "verified": "not_tested"
+      },
+      "supports_audio_truncate": {
+       "declared": false,
+       "verified": "pass"
+      },
+      "supports_response_cancel": {
+       "declared": false,
+       "verified": "pass"
+      },
+      "supports_session_resume": {
+       "declared": false,
+       "verified": "pass"
+      },
+      "supports_text_input": {
+       "declared": false,
+       "verified": "pass"
+      },
+      "supports_input_transcription": {
+       "declared": false,
+       "verified": "pass"
+      },
+      "tool_mode": {
+       "declared": "none",
+       "verified": "pass"
+      },
+      "turn_detection": {
+       "declared": [
+        "semafore_model"
+       ],
+       "verified": "pass"
+      },
+      "input_formats": {
+       "declared": [
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+       ],
+       "verified": "pass"
+      },
+      "output_formats": {
+       "declared": [
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+       ],
+       "verified": "pass"
+      },
+      "voices": {
+       "declared": [
+        "NATF0",
+        "NATM0"
+       ],
+       "verified": "pass"
+      },
+      "max_session_seconds": {
+       "declared": 600,
+       "verified": "pass"
+      },
+      "idle_timeout_seconds": {
+       "declared": 120,
+       "verified": "pass"
+      },
+      "first_event_timeout_seconds": {
+       "declared": 10,
+       "verified": "pass"
+      }
+     }
+    ]
+   },
+   "conformant": true,
+   "sessions_per_replica": 32
+  }
+ ]
+}

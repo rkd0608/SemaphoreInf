@@ -19,16 +19,16 @@ type publicModelRow struct {
 	id, name, tagline, provider, category, status string
 	tier, class, alias, period                    *string
 	withdraws                                     *time.Time
-	playgroundAllowed                             bool
+	playgroundAllowed, testMode                   bool
 }
 
 const publicModelColumns = `model_id, display_name, tagline, provider, category, status, serving_tier, licence_class,
-to_char(alias_revision,'YYYY-MM-DD'), start_on_request_period, withdraws_at, playground_allowed`
+to_char(alias_revision,'YYYY-MM-DD'), start_on_request_period, withdraws_at, playground_allowed, test_mode`
 
 func scanPublicModel(row pgx.Row) (publicModelRow, error) {
 	var m publicModelRow
 	err := row.Scan(&m.id, &m.name, &m.tagline, &m.provider, &m.category, &m.status, &m.tier, &m.class, &m.alias,
-		&m.period, &m.withdraws, &m.playgroundAllowed)
+		&m.period, &m.withdraws, &m.playgroundAllowed, &m.testMode)
 	return m, err
 }
 
@@ -66,22 +66,27 @@ func (s *Store) publicEntry(ctx context.Context, m publicModelRow, rev string, n
 		ID: m.id, Name: m.name, Category: m.category, Status: m.status, Tagline: m.tagline, Provider: m.provider,
 		Endpoint: modelapi.RealtimeEndpoint, Voices: []modelapi.Voice{}, Languages: []string{},
 		StartOnRequest: m.period != nil && *m.period == now.UTC().Format("2006-01"), WithdrawsAt: m.withdraws,
+		PlaygroundAllowed: m.playgroundAllowed, TestMode: m.testMode, Samples: []modelapi.Sample{},
 	}
 	if m.class != nil {
 		e.LicenseClass = *m.class
 	}
 	if rev == "" {
 		if m.alias == nil {
+			e.StatusLine = modelapi.StatusLine(modelapi.StatusInputs{})
 			return e, nil
 		}
 		rev = *m.alias
 	}
 	var engine, version, tier, class string
-	var caps json.RawMessage
+	var caps, controls, samples json.RawMessage
+	var warm bool
+	// warm: a replica of the revision's app is running now (app_allocations, migration 0006).
 	err := s.pool.QueryRow(ctx, `
-SELECT engine_name, engine_version, serving_tier, licence_class, capabilities
-FROM catalog_revisions WHERE model_id=$1 AND revision_id=$2::date AND state <> 'candidate'`, m.id, rev).Scan(
-		&engine, &version, &tier, &class, &caps)
+SELECT r.engine_name, r.engine_version, r.serving_tier, r.licence_class, r.capabilities, r.control_schema, r.samples,
+       EXISTS (SELECT 1 FROM app_allocations a WHERE a.app = r.app AND a.state = 'running')
+FROM catalog_revisions r WHERE r.model_id=$1 AND r.revision_id=$2::date AND r.state <> 'candidate'`, m.id, rev).Scan(
+		&engine, &version, &tier, &class, &caps, &controls, &samples, &warm)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -92,6 +97,19 @@ FROM catalog_revisions WHERE model_id=$1 AND revision_id=$2::date AND state <> '
 	if m.alias == nil || rev != *m.alias {
 		e.LicenseClass = class
 	}
+	e.ReplicaState = modelapi.ReplicaCold
+	if warm {
+		e.ReplicaState = modelapi.ReplicaWarm
+	}
+	if string(controls) != "{}" {
+		e.ControlSchema = controls
+	}
+	if err := json.Unmarshal(samples, &e.Samples); err != nil {
+		return e, fmt.Errorf("catalog entry %s: samples: %w", m.id, err)
+	}
+	e.LicenceBadge = modelapi.LicenceBadge(e.LicenseClass)
+	e.StatusLine = modelapi.StatusLine(modelapi.StatusInputs{Tier: tier, Revision: rev, Licence: e.LicenseClass,
+		TestMode: m.testMode, Replica: e.ReplicaState})
 	var c struct {
 		Voices []string `json:"voices"`
 	}

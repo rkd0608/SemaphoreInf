@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS catalog_settings (
 
 CREATE TABLE IF NOT EXISTS catalog_releases (
     release_id          TEXT PRIMARY KEY CHECK (release_id ~ '^rel_[a-z0-9]{8,64}$'),
-    source              TEXT NOT NULL CHECK (source IN ('huggingface','partner')),
+    -- semafore: our own code with no weights (the CPU test models); revision is a git commit.
+    source              TEXT NOT NULL CHECK (source IN ('huggingface','partner','semafore')),
     repo                TEXT NOT NULL CHECK (repo <> '' AND length(repo) <= 200),
     revision            TEXT NOT NULL CHECK (revision <> '' AND length(revision) <= 200),
     -- The licence as declared (SPDX id or the HF tag) and as read from the repo's licence file;
@@ -38,7 +39,7 @@ CREATE TABLE IF NOT EXISTS catalog_releases (
     notes               TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 4000),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     -- ADR-122 pinning: a Hugging Face release is one full commit SHA.
-    CHECK (source <> 'huggingface' OR revision ~ '^[0-9a-f]{40}$'),
+    CHECK (source NOT IN ('huggingface','semafore') OR revision ~ '^[0-9a-f]{40}$'),
     -- Commercial from review records who reviewed it.
     CHECK (licence_reviewed_at IS NULL OR licence_reviewed_by <> ''),
     UNIQUE (source, repo, revision)
@@ -66,7 +67,10 @@ CREATE TABLE IF NOT EXISTS catalog_models (
     legacy             JSONB,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    -- A test model (Plan 39 §9a) runs on CPU fakes: free, never priced, opened by test keys.
+    test_mode          BOOLEAN NOT NULL DEFAULT FALSE,
     CHECK ((legacy IS NULL) = (position('/' in model_id) > 0)),
+    CHECK (NOT test_mode OR licence_class IS DISTINCT FROM 'non_commercial'),
     CHECK (legacy IS NULL OR (alias_revision IS NULL AND serving_tier IS NULL)),
     -- needs_review may open in the playground only with a recorded reason (ADR-152 §5).
     CHECK (NOT playground_allowed OR playground_reason <> '' OR licence_class IS DISTINCT FROM 'needs_review')
@@ -95,6 +99,10 @@ CREATE TABLE IF NOT EXISTS catalog_revisions (
     benchmark_sha256         TEXT NOT NULL DEFAULT '' CHECK (benchmark_sha256 = '' OR benchmark_sha256 ~ '^[0-9a-f]{64}$'),
     benchmark                JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(benchmark) = 'object'),
     -- Capacity at the SLO, from benchmark: the price rule's inputs (ADR-152 §6.2).
+    -- The console renders a model's controls from this schema (R2 publishes its shape).
+    control_schema           JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(control_schema) = 'object'),
+    -- Recorded sample conversations [{url, label, duration_s}]; added after publication too.
+    samples                  JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(samples) = 'array'),
     gpu_type                 TEXT NOT NULL DEFAULT '',
     gpus_per_replica         INTEGER CHECK (gpus_per_replica BETWEEN 1 AND 8),
     sessions_per_replica     INTEGER CHECK (sessions_per_replica BETWEEN 1 AND 10000),
@@ -124,8 +132,8 @@ DO $$ BEGIN
     END IF;
 END $$;
 
--- A revision is immutable once it leaves candidate, except its state, lifecycle dates and a
--- licence class change; the price rule's capacity inputs and evidence never change after.
+-- A revision is immutable once it leaves candidate, except its state, lifecycle dates, recorded
+-- samples and a licence class change; the price rule's capacity inputs and evidence never change after.
 -- States move only candidate -> serving -> deprecated -> retired; a retired row is frozen and
 -- the alias's own revision must stay serving. Published revisions are never deleted.
 CREATE OR REPLACE FUNCTION catalog_revision_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -148,13 +156,13 @@ BEGIN
     IF OLD.state <> 'candidate' AND (
         NEW.model_id, NEW.revision_id, NEW.release_id, NEW.weights_repo, NEW.weights_commit, NEW.weights_digest,
         NEW.engine_name, NEW.engine_version, NEW.engine_image_digest, NEW.protocol_version, NEW.app,
-        NEW.serving_tier, NEW.capabilities, NEW.conformance_path, NEW.conformance_sha256, NEW.conformance,
+        NEW.serving_tier, NEW.capabilities, NEW.control_schema, NEW.conformance_path, NEW.conformance_sha256, NEW.conformance,
         NEW.conformance_passed, NEW.benchmark_path, NEW.benchmark_sha256, NEW.benchmark, NEW.gpu_type,
         NEW.gpus_per_replica, NEW.sessions_per_replica, NEW.published_at, NEW.created_by, NEW.created_at
     ) IS DISTINCT FROM (
         OLD.model_id, OLD.revision_id, OLD.release_id, OLD.weights_repo, OLD.weights_commit, OLD.weights_digest,
         OLD.engine_name, OLD.engine_version, OLD.engine_image_digest, OLD.protocol_version, OLD.app,
-        OLD.serving_tier, OLD.capabilities, OLD.conformance_path, OLD.conformance_sha256, OLD.conformance,
+        OLD.serving_tier, OLD.capabilities, OLD.control_schema, OLD.conformance_path, OLD.conformance_sha256, OLD.conformance,
         OLD.conformance_passed, OLD.benchmark_path, OLD.benchmark_sha256, OLD.benchmark, OLD.gpu_type,
         OLD.gpus_per_replica, OLD.sessions_per_replica, OLD.published_at, OLD.created_by, OLD.created_at
     ) THEN

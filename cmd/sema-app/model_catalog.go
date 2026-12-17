@@ -15,6 +15,7 @@ type catalogDB interface {
 	CatalogLegacyModels(ctx context.Context) (*modelapi.Catalog, error)
 	RetireDueCatalogRevisions(ctx context.Context) (int, error)
 	SweepCatalogLossCap(ctx context.Context, revenue appdir.CatalogRevenueReader) (appdir.CatalogLossReport, error)
+	SeedCatalogTestModels(ctx context.Context, actor string) ([]appdir.CatalogTestModelSeed, error)
 }
 
 // catalogMaintenanceInterval is how often revisions retire and the preview loss cap is read.
@@ -35,11 +36,21 @@ func seedModelCatalog(ctx context.Context, db catalogDB, seed *modelapi.Catalog)
 	return db.CatalogLegacyModels(ctx)
 }
 
-// runCatalogMaintenance retires due revisions and sweeps the loss cap. Both are idempotent
-// across API hosts. Until the shared ledger exists, revenue is nil: cost counts as loss
-// (previews only get colder) and the 30-day review waits.
+// runCatalogMaintenance publishes the test models once their apps are deployed, retires due
+// revisions and sweeps the loss cap. Each is idempotent across API hosts. Until the shared
+// ledger exists, revenue is nil: cost counts as loss, so the sweep only alerts and the 30-day
+// review waits.
 func runCatalogMaintenance(ctx context.Context, db catalogDB) {
 	pass := func() {
+		if seeded, err := db.SeedCatalogTestModels(ctx, appdir.CatalogOperator); err != nil && ctx.Err() == nil {
+			slog.Warn("catalog test models failed", "error", err)
+		} else {
+			for _, m := range seeded {
+				if m.State == "seeded" {
+					slog.Info("catalog test model published", "model", m.Model)
+				}
+			}
+		}
 		if n, err := db.RetireDueCatalogRevisions(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("catalog retirement failed", "error", err)
 		} else if n > 0 {

@@ -29,6 +29,21 @@ type RealtimeEntry struct {
 	Capabilities   json.RawMessage `json:"capabilities,omitempty"`
 	StartOnRequest bool            `json:"start_on_request"`
 	WithdrawsAt    *time.Time      `json:"withdraws_at,omitempty"`
+	// Console fields (Plan 39 §9a).
+	StatusLine        string          `json:"status_line"`
+	LicenceBadge      string          `json:"licence_badge,omitempty"`
+	PlaygroundAllowed bool            `json:"playground_allowed"`
+	TestMode          bool            `json:"test_mode"`
+	ReplicaState      string          `json:"replica_state,omitempty"` // warm or cold
+	ControlSchema     json.RawMessage `json:"control_schema,omitempty"`
+	Samples           []Sample        `json:"samples"`
+}
+
+// Sample is one recorded sample conversation from a qualification run.
+type Sample struct {
+	URL       string  `json:"url"`
+	Label     string  `json:"label"`
+	DurationS float64 `json:"duration_s,omitempty"`
 }
 
 // RevisionSummary is one dated revision on a model page.

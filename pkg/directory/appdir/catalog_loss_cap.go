@@ -92,6 +92,12 @@ func (s *Store) SweepCatalogLossCap(ctx context.Context, revenue CatalogRevenueR
 		}
 		loss := max(cost-earned, 0)
 		report.TotalLossMicros += loss
+		// Start requests read this between sweeps; their estimates since now count on top.
+		if _, err := s.pool.Exec(ctx, `
+UPDATE catalog_models SET loss_micros=$2, loss_period=$3, loss_swept_at=$4 WHERE model_id=$1`,
+			m.id, loss, report.Period, now); err != nil {
+			return report, fmt.Errorf("record loss %s: %w", m.id, err)
+		}
 		row := CatalogModelLoss{Model: m.id, CostMicros: cost, RevenueMicros: earned, LossMicros: loss,
 			StartOnRequest: m.period != nil && *m.period == report.Period}
 		level := lossLevel(loss, CatalogModelLossCapMicros)
@@ -158,7 +164,7 @@ func previewModels(ctx context.Context, q costQuerier) ([]previewModel, error) {
 	rows, err := q.Query(ctx, `
 SELECT m.model_id, array_agg(r.app ORDER BY r.revision_id), m.cost_review_due, m.start_on_request_period
 FROM catalog_models m JOIN catalog_revisions r USING (model_id)
-WHERE m.serving_tier='preview' AND NOT m.warm_pilot AND r.state <> 'candidate'
+WHERE m.serving_tier='preview' AND NOT m.warm_pilot AND NOT m.test_mode AND r.state <> 'candidate'
 GROUP BY m.model_id ORDER BY m.model_id`)
 	if err != nil {
 		return nil, fmt.Errorf("preview models: %w", err)

@@ -9,14 +9,19 @@
 -- Guarded, so a host restart takes no ACCESS EXCLUSIVE lock once the columns exist.
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
-                   AND table_name = 'catalog_models' AND column_name = 'cost_review_due') THEN
+                   AND table_name = 'catalog_models' AND column_name = 'loss_swept_at') THEN
         ALTER TABLE catalog_models
             ADD COLUMN IF NOT EXISTS start_on_request_period TEXT CHECK (start_on_request_period ~ '^[0-9]{4}-[0-9]{2}$'),
             ADD COLUMN IF NOT EXISTS warm_pilot BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS playground_only BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS playground_only_reason TEXT NOT NULL DEFAULT '',
             -- The end of the next 30-day cost review window; NULL until the first preview serves.
-            ADD COLUMN IF NOT EXISTS cost_review_due TIMESTAMPTZ;
+            ADD COLUMN IF NOT EXISTS cost_review_due TIMESTAMPTZ,
+            -- The last sweep's unrecovered cost for loss_period, so a start request can be
+            -- checked against the cap between sweeps.
+            ADD COLUMN IF NOT EXISTS loss_micros BIGINT NOT NULL DEFAULT 0 CHECK (loss_micros >= 0),
+            ADD COLUMN IF NOT EXISTS loss_period TEXT CHECK (loss_period ~ '^[0-9]{4}-[0-9]{2}$'),
+            ADD COLUMN IF NOT EXISTS loss_swept_at TIMESTAMPTZ;
     END IF;
 END $$;
 
@@ -31,3 +36,23 @@ CREATE TABLE IF NOT EXISTS catalog_loss_alerts (
     alerted_at      TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (scope, period, level)
 );
+
+-- Every request to start a cold catalog model (Plan 39 §9a), as the gateway reports it. A
+-- request is charged its estimated warm-up cost against the loss cap until the next sweep reads
+-- the real GPU cost from cost attribution, so a burst of playground starts cannot pass the cap
+-- between sweeps. Refused requests are kept too: they are the cap working.
+CREATE TABLE IF NOT EXISTS catalog_start_requests (
+    request_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    model_id              TEXT NOT NULL REFERENCES catalog_models(model_id),
+    revision_id           DATE NOT NULL,
+    org_id                TEXT NOT NULL CHECK (org_id <> ''),
+    user_id               TEXT NOT NULL DEFAULT '' CHECK (length(user_id) <= 200),
+    purpose               TEXT NOT NULL CHECK (purpose IN ('api','playground')),
+    requested_at          TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    estimated_cost_micros BIGINT NOT NULL CHECK (estimated_cost_micros >= 0),
+    admitted              BOOLEAN NOT NULL,
+    refusal               TEXT NOT NULL DEFAULT '' CHECK (admitted = (refusal = '')),
+    FOREIGN KEY (model_id, revision_id) REFERENCES catalog_revisions(model_id, revision_id)
+);
+CREATE INDEX IF NOT EXISTS catalog_start_requests_recent ON catalog_start_requests (requested_at) WHERE admitted;
+CREATE INDEX IF NOT EXISTS catalog_start_requests_model ON catalog_start_requests (model_id, requested_at);

@@ -52,6 +52,7 @@ type CatalogResolution struct {
 	AdapterVersion     string
 	Capabilities       json.RawMessage
 	StartOnRequest     bool
+	TestMode           bool // a CPU fake: free, opened by test keys (Plan 39 §9a)
 }
 
 // sessionSpec is the part of an app spec resolution reads (ADR-151 §9.4).
@@ -82,12 +83,12 @@ func (s *Store) ResolveCatalogModel(ctx context.Context, ref modelapi.CatalogRef
 	var status string
 	var alias, modelClass, period *string
 	var withdraws *time.Time
-	var playgroundAllowed, playgroundOnly bool
+	var playgroundAllowed, playgroundOnly, testMode bool
 	err = s.pool.QueryRow(ctx, `
 SELECT status, to_char(alias_revision,'YYYY-MM-DD'), licence_class, playground_allowed, playground_only,
-       withdraws_at, start_on_request_period
+       withdraws_at, start_on_request_period, test_mode
 FROM catalog_models WHERE model_id=$1 AND legacy IS NULL`, ref.Model).Scan(
-		&status, &alias, &modelClass, &playgroundAllowed, &playgroundOnly, &withdraws, &period)
+		&status, &alias, &modelClass, &playgroundAllowed, &playgroundOnly, &withdraws, &period, &testMode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CatalogResolution{}, ErrNotFound
 	}
@@ -149,7 +150,8 @@ WHERE r.model_id=$1 AND r.revision_id=$2::date`, ref.Model, rev).Scan(
 	if err != nil {
 		return CatalogResolution{}, err
 	}
-	if price == nil && !playground {
+	// A test model is free; anything else unpriced is open to the playground only.
+	if price == nil && !playground && !testMode {
 		return CatalogResolution{}, ErrCatalogPlaygroundOnly
 	}
 	// A catalog app missing or outside the catalog org is a misconfiguration, never served.
@@ -160,7 +162,7 @@ WHERE r.model_id=$1 AND r.revision_id=$2::date`, ref.Model, rev).Scan(
 		ResolvedModel: ref.Model + "@" + rev, Revision: rev, OwnerOrg: owner, App: r.app, LicenceClass: class,
 		ServingTier: r.tier, MaxSessionSeconds: CatalogMaxSessionSeconds, IdleTimeoutSeconds: CatalogIdleTimeoutSeconds,
 		AdapterVersion: r.protocol, Capabilities: r.caps,
-		StartOnRequest: period != nil && *period == now.UTC().Format("2006-01"),
+		StartOnRequest: period != nil && *period == now.UTC().Format("2006-01"), TestMode: testMode,
 	}
 	var spec sessionSpec
 	if json.Unmarshal(r.spec, &spec) == nil && spec.Session.RealtimeAdapter != "" {

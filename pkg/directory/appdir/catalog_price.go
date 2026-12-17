@@ -61,15 +61,18 @@ func (s *Store) AddCatalogPrice(ctx context.Context, actor, model, rev string, i
 		}
 		var state, tier, gpuType, benchmarkSHA string
 		var gpus, sessions *int
-		var warm, isAlias bool
+		var warm, isAlias, testMode bool
 		// Model, then revision: the catalog's one lock order.
-		err = tx.QueryRow(ctx, `SELECT warm_pilot, alias_revision IS NOT DISTINCT FROM $2::date FROM catalog_models WHERE model_id=$1 FOR UPDATE`,
-			model, rev).Scan(&warm, &isAlias)
+		err = tx.QueryRow(ctx, `SELECT warm_pilot, alias_revision IS NOT DISTINCT FROM $2::date, test_mode FROM catalog_models WHERE model_id=$1 FOR UPDATE`,
+			model, rev).Scan(&warm, &isAlias, &testMode)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("add price: %w", err)
+		}
+		if testMode {
+			return catalogConflict("test model %s is free and never priced", model)
 		}
 		err = tx.QueryRow(ctx, `
 SELECT state, serving_tier, gpu_type, gpus_per_replica, sessions_per_replica, benchmark_sha256

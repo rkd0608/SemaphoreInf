@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -23,6 +24,8 @@ type CatalogModelInput struct {
 	PlaygroundAllowed bool   `json:"playground_allowed"`
 	PlaygroundReason  string `json:"playground_reason"`
 	WarmPilot         bool   `json:"warm_pilot"`
+	// TestMode marks a CPU fake (Plan 39 §9a): free, never priced, outside the loss cap.
+	TestMode bool `json:"test_mode"`
 }
 
 // CatalogEvidence points at a sema-bench report.json and carries what was derived from it.
@@ -34,22 +37,24 @@ type CatalogEvidence struct {
 
 // CatalogRevisionInput registers or replaces a candidate revision (ADR-152 §4.3).
 type CatalogRevisionInput struct {
-	Revision           string          `json:"revision"` // YYYY-MM-DD; default today (UTC)
-	ReleaseID          string          `json:"release_id"`
-	WeightsDigest      string          `json:"weights_digest"`
-	EngineName         string          `json:"engine_name"`
-	EngineVersion      string          `json:"engine_version"`
-	EngineImageDigest  string          `json:"engine_image_digest"`
-	ProtocolVersion    string          `json:"protocol_version"`
-	App                string          `json:"app"`
-	ServingTier        string          `json:"serving_tier"`
-	Capabilities       json.RawMessage `json:"capabilities"`
-	Conformance        CatalogEvidence `json:"conformance"`
-	ConformancePassed  bool            `json:"conformance_passed"`
-	Benchmark          CatalogEvidence `json:"benchmark"`
-	GPUType            string          `json:"gpu_type"`
-	GPUsPerReplica     *int            `json:"gpus_per_replica"`
-	SessionsPerReplica *int            `json:"sessions_per_replica"`
+	Revision           string            `json:"revision"` // YYYY-MM-DD; default today (UTC)
+	ReleaseID          string            `json:"release_id"`
+	WeightsDigest      string            `json:"weights_digest"`
+	EngineName         string            `json:"engine_name"`
+	EngineVersion      string            `json:"engine_version"`
+	EngineImageDigest  string            `json:"engine_image_digest"`
+	ProtocolVersion    string            `json:"protocol_version"`
+	App                string            `json:"app"`
+	ServingTier        string            `json:"serving_tier"`
+	Capabilities       json.RawMessage   `json:"capabilities"`
+	Conformance        CatalogEvidence   `json:"conformance"`
+	ConformancePassed  bool              `json:"conformance_passed"`
+	Benchmark          CatalogEvidence   `json:"benchmark"`
+	GPUType            string            `json:"gpu_type"`
+	GPUsPerReplica     *int              `json:"gpus_per_replica"`
+	SessionsPerReplica *int              `json:"sessions_per_replica"`
+	ControlSchema      json.RawMessage   `json:"control_schema"`
+	Samples            []modelapi.Sample `json:"samples"`
 }
 
 // CatalogRevision is one revision as the operator sees it.
@@ -103,14 +108,14 @@ func (s *Store) PutCatalogModel(ctx context.Context, actor, model string, in Cat
 		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO catalog_models (model_id, display_name, tagline, provider, category, status, playground_allowed,
-  playground_reason, warm_pilot)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+  playground_reason, warm_pilot, test_mode)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 ON CONFLICT (model_id) DO UPDATE SET display_name=EXCLUDED.display_name, tagline=EXCLUDED.tagline,
   provider=EXCLUDED.provider, category=EXCLUDED.category, status=EXCLUDED.status,
   playground_allowed=EXCLUDED.playground_allowed, playground_reason=EXCLUDED.playground_reason,
-  warm_pilot=EXCLUDED.warm_pilot, updated_at=clock_timestamp()`,
+  warm_pilot=EXCLUDED.warm_pilot, test_mode=EXCLUDED.test_mode, updated_at=clock_timestamp()`,
 			model, in.DisplayName, in.Tagline, in.Provider, in.Category, in.Status, in.PlaygroundAllowed,
-			strings.TrimSpace(in.PlaygroundReason), in.WarmPilot); err != nil {
+			strings.TrimSpace(in.PlaygroundReason), in.WarmPilot, in.TestMode); err != nil {
 			return fmt.Errorf("put model: %w", err)
 		}
 		return auditCatalog(ctx, tx, actor, "catalog.model.put", model, in)
@@ -138,8 +143,15 @@ func (s *Store) AddCatalogRevision(ctx context.Context, actor, model string, in 
 	if in.Benchmark.Data == nil {
 		in.Benchmark.Data = json.RawMessage(`{}`)
 	}
+	if len(in.ControlSchema) == 0 {
+		in.ControlSchema = json.RawMessage(`{}`)
+	}
+	samples, err := samplesJSON(in.Samples)
+	if err != nil {
+		return CatalogRevision{}, err
+	}
 	var out CatalogRevision
-	err := s.catalogTx(ctx, func(tx pgx.Tx) error {
+	err = s.catalogTx(ctx, func(tx pgx.Tx) error {
 		owner, err := catalogOwnerOrg(ctx, tx)
 		if err != nil {
 			return err
@@ -170,8 +182,8 @@ func (s *Store) AddCatalogRevision(ctx context.Context, actor, model string, in 
 INSERT INTO catalog_revisions (model_id, revision_id, release_id, weights_repo, weights_commit, weights_digest,
   engine_name, engine_version, engine_image_digest, protocol_version, app, serving_tier, licence_class, capabilities,
   conformance_path, conformance_sha256, conformance, conformance_passed, benchmark_path, benchmark_sha256, benchmark,
-  gpu_type, gpus_per_replica, sessions_per_replica, created_by)
-VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+  gpu_type, gpus_per_replica, sessions_per_replica, created_by, control_schema, samples)
+VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
 ON CONFLICT (model_id, revision_id) DO UPDATE SET release_id=EXCLUDED.release_id, weights_repo=EXCLUDED.weights_repo,
   weights_commit=EXCLUDED.weights_commit, weights_digest=EXCLUDED.weights_digest, engine_name=EXCLUDED.engine_name,
   engine_version=EXCLUDED.engine_version, engine_image_digest=EXCLUDED.engine_image_digest,
@@ -181,13 +193,14 @@ ON CONFLICT (model_id, revision_id) DO UPDATE SET release_id=EXCLUDED.release_id
   conformance=EXCLUDED.conformance, conformance_passed=EXCLUDED.conformance_passed,
   benchmark_path=EXCLUDED.benchmark_path, benchmark_sha256=EXCLUDED.benchmark_sha256, benchmark=EXCLUDED.benchmark,
   gpu_type=EXCLUDED.gpu_type, gpus_per_replica=EXCLUDED.gpus_per_replica,
-  sessions_per_replica=EXCLUDED.sessions_per_replica
+  sessions_per_replica=EXCLUDED.sessions_per_replica, control_schema=EXCLUDED.control_schema,
+  samples=EXCLUDED.samples
 WHERE catalog_revisions.state = 'candidate'`,
 			model, in.Revision, in.ReleaseID, repo, commit, in.WeightsDigest, in.EngineName, in.EngineVersion,
 			in.EngineImageDigest, in.ProtocolVersion, in.App, in.ServingTier, class, in.Capabilities,
 			in.Conformance.Path, in.Conformance.SHA256, in.Conformance.Data, in.ConformancePassed,
 			in.Benchmark.Path, in.Benchmark.SHA256, in.Benchmark.Data, in.GPUType, in.GPUsPerReplica,
-			in.SessionsPerReplica, actor)
+			in.SessionsPerReplica, actor, in.ControlSchema, samples)
 		if err != nil {
 			return fmt.Errorf("add revision: %w", err)
 		}
@@ -207,7 +220,7 @@ WHERE catalog_revisions.state = 'candidate'`,
 // lockedRevision is a revision read under the publish path's locks.
 type lockedRevision struct {
 	state, class, app, tier, conformanceSHA, releaseID string
-	passed, playgroundOnly                             bool
+	passed, playgroundOnly, testMode                   bool
 }
 
 // lockCatalogRevision locks, in order, the release (FOR UPDATE: publish writes it), the model
@@ -224,7 +237,7 @@ func lockCatalogRevision(ctx context.Context, tx pgx.Tx, model, rev string) (loc
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM catalog_releases WHERE release_id=$1 FOR UPDATE`, r.releaseID); err != nil {
 		return r, fmt.Errorf("lock revision: %w", err)
 	}
-	if err := tx.QueryRow(ctx, `SELECT playground_only FROM catalog_models WHERE model_id=$1 FOR UPDATE`, model).Scan(&r.playgroundOnly); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT playground_only, test_mode FROM catalog_models WHERE model_id=$1 FOR UPDATE`, model).Scan(&r.playgroundOnly, &r.testMode); err != nil {
 		return r, fmt.Errorf("lock revision: %w", err)
 	}
 	var releaseID string
@@ -308,7 +321,7 @@ FROM catalog_releases l WHERE l.release_id=$5`, model, rev, r.app, owner, r.rele
 			return catalogConflict("publishing needs a passing conformance report")
 		case !appOwned:
 			return catalogConflict("app %s must be deployed in the catalog org first", r.app)
-		case !priced && r.class == modelapi.LicenceCommercial && !r.playgroundOnly:
+		case !priced && r.class == modelapi.LicenceCommercial && !r.playgroundOnly && !r.testMode:
 			return catalogConflict("publishing an API model needs a price in effect, computed from this revision's benchmark; add one or keep it playground-only")
 		}
 		app, tier, releaseID := r.app, r.tier, r.releaseID
@@ -524,4 +537,61 @@ RETURNING r.model_id, to_char(r.revision_id,'YYYY-MM-DD')`)
 		return nil
 	})
 	return n, err
+}
+
+// maxCatalogSamples bounds a revision's recorded sample conversations.
+const maxCatalogSamples = 20
+
+// samplesJSON validates recorded samples: https URLs with a label, at most 20.
+func samplesJSON(samples []modelapi.Sample) ([]byte, error) {
+	if samples == nil {
+		samples = []modelapi.Sample{}
+	}
+	if len(samples) > maxCatalogSamples {
+		return nil, catalogInvalid("at most %d samples", maxCatalogSamples)
+	}
+	for _, sm := range samples {
+		u, err := url.Parse(sm.URL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || len(sm.URL) > 500 {
+			return nil, catalogInvalid("sample url %q must be an https URL", sm.URL)
+		}
+		if label := strings.TrimSpace(sm.Label); label == "" || len(label) > 100 || sm.DurationS < 0 {
+			return nil, catalogInvalid("sample %q needs a label of at most 100 characters", sm.URL)
+		}
+	}
+	b, err := json.Marshal(samples)
+	if err != nil {
+		return nil, fmt.Errorf("samples: %w", err)
+	}
+	return b, nil
+}
+
+// SetCatalogRevisionSamples replaces a revision's recorded sample conversations. Samples are
+// recorded during qualification (R6, R7), so they may change after publication.
+func (s *Store) SetCatalogRevisionSamples(ctx context.Context, actor, model, rev string, samples []modelapi.Sample) error {
+	if err := validCatalogModel(model); err != nil {
+		return err
+	}
+	if err := parseRevisionID(rev); err != nil {
+		return err
+	}
+	b, err := samplesJSON(samples)
+	if err != nil {
+		return err
+	}
+	return s.catalogTx(ctx, func(tx pgx.Tx) error {
+		// Model, then revision: the catalog's one lock order.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM catalog_models WHERE model_id=$1 FOR UPDATE`, model); err != nil {
+			return fmt.Errorf("set samples: %w", err)
+		}
+		tag, err := tx.Exec(ctx, `UPDATE catalog_revisions SET samples=$3 WHERE model_id=$1 AND revision_id=$2::date AND state <> 'retired'`,
+			model, rev, b)
+		if err != nil {
+			return fmt.Errorf("set samples: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrNotFound
+		}
+		return auditCatalog(ctx, tx, actor, "catalog.revision.samples", model+"@"+rev, map[string]any{"samples": len(samples)})
+	})
 }

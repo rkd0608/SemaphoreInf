@@ -118,6 +118,14 @@ func TestPgModelCatalogOperatorAndPublicRoutes(t *testing.T) {
 	must(http.StatusOK, "PUT", model, map[string]any{"display_name": "Qwen3-Omni", "category": "speech_to_speech", "tagline": "Omni", "status": "live"})
 	must(http.StatusBadRequest, "POST", model+"/revisions/2026-12-17/deprecate", map[string]any{"retires_at": time.Now().Add(time.Hour)})
 	must(http.StatusOK, "POST", "/v1/operator/catalog/loss-cap/sweep", nil)
+	must(http.StatusOK, "PUT", model+"/revisions/2026-12-17/samples", map[string]any{
+		"samples": []map[string]any{{"url": "https://cdn.example/omni/1.opus", "label": "Booking a table"}}})
+	must(http.StatusBadRequest, "PUT", model+"/revisions/2026-12-17/samples", map[string]any{
+		"samples": []map[string]any{{"url": "file:///etc/passwd", "label": "x"}}})
+	seeded := must(http.StatusOK, "POST", "/v1/operator/catalog/test-models/seed", nil)["data"].(map[string]any)
+	if fakes, _ := seeded["test_models"].([]any); len(fakes) != 3 || fakes[0].(map[string]any)["state"] != "pending" {
+		t.Fatalf("test models without apps: %v", seeded)
+	}
 
 	got, list := call("GET", "/v1/models", "", nil)
 	data, _ := list["data"].([]any)
@@ -129,7 +137,10 @@ func TestPgModelCatalogOperatorAndPublicRoutes(t *testing.T) {
 	}
 	omni := data[1].(map[string]any)
 	if omni["id"] != "qwen/qwen3-omni" || omni["serving_tier"] != "preview" || omni["license_class"] != "commercial" ||
-		omni["revision"] != "2026-12-17" || omni["endpoint"] != "/v1/realtime" || omni["start_on_request"] != false {
+		omni["revision"] != "2026-12-17" || omni["endpoint"] != "/v1/realtime" || omni["start_on_request"] != false ||
+		omni["replica_state"] != "cold" || omni["playground_allowed"] != false || omni["test_mode"] != false ||
+		omni["licence_badge"] != "Commercial" || !strings.HasPrefix(omni["status_line"].(string), "Preview · stock engine") ||
+		len(omni["samples"].([]any)) != 1 {
 		t.Fatalf("realtime entry: %v", omni)
 	}
 	got, detail := call("GET", "/v1/models/qwen/qwen3-omni@2026-12-17", "", nil)

@@ -29,6 +29,8 @@ type catalogStore interface {
 	WithdrawCatalogModel(ctx context.Context, actor, model string, at time.Time, reason string) error
 	AddCatalogPrice(ctx context.Context, actor, model, rev string, in appdir.CatalogPriceInput) (appdir.CatalogPrice, error)
 	SweepCatalogLossCap(ctx context.Context, revenue appdir.CatalogRevenueReader) (appdir.CatalogLossReport, error)
+	SetCatalogRevisionSamples(ctx context.Context, actor, model, rev string, samples []modelapi.Sample) error
+	SeedCatalogTestModels(ctx context.Context, actor string) ([]appdir.CatalogTestModelSeed, error)
 	CatalogPublicModels(ctx context.Context) ([]modelapi.RealtimeEntry, error)
 	CatalogPublicModel(ctx context.Context, ref modelapi.CatalogRef) (modelapi.RealtimeDetail, error)
 }
@@ -96,6 +98,8 @@ func (s *Server) catalogOperatorRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/operator/catalog/models/{owner}/{name}/withdraw", op(s.withdrawCatalogModel))
 	mux.Handle("POST /v1/operator/catalog/prices", op(s.addCatalogPrice))
 	mux.Handle("POST /v1/operator/catalog/loss-cap/sweep", op(s.sweepCatalogLossCap))
+	mux.Handle("PUT /v1/operator/catalog/models/{owner}/{name}/revisions/{date}/samples", op(s.putCatalogSamples))
+	mux.Handle("POST /v1/operator/catalog/test-models/seed", op(s.seedCatalogTestModels))
 }
 
 // catalogOperator checks the admin token before a catalog operator handler runs.
