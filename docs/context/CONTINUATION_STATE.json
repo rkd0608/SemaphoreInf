@@ -4,6 +4,7 @@
   "status": "2026-12-16 ET (Claude): prod runs release 5ed3684996c0 (main=5ed3684). CLI v0.1.3 published to get.semafore.app (latest). Releases today fixed: Nebius copy store failed the artifact quota probe because Nebius refuses If-None-Match with HTTP 412 code KeyAlreadyExists (probe now accepts any 412, 5ed3684; Expect: 100-continue on all store writes, b4827dc); migrations 0099/0100 were not rerunnable and broke every release after boot (fixed with IF NOT EXISTS plus a rerun lint test, 69bf8e3). Operator reconciled artifact storage for the user's org org_9fefc74a… on prod (inventory_ready=true, 17,545,924,794 bytes counted of 100 GiB, mostly the old Nebius vision copy). Next: the user reruns `sema-app deploy --no-build --timeout 2h` in ~/rq for reality-quest-vision; an operator may need to run artifact preparation via SSM with the user's approval. Earlier today: ADR-140 public workload egress, stock-image AWS CPU workers beside Nebius H100 (cap 8), DB restored from prod-db-final.",
   "blocker": "Egress rules (ADR-140) and AWS CPU workers are not yet verified on a hosted worker. Branch claude/debuggable-failures-1a61cd (import failure codes, request IDs, log lookup, alarms) awaits the user's word to merge; its Postgres-backed tests are unverified. Any other org that existed before migration 0098 stays write-fenced until an operator runs artifact-storage reconcile for it. R06 and Q01-Q08 remain open.",
   "next_steps": [
+    "2026-12-17 Plan 39 R0 (Claude side session, local only, uncommitted until reviewed): B1 metering FIXED locally - the http_stream route started usage at the first response byte, so a non-streaming app's compute was unbilled (630 ms request metered ~10 ms); usage now starts at dispatch to the replica, committed at first byte (gateway.AppDispatchAuthority, appcontrol/appdir ConnectedSince, started_at=GREATEST(admitted_at, now()-backdate)); reproducing tests in pkg/gateway/app_stream_metering_test.go and pkg/directory/appdir/stream_metering_test.go. Prod check needs approval. B3 MERGED in 3e36305 on the user's word: CATALOG_FEATURES (disk_type, cuda); pin_fleet applies the boot disk and derives a missing Nebius GPU CUDA fact from the pinned driver (fallback NEBIUS_DRIVER_CUDA_MAX); Python 424 passed, Go suites pass; not released. B4 FIXED locally: API host verifies weights by streaming hash (appartifact.VerifyObjects, no disk), appspec.MaxArtifactBytes 32->128 GiB, bootstrap cap 48->128 GiB, ADR-141 amended (proposed); open risk: 10-minute grant TTL and 20-minute unrenewed lease. B8 design in docs/plan/39-b8-dedicated-billing.md with 5 user questions. B7 Stripe test-mode checklist in docs/verification/2026-12-17-plan39-r0.md; user supplies sk_test/whsec in the process env. Pre-existing failures on HEAD, not from R0: cmd/sema-app TestGatewayStreamsHTTPAppOnCPU (round 2 gets 503).",
     "Vision deploy: user reruns deploy in ~/rq; watch for preparation: pending and run operator preparation only with the user's approval; then TTS, ASR and the game app.",
     "Verify ADR-140 egress on a hosted worker: metadata, VPC, host, peer and IPv6 refused; public HTTPS and an app-to-app call succeed.",
     "ADR-140 follow-ups: bandwidth cap and per-org egress accounting, abuse monitoring, re-verify firewall on health ticks, allowlist form of network.",
@@ -20,7 +21,8 @@
     "Use docs/verification/audit-release-gates-20261215.md to review the complete supported release/source/configuration delta and prepare the next prerequisite-ready qualification packet.",
     "Run applicable optional MinIO/Docker/compiled-worker checks on a suitable isolated environment; do not equate their skips with the passing local PG/TLS checks.",
     "Retain M0 admission/failover/gateway failures, real GPU/isolation/restart, Reality Quest/voice application, real-payment and independent-user gates until their exact acceptance executes with the required authorization.",
-    "CUDA/engine images (branch claude/engine-images-driver-917cd4, commits 2508419 and c65e822, not merged): after it is released, declare today's facts with fleet-image --image h100-r575 on stage and then prod; then, each with fresh approval: fetch the R595 artifacts, bake h100-r595 (1 H100, at most 2 h, $10 envelope), switch stage, run the GPU canary, then prod (ADR-148). Build the vllm@0.32-cu129 fix layer in a Semafore public repository and smoke-test the engines (ADR-149)."
+    "Plan 39 (open model releases as hosted realtime endpoints, adopted 2026-12-17; R0 started in a separate session): user decisions in its section 1. First work is local R0 prerequisites (metering 60x fix, merge ADR-149 engine catalog, weight cap over 48 GiB, Stripe test mode Q05) and R1 ADR-151/152. Paid qualification (R7) and prod launch (R8) each need fresh approval.",
+    "CUDA/engine images (branch claude/engine-images-driver-917cd4 merged in 3e36305, not released): after it is released, declare today's facts with fleet-image --image h100-r575 on stage and then prod; then, each with fresh approval: fetch the R595 artifacts, bake h100-r595 (1 H100, at most 2 h, $10 envelope), switch stage, run the GPU canary, then prod (ADR-148). Build the vllm@0.32-cu129 fix layer in a Semafore public repository and smoke-test the engines (ADR-149)."
   ],
   "constraints": [
     "User 2026-12-16: assume multi-GPU replicas (2-8 GPUs on one host) are the default for real customer workloads. As of 2026-12-16 the dedicated worker path is single-GPU only (prepared_worker.go gpuSlotLayout, worker_preflight.go); the Plan 35 shared-host path carries GPU sets but never ran on real multi-GPU hardware; no TP/NCCL engine has run through the platform; multi-node is Plan 31 M8 (not started). Plan 37 now treats a GPU set as its unit and G1 = multi-GPU warm host qualification.",
@@ -660,6 +662,26 @@
       "path": "docs/plan/38-multi-gpu-first-class.md",
       "claim": "Plan 38 multi-GPU first-class, adopted 2026-12-16, with audit, M1 to M4 status and M5 progress",
       "sha256": "a343b1dd7b9fe62013fafad3104eb7051abf5a24e75b108d2a85144348d2083c"
+    },
+    {
+      "path": "docs/plan/39-open-model-releases.md",
+      "claim": "Plan 39 open model releases: decisions, realtime API design, gaps checked in source, milestones R0-R9; adopted 2026-12-17, R0 in progress",
+      "sha256": "fb082effd5a60071b6bc12694100814c3de3bedb48180ef87d7f97acb6fa83e4"
+    },
+    {
+      "path": "docs/verification/2026-12-17-plan39-r0.md",
+      "claim": "Plan 39 R0 local results: B1 root cause and fix, B3 merge report, B4 summary, B7 Stripe test-mode checklist",
+      "sha256": "c82a2d276b18b6a97456c4b7930859e32458404bf4e9eb62a58e5a39a2821c49"
+    },
+    {
+      "path": "docs/plan/39-b8-dedicated-billing.md",
+      "claim": "Plan 39 B8 design: dedicated deployments charged per GPU-second into the 0096 credit ledger",
+      "sha256": "81c63a5a8d66b7d84c24e6727a05c60ad5af429ad8b51281c163661da4f872b6"
+    },
+    {
+      "path": "docs/adr/0141-api-prepares-weights.md",
+      "claim": "ADR-141 amendment 2026-12-17 (proposed): weights to 128 GiB, API host verifies by streaming hash",
+      "sha256": "a9f5aea744ca9bed39b1061662fe98a85b7cc8c7c8e70dc64ea0c5a66b43de7c"
     },
     {
       "path": "docs/adr/0148-r595-worker-image-and-cuda-routing.md",
