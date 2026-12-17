@@ -63,6 +63,9 @@ type Claims struct {
 	Preset        json.RawMessage `json:"preset"`
 	Locked        []string        `json:"locked"`
 	Billing       Billing         `json:"billing"`
+	// Simulate is a test grant's x_semafore.simulate, passed to the adapter unchanged (an
+	// outcome name or object, Plan 39 §9a). Only test sessions carry it.
+	Simulate json.RawMessage `json:"simulate,omitempty"`
 }
 
 // ErrClaimsTooLarge means the encoded claims exceed MaxClaimsHeaderBytes.
