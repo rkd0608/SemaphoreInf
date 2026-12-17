@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -62,9 +63,32 @@ func (a *OrgAppStatus) scanFields() []any {
 // setSessionPath fills the fields derived from the scanned row: the session path and the
 // summary of the serving spec.
 func (a *OrgAppStatus) setSessionPath() {
-	a.SessionPath = "/v1/apps/" + url.PathEscape(a.App) + "/sessions"
+	var spec struct {
+		Protocol string `json:"protocol"`
+		Path     string `json:"path"`
+	}
+	_ = json.Unmarshal(a.activeSpec, &spec)
+	a.SessionPath = SessionRoute(a.App, spec.Protocol, spec.Path)
 	a.Spec = summarizeSpec(a.activeSpec)
 	a.activeSpec = nil
+}
+
+// SessionRoute is the gateway route clients open a session of app at, which depends on the
+// app's protocol: a WebSocket upgrade, an HTTP request under the app's own path, or a WebRTC
+// offer. An unknown or missing protocol gives the WebSocket route.
+func SessionRoute(app, protocol, path string) string {
+	base := "/v1/apps/" + url.PathEscape(app)
+	switch protocol {
+	case "http_stream":
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+		return base + "/stream" + path
+	case "webrtc":
+		return base + "/webrtc-sessions"
+	default:
+		return base + "/sessions"
+	}
 }
 
 // summarizeSpec reads the serving settings people check on a status screen from the stored

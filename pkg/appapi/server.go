@@ -112,9 +112,14 @@ type AppView struct {
 }
 
 func view(r appdir.AppRecord) AppView {
+	var spec struct {
+		Protocol string `json:"protocol"`
+		Path     string `json:"path"`
+	}
+	_ = json.Unmarshal(r.Spec, &spec)
 	return AppView{
 		App: r.App, Version: r.Version, SpecSHA256: r.SpecSHA256, State: r.State, UpdatedAt: r.UpdatedAt,
-		SessionPath: "/v1/apps/" + r.App + "/sessions", PrivateRegistry: len(r.RegistryAuth) > 0, Spec: r.Spec,
+		SessionPath: appdir.SessionRoute(r.App, spec.Protocol, spec.Path), PrivateRegistry: len(r.RegistryAuth) > 0, Spec: r.Spec,
 	}
 }
 

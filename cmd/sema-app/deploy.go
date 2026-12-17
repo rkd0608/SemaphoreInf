@@ -23,6 +23,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 
 	"github.com/semaphoreinf/platform/cmd/sema-app/term"
+	"github.com/semaphoreinf/platform/pkg/appauth"
 	"github.com/semaphoreinf/platform/pkg/appregistry"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -506,9 +507,9 @@ func printDeployLive(view deployView, plan deployPlan, status deployedStatus) {
 		if gateway := strings.TrimRight(plan.gatewayOverride, "/"); gateway != "" {
 			endpoint = gateway + status.SessionPath
 		}
-		view.plain("  Sessions: %s", endpoint)
+		view.plain("  Endpoint: %s", endpoint)
 		view.line("")
-		view.line("  " + view.mode.Paint(term.ToneDim, "Sessions") + "  " + view.mode.Paint(term.ToneBlue, endpoint))
+		view.line("  " + view.mode.Paint(term.ToneDim, "Endpoint") + "  " + view.mode.Paint(term.ToneBlue, endpoint))
 	}
 	if plan.trace != nil {
 		view.line("  " + view.mode.Paint(term.ToneDim, "Total") + "     " + view.mode.Paint(term.ToneText, term.Duration(time.Since(plan.trace.began))))
@@ -617,6 +618,10 @@ func runDeploy(args []string, out io.Writer) error {
 	view.line(view.mode.Header("deploy", plan.name+" → "+plan.org))
 	plan.trace = trace
 	plan.gatewayOverride = os.Getenv("SEMA_GATEWAY_URL")
+	if plan.gatewayOverride == "" && appauth.HTTPSOrigin(base) {
+		// Hosted Semafore serves sessions on the API origin.
+		plan.gatewayOverride = base
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *remoteBuild {

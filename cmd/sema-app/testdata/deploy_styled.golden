@@ -7,7 +7,7 @@
     Replica starting: image_pull
   ✓ Live                  revision rev_2 · 1 slot ready T
 
-  Sessions  /v1/apps/my-app/sessions
+  Endpoint  /v1/apps/my-app/sessions
   Total T
 
   › sema-app connect            try it once

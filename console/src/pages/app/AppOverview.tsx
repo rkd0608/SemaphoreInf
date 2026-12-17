@@ -123,7 +123,7 @@ export function AppOverview() {
           <dl className="facts">
             <dt>Session endpoint</dt>
             <dd>
-              <Copy value={app.session_path} />
+              <Copy value={`${globalThis.location?.origin ?? ""}${app.session_path}`} />
             </dd>
             <dt>Active revision</dt>
             <dd>{app.active_revision_id ? <Copy value={app.active_revision_id} display={shortId(app.active_revision_id)} /> : "None"}</dd>
