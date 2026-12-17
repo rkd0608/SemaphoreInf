@@ -271,6 +271,9 @@ func (s *EngineSupervisor) launch(ctx context.Context) error {
 	}
 	cmd.Env = append(env, s.Launch.Env...)
 	cmd.Stdout, cmd.Stderr = s.Output, s.Output
+	// A descendant that left the group could hold the output pipe open; never let it delay
+	// the exit the supervisor waits for.
+	cmd.WaitDelay = time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("engine supervisor: start engine: %w", err)

@@ -29,11 +29,17 @@ const maxFollowLine = 16 << 10
 // ctx ends or the container stops. emit receives each line with the container ID as the process
 // incarnation; calls are never concurrent.
 func (r *AppReplica) FollowOutput(ctx context.Context, since time.Time, emit func(incarnation string, line OutputLine)) error {
-	if !r.mu.TryLock() {
+	secretBearing, docker := r.opts.LoadSecrets != nil, r.opts.Docker
+	var container string
+	if r.mu.TryLock() {
+		container = r.container
+		r.mu.Unlock()
+	} else if started := r.started.Load(); started != nil {
+		// A long start or recycle holds the replica; follow the container it already created.
+		container = *started
+	} else {
 		return errors.New("app replica: busy")
 	}
-	container, secretBearing, docker := r.container, r.opts.LoadSecrets != nil, r.opts.Docker
-	r.mu.Unlock()
 	if secretBearing {
 		return errors.New("app replica: output capture is disabled for local secret-bearing containers")
 	}
