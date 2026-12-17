@@ -6,6 +6,7 @@
     python3 infra/deploy/semafore_deploy.py boot    --env stage    # once per environment: first boot
     python3 infra/deploy/semafore_deploy.py release --env stage    # roll a release out, host by host
     python3 infra/deploy/semafore_deploy.py status  --env stage
+    python3 infra/deploy/semafore_deploy.py logs    --env prod --id req_...   # operator lookup
 
 A release is one Linux binary (API, console, gateway, controller and worker agent) plus the
 database migrations. `release` uploads it, publishes the worker agent so GPU workers download it
@@ -20,6 +21,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -676,7 +678,89 @@ def cmd_down(args) -> None:
     log(f"{args.env} is down; rebuild with `infra --env {args.env}` then `boot --env {args.env}`")
 
 
-def main() -> None:
+# -- operator log lookup -----------------------------------------------------------------------
+
+# Roles whose journals reach CloudWatch (infra/terraform/staging/observability.tf). Worker hosts,
+# the relay and analytics do not ship logs; see docs/operations/failure-lookup.md.
+LOGGED_ROLES = ("api", "controller", "gateway")
+# IDs a customer can paste: an API request ID (X-Request-ID) or a durable job ID (imp_, bld_, ...).
+LOOKUP_ID = re.compile(r"^(req_[A-Z2-7]{26}|[a-z]{2,5}_[0-9a-f]{64})$")
+LOOKUP_PAGE_LIMIT = 50
+SINCE = re.compile(r"^([1-9][0-9]{0,3})([mhd])$")
+
+
+def lookup_filter_pattern(identifier: str) -> str:
+    """A CloudWatch term matching the ID anywhere in an event. Only known ID shapes are accepted,
+    so the argument cannot widen the filter (quotes, wildcards, ?/- operators)."""
+    if not LOOKUP_ID.match(identifier):
+        raise SystemExit("--id must be a request ID (req_...) or a job ID such as imp_<64 hex>")
+    return f'"{identifier}"'
+
+
+def service_log_group(env_name: str, role: str) -> str:
+    return f"/semaphore/staging/{env_name}/{role}"
+
+
+def since_ms(since: str, now: datetime | None = None) -> int:
+    match = SINCE.match(since)
+    if not match:
+        raise SystemExit("--since must look like 30m, 6h or 7d")
+    unit = {"m": "minutes", "h": "hours", "d": "days"}[match.group(2)]
+    start = (now or datetime.now(UTC)) - timedelta(**{unit: int(match.group(1))})
+    return int(start.timestamp() * 1000)
+
+
+def find_log_lines(aws_call, env_name: str, identifier: str, *, start_ms: int,
+                   roles=LOGGED_ROLES) -> tuple[list[dict], list[str]]:
+    """Events mentioning the ID in each role's log group, oldest first, and the roles whose log
+    group does not exist. Any other AWS error (credentials, throttling) is raised, not hidden."""
+    pattern = lookup_filter_pattern(identifier)
+    lines: list[dict] = []
+    missing: list[str] = []
+    for role in roles:
+        token = None
+        for _ in range(LOOKUP_PAGE_LIMIT):
+            args = ["logs", "filter-log-events", "--no-paginate", "--log-group-name", service_log_group(env_name, role),
+                    "--filter-pattern", pattern, "--start-time", str(start_ms), "--limit", "1000"]
+            if token:
+                args += ["--next-token", token]
+            try:
+                page = json.loads(aws_call(*args, timeout=120) or "{}")
+            except RuntimeError as error:
+                if "ResourceNotFoundException" in str(error):
+                    missing.append(role)
+                    break
+                raise
+            lines += [{"timestamp": event["timestamp"], "role": role, "stream": event.get("logStreamName", ""),
+                       "message": event.get("message", "")} for event in page.get("events", [])]
+            token = page.get("nextToken")
+            if not token:
+                break
+        else:
+            log(f"{role}: stopped after {LOOKUP_PAGE_LIMIT} pages; narrow --since")
+    return sorted(lines, key=lambda line: (line["timestamp"], line["role"])), missing
+
+
+def format_log_line(line: dict) -> str:
+    at = datetime.fromtimestamp(line["timestamp"] / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    return f"{at} {line['role']} {line['stream']} {line['message'].rstrip()}"
+
+
+def cmd_logs(args) -> None:
+    """Print the API, controller and gateway log lines that mention a request or job ID."""
+    roles = tuple(role for role in args.roles.split(",") if role)
+    if not roles or set(roles) - set(LOGGED_ROLES):
+        raise SystemExit(f"--roles must name some of {','.join(LOGGED_ROLES)}")
+    lines, missing = find_log_lines(aws, args.env, args.id, start_ms=since_ms(args.since), roles=roles)
+    for line in lines:
+        print(json.dumps(line) if args.json else format_log_line(line))
+    for role in missing:
+        log(f"{role}: no log group {service_log_group(args.env, role)}")
+    if not lines:
+        log(f"no log lines mention {args.id} in the last {args.since} (try a longer --since)")
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("state").set_defaults(func=cmd_state)
@@ -700,7 +784,18 @@ def main() -> None:
     p = sub.add_parser("status")
     p.add_argument("--env", choices=ENVS, required=True)
     p.set_defaults(func=cmd_status)
-    args = parser.parse_args()
+    p = sub.add_parser("logs", help="find platform log lines for a request or job ID (read-only)")
+    p.add_argument("--env", choices=ENVS, required=True)
+    p.add_argument("--id", required=True, help="request ID (req_...) or job ID (imp_...) a customer reported")
+    p.add_argument("--since", default="24h", help="how far back to search: 30m, 6h, 7d (logs keep 30 days)")
+    p.add_argument("--roles", default=",".join(LOGGED_ROLES), help="comma-separated subset of api,controller,gateway")
+    p.add_argument("--json", action="store_true", help="one JSON object per line")
+    p.set_defaults(func=cmd_logs)
+    return parser
+
+
+def main() -> None:
+    args = build_parser().parse_args()
     args.func(args)
 
 

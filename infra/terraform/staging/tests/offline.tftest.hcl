@@ -18,6 +18,9 @@ mock_provider "aws" {
       certificate_arn = "arn:aws:acm:us-east-1:012345678901:certificate/00000000-0000-0000-0000-000000000001"
     }
   }
+  mock_resource "aws_sns_topic" {
+    defaults = { arn = "arn:aws:sns:us-east-1:012345678901:stage-service-log-alarms" }
+  }
   mock_resource "aws_eip" {
     defaults = { public_ip = "203.0.113.25" }
   }
@@ -311,5 +314,45 @@ run "console_host_shares_the_public_balancer" {
   assert {
     condition     = output.control_settings.console_origin == "https://console.staging.example.com" && output.control_settings.api_origin == "https://api.staging.example.com"
     error_message = "control settings must name both origins"
+  }
+}
+
+run "service_logs_alarm_on_warn_and_error_rates" {
+  command = apply
+  variables {
+    central_service_logs = true
+    alarm_email          = "oncall@example.test"
+  }
+  assert {
+    condition     = toset(keys(aws_cloudwatch_log_metric_filter.service_level)) == toset(["api-error", "api-warn", "controller-error", "controller-warn", "gateway-error", "gateway-warn"])
+    error_message = "Every logged role needs a WARN and an ERROR line metric."
+  }
+  assert {
+    condition = alltrue([for key, f in aws_cloudwatch_log_metric_filter.service_level :
+      f.log_group_name == aws_cloudwatch_log_group.service[split("-", key)[0]].name &&
+    f.pattern == (endswith(key, "-error") ? "{ $.level = \"ERROR\" }" : "{ $.level = \"WARN\" }")])
+    error_message = "Each filter must read its own role's log group and match the slog level field."
+  }
+  assert {
+    condition = alltrue([for key, a in aws_cloudwatch_metric_alarm.service_level :
+      a.metric_name == aws_cloudwatch_log_metric_filter.service_level[key].metric_transformation[0].name &&
+      a.treat_missing_data == "notBreaching" && a.alarm_actions == toset([aws_sns_topic.service_log_alarms[0].arn]) &&
+    a.threshold == (endswith(key, "-error") ? 5 : 50)])
+    error_message = "Alarms must watch their own metric, stay quiet without data and notify the topic."
+  }
+  assert {
+    condition     = length(aws_sns_topic_subscription.service_log_alarm_email) == 1 && aws_sns_topic_subscription.service_log_alarm_email[0].endpoint == "oncall@example.test"
+    error_message = "A configured alarm address is subscribed to the topic."
+  }
+}
+
+run "no_service_log_alarms_without_central_logs" {
+  command = plan
+  variables {
+    central_service_logs = false
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.service_level) == 0 && length(aws_sns_topic.service_log_alarms) == 0
+    error_message = "Alarms exist only where service logs reach CloudWatch."
   }
 }

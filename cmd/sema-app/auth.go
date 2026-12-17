@@ -348,7 +348,7 @@ func authRequest(ctx context.Context, client *http.Client, method, endpoint, tok
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		reason, code := apiErrorDetail(resp.Body)
-		return cliHTTPError{api: "hosted authentication API", status: resp.StatusCode, reason: reason, code: code}
+		return cliHTTPError{api: "hosted authentication API", status: resp.StatusCode, reason: reason, code: code, requestID: responseRequestID(resp)}
 	}
 	if data != nil {
 		envelope := struct {

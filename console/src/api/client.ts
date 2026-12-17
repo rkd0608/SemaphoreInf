@@ -42,15 +42,21 @@ export class ApiError extends Error {
   readonly kind: ErrorKind;
   readonly status: number;
   readonly requestId: string | undefined;
+  /** The API's machine error code; docs.semafore.app/errors#<code> explains it. */
+  readonly code: string | undefined;
 
-  constructor(kind: ErrorKind, status: number, message?: string, requestId?: string) {
+  constructor(kind: ErrorKind, status: number, message?: string, requestId?: string, code?: string) {
     super(message && message !== "" ? message : FALLBACK[kind]);
     this.name = "ApiError";
     this.kind = kind;
     this.status = status;
     this.requestId = requestId;
+    this.code = code;
   }
 }
+
+/** The API's code shape; anything else is dropped so a response cannot inject a link. */
+const API_ERROR_CODE = /^[a-z][a-z_]{0,62}[a-z]$/;
 
 export interface SendOptions {
   readonly body?: unknown;
@@ -84,6 +90,7 @@ interface Envelope {
   ok?: unknown;
   data?: unknown;
   error?: unknown;
+  code?: unknown;
 }
 
 async function readEnvelope(response: Response): Promise<Envelope | null> {
@@ -109,9 +116,10 @@ export function createClient(transport: Transport = (url, init) => fetch(url, in
     }
   }
 
-  function failure(response: Response, message?: string): ApiError {
+  function failure(response: Response, message?: string, code?: unknown): ApiError {
     const kind = KIND_BY_STATUS[response.status] ?? "server";
-    return new ApiError(kind, response.status, message, response.headers.get("X-Request-ID") ?? undefined);
+    const known = typeof code === "string" && API_ERROR_CODE.test(code) ? code : undefined;
+    return new ApiError(kind, response.status, message, response.headers.get("X-Request-ID") ?? undefined, known);
   }
 
   async function request<S extends z.ZodType>(path: string, init: RequestInit, schema: S): Promise<z.output<S>> {
@@ -119,7 +127,7 @@ export function createClient(transport: Transport = (url, init) => fetch(url, in
     const envelope = await readEnvelope(response);
     if (!response.ok || envelope === null || envelope.ok !== true) {
       if (response.ok) throw new ApiError("invalid_response", response.status);
-      throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined);
+      throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined, envelope?.code);
     }
     const parsed = schema.safeParse(envelope.data);
     if (!parsed.success) {
@@ -151,7 +159,7 @@ export function createClient(transport: Transport = (url, init) => fetch(url, in
       const response = await call(path, { method: "GET", headers, signal });
       if (!response.ok) {
         const envelope = await readEnvelope(response);
-        throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined);
+        throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined, envelope?.code);
       }
       if (!(response.headers.get("Content-Type") ?? "").startsWith("text/event-stream") || response.body === null) {
         throw new ApiError("invalid_response", response.status);
@@ -174,7 +182,7 @@ export function createClient(transport: Transport = (url, init) => fetch(url, in
       const response = await call(path, { method: "POST", headers, body: JSON.stringify(body), signal });
       if (!response.ok) {
         const envelope = await readEnvelope(response);
-        throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined);
+        throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined, envelope?.code);
       }
       if (response.body === null) throw new ApiError("invalid_response", response.status);
       return response;
@@ -183,7 +191,7 @@ export function createClient(transport: Transport = (url, init) => fetch(url, in
       const response = await call(path, { method: "GET" });
       if (!response.ok) {
         const envelope = await readEnvelope(response);
-        throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined);
+        throw failure(response, typeof envelope?.error === "string" ? envelope.error : undefined, envelope?.code);
       }
       return response.blob();
     },

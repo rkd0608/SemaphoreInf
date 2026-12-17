@@ -63,6 +63,8 @@ type cliHTTPError struct {
 	reason string
 	// code is the API's machine error code (for example stage_required), when it sent one.
 	code string
+	// requestID is the API's X-Request-ID; operators find the request's log lines by it.
+	requestID string
 }
 
 func (e cliHTTPError) Error() string {

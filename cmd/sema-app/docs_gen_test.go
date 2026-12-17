@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/semaphoreinf/platform/pkg/appapi"
+	"github.com/semaphoreinf/platform/pkg/appartifact"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -37,8 +38,9 @@ func TestDocsReferenceInSync(t *testing.T) {
 		"cli.json":     cliReference(t),
 		"appspec.json": appSpecReference(t),
 		"errors.json": map[string]any{
-			"api":        apiErrorReference(),
-			"exit_codes": cliExitCodeTable,
+			"api":             apiErrorReference(),
+			"import_failures": importFailureReference(),
+			"exit_codes":      cliExitCodeTable,
 		},
 	}
 	for name, value := range files {
@@ -344,6 +346,36 @@ func apiErrorReference() []apiErrorDoc {
 		docs = append(docs, apiErrorDoc{ErrorCode: c, Anchor: strings.TrimPrefix(c.Docs(), "errors#")})
 	}
 	return docs
+}
+
+type importFailureDoc struct {
+	appartifact.ImportFailure
+	Anchor string `json:"anchor"`
+}
+
+func importFailureReference() []importFailureDoc {
+	docs := make([]importFailureDoc, 0, len(appartifact.ImportFailures))
+	for _, f := range appartifact.ImportFailures {
+		docs = append(docs, importFailureDoc{ImportFailure: f, Anchor: strings.TrimPrefix(f.Docs(), "errors#")})
+	}
+	return docs
+}
+
+// Import failure codes share the error page with API codes, so their anchors must not collide,
+// and the CLI's link must land on the entry the page renders.
+func TestImportFailureDocsAnchorsAreDistinct(t *testing.T) {
+	api := map[string]bool{}
+	for _, c := range appapi.ErrorCodes {
+		api[c.Code] = true
+	}
+	for _, f := range appartifact.ImportFailures {
+		if api[f.Code] {
+			t.Errorf("%s is both an API error code and an import failure code", f.Code)
+		}
+		if got, want := errorDocsURL(f.Code), docsOrigin+"/"+f.Docs(); got != want || !apiErrorCode.MatchString(f.Code) {
+			t.Errorf("%s: CLI links %s, docs slug is %s", f.Code, got, want)
+		}
+	}
 }
 
 // The exit-code table must say what cliExitCode does.

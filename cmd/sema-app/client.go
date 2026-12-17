@@ -348,7 +348,7 @@ func requestCLIAPI(ctx context.Context, client *http.Client, method, endpoint, t
 		recordOrgAPIFailure("response", "http", method, resp)
 		reason, code := apiErrorDetail(resp.Body)
 		return nil, cliHTTPError{
-			api: "organization API", status: resp.StatusCode, reason: reason, code: code,
+			api: "organization API", status: resp.StatusCode, reason: reason, code: code, requestID: responseRequestID(resp),
 			retryable: resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") != "",
 		}
 	}

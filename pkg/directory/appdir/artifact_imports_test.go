@@ -62,7 +62,7 @@ func TestPgArtifactImportDurableLeaseAndCancellation(t *testing.T) {
 	if err != nil || second.Attempt != 2 || second.Lease == first.Lease {
 		t.Fatalf("retry %+v %v", second, err)
 	}
-	if err := s.FinishArtifactImport(ctx, job.ID, first.Lease, appartifact.PrepareReport{}, true); !errors.Is(err, ErrStateConflict) {
+	if err := s.FinishArtifactImport(ctx, job.ID, first.Lease, appartifact.PrepareReport{}, ""); !errors.Is(err, ErrStateConflict) {
 		t.Fatal("stale worker completed", err)
 	}
 	if err := s.RenewArtifactImport(ctx, job.ID, first.Lease); !errors.Is(err, ErrStateConflict) {
@@ -75,7 +75,7 @@ func TestPgArtifactImportDurableLeaseAndCancellation(t *testing.T) {
 	if err := s.RenewArtifactImport(ctx, job.ID, second.Lease); !errors.Is(err, ErrStateConflict) {
 		t.Fatal("cancel didn't fence renewal", err)
 	}
-	if err := s.FinishArtifactImport(ctx, job.ID, second.Lease, appartifact.PrepareReport{}, true); err != nil {
+	if err := s.FinishArtifactImport(ctx, job.ID, second.Lease, appartifact.PrepareReport{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	status, err := s.OrgArtifactImport(ctx, owner, org, "echo", job.ID, false)
@@ -94,7 +94,7 @@ func TestPgArtifactImportDurableLeaseAndCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishArtifactImport(ctx, work.ID, work.Lease, appartifact.PrepareReport{DownloadedBytes: 4}, true); err != nil {
+	if err := s.FinishArtifactImport(ctx, work.ID, work.Lease, appartifact.PrepareReport{DownloadedBytes: 4}, ""); err != nil {
 		t.Fatal(err)
 	}
 	status, err = s.OrgArtifactImport(ctx, owner, org, "echo", next.ID, false)
@@ -193,7 +193,7 @@ func TestPgArtifactImportCreationAndNameReuseFence(t *testing.T) {
 	if _, err := s.DeployOrgApp(ctx, owner, org, "echo", raw, digest, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishArtifactImport(ctx, work.ID, work.Lease, appartifact.PrepareReport{}, true); err != nil {
+	if err := s.FinishArtifactImport(ctx, work.ID, work.Lease, appartifact.PrepareReport{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.OrgArtifactImport(ctx, owner, org, "echo", before.ID, false); !errors.Is(err, ErrNotFound) {
@@ -230,7 +230,7 @@ func TestPgArtifactImportCreationAndNameReuseFence(t *testing.T) {
 	if err != nil || retiredWork.ID != retired.ID {
 		t.Fatalf("retired claim %+v %v", retiredWork, err)
 	}
-	if err := s.FinishArtifactImport(ctx, retiredWork.ID, retiredWork.Lease, appartifact.PrepareReport{DownloadedBytes: 4}, true); err != nil {
+	if err := s.FinishArtifactImport(ctx, retiredWork.ID, retiredWork.Lease, appartifact.PrepareReport{DownloadedBytes: 4}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if status, err := s.OrgArtifactImport(ctx, owner, org, "echo", retired.ID, false); err != nil || status.State != "succeeded" {
@@ -239,7 +239,7 @@ func TestPgArtifactImportCreationAndNameReuseFence(t *testing.T) {
 	if _, err := s.DeployOrgApp(ctx, owner, org, "echo", raw, digest, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishArtifactImport(ctx, work.ID, work.Lease, appartifact.PrepareReport{}, true); err != nil {
+	if err := s.FinishArtifactImport(ctx, work.ID, work.Lease, appartifact.PrepareReport{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	var state, code string
@@ -300,7 +300,7 @@ func TestPgArtifactImportRetentionExpiresOnlyUnleasedWorkAndPrunesHistory(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishArtifactImport(ctx, work.ID, work.Lease, appartifact.PrepareReport{}, true); err != nil {
+	if err := s.FinishArtifactImport(ctx, work.ID, work.Lease, appartifact.PrepareReport{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE app_artifact_imports SET updated_at=clock_timestamp()-interval '8 days' WHERE job_id=$1`, completed.ID); err != nil {
@@ -364,5 +364,49 @@ func TestPgArtifactImportRetentionExpiresOnlyUnleasedWorkAndPrunesHistory(t *tes
 	}
 	if _, err := s.PruneArtifactImportHistory(ctx, time.Hour, 100); !errors.Is(err, ErrInvalid) {
 		t.Fatal("unsafe TTL accepted", err)
+	}
+}
+
+// A failed job's status explains itself with a catalog message and docs slug, never raw errors.
+func TestDescribeImportFailure(t *testing.T) {
+	ok := describeImportFailure(ArtifactImport{State: "succeeded"})
+	if ok.FailureMessage != "" || ok.FailureDocs != "" {
+		t.Fatalf("success described: %+v", ok)
+	}
+	quota := describeImportFailure(ArtifactImport{State: "failed", FailureCode: appartifact.ImportStorageQuota})
+	if !strings.Contains(quota.FailureMessage, "quota") || quota.FailureDocs != "errors#storage_quota_exceeded" {
+		t.Fatalf("quota: %+v", quota)
+	}
+	legacy := describeImportFailure(ArtifactImport{State: "failed", FailureCode: "retired_code"})
+	if legacy.FailureCode != "retired_code" || legacy.FailureDocs != "errors#import_failed" || legacy.FailureMessage == "" {
+		t.Fatalf("unknown stored code: %+v", legacy)
+	}
+	if importFailureCode("anything: s3 bucket secret") != appartifact.ImportFailed || importFailureCode(appartifact.ImportChecksumMismatch) != appartifact.ImportChecksumMismatch {
+		t.Fatal("unlisted code stored")
+	}
+}
+
+func TestPgArtifactImportRecordsSpecificFailure(t *testing.T) {
+	s, owner, org := newImportTestStore(t)
+	ctx := t.Context()
+	for _, tc := range []struct{ failure, want string }{
+		{appartifact.ImportStorageInventory, appartifact.ImportStorageInventory},
+		{"not a documented code", appartifact.ImportFailed},
+	} {
+		job, err := s.CreateArtifactImport(ctx, owner, org, "echo", importRequest("rev-"+tc.want))
+		if err != nil {
+			t.Fatal(err)
+		}
+		work, err := s.ClaimArtifactImport(ctx)
+		if err != nil || work.ID != job.ID {
+			t.Fatalf("claim %+v %v", work, err)
+		}
+		if err := s.FinishArtifactImport(ctx, work.ID, work.Lease, appartifact.PrepareReport{DownloadedBytes: 2}, tc.failure); err != nil {
+			t.Fatal(err)
+		}
+		status, err := s.OrgArtifactImport(ctx, owner, org, "echo", job.ID, false)
+		if err != nil || status.State != "failed" || status.FailureCode != tc.want || status.FailureDocs != "errors#"+tc.want || status.FailureMessage == "" || status.DownloadedBytes != 2 {
+			t.Fatalf("status %+v %v", status, err)
+		}
 	}
 }

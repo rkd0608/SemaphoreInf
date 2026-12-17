@@ -44,15 +44,15 @@ func NewPublicImporter(hosts []string, timeout time.Duration) (*PublicImporter, 
 	tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil || port != "443" || !p.hosts[host] {
-			return nil, ErrPublicImport
+			return nil, ErrImportSourceRefused
 		}
 		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		if err != nil || len(ips) == 0 {
-			return nil, ErrPublicImport
+			return nil, ErrImportSourceUnreachable
 		}
 		for _, ip := range ips {
 			if !publicImportIP(ip) {
-				return nil, ErrPublicImport
+				return nil, ErrImportSourceRefused
 			}
 		}
 		d := net.Dialer{Timeout: 10 * time.Second}
@@ -63,11 +63,11 @@ func NewPublicImporter(hosts []string, timeout time.Duration) (*PublicImporter, 
 				return c, nil
 			}
 		}
-		return nil, ErrPublicImport
+		return nil, ErrImportSourceUnreachable
 	}
 	p.client = &http.Client{Transport: tr, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 5 || !p.validURL(r.URL) {
-			return ErrPublicImport
+			return ErrImportSourceRefused
 		}
 		return nil
 	}}
@@ -153,11 +153,18 @@ func (p *PublicImporter) fetch(ctx context.Context, payload string, f appspec.Ar
 	req.Header.Set("Accept-Encoding", "identity")
 	res, err := p.client.Do(req)
 	if err != nil {
-		return ErrPublicImport
+		return transportFailure(ctx, err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Encoding") != "" && res.Header.Get("Content-Encoding") != "identity" || res.ContentLength >= 0 && res.ContentLength != f.Size {
-		return ErrPublicImport
+	switch {
+	case res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone:
+		return ErrImportSourceNotFound
+	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
+		return ErrImportSourceUnauthorized
+	case res.StatusCode != http.StatusOK || res.Header.Get("Content-Encoding") != "" && res.Header.Get("Content-Encoding") != "identity":
+		return ErrImportSourceError
+	case res.ContentLength >= 0 && res.ContentLength != f.Size:
+		return ErrImportChecksum
 	}
 	name := filepath.Join(payload, filepath.FromSlash(f.Path))
 	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
@@ -170,8 +177,15 @@ func (p *PublicImporter) fetch(ctx context.Context, payload string, f appspec.Ar
 	h := sha256.New()
 	n, copyErr := io.Copy(io.MultiWriter(out, h), io.LimitReader(res.Body, f.Size+1))
 	closeErr := out.Close()
-	if copyErr != nil || closeErr != nil || n != f.Size || "sha256:"+fmt.Sprintf("%x", h.Sum(nil)) != f.SHA256 || ctx.Err() != nil {
+	switch {
+	case copyErr != nil:
+		return transportFailure(ctx, copyErr)
+	case ctx.Err() != nil:
+		return transportFailure(ctx, ctx.Err())
+	case closeErr != nil:
 		return ErrPublicImport
+	case n != f.Size || "sha256:"+fmt.Sprintf("%x", h.Sum(nil)) != f.SHA256:
+		return ErrImportChecksum
 	}
 	return os.Chmod(name, 0o444)
 }

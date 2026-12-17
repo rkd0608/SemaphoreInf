@@ -44,17 +44,22 @@ func (r ArtifactImportRequest) Validate() error {
 }
 
 type ArtifactImport struct {
-	ID              string    `json:"id"`
-	Organization    string    `json:"organization"`
-	App             string    `json:"app"`
-	State           string    `json:"state"`
-	ArtifactID      string    `json:"artifact_id,omitempty"`
-	Attempt         int       `json:"attempt"`
-	DownloadedBytes int64     `json:"downloaded_bytes"`
-	ReusedBytes     int64     `json:"reused_bytes"`
-	FailureCode     string    `json:"failure_code,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ID              string `json:"id"`
+	Organization    string `json:"organization"`
+	App             string `json:"app"`
+	State           string `json:"state"`
+	ArtifactID      string `json:"artifact_id,omitempty"`
+	Attempt         int    `json:"attempt"`
+	DownloadedBytes int64  `json:"downloaded_bytes"`
+	ReusedBytes     int64  `json:"reused_bytes"`
+	FailureCode     string `json:"failure_code,omitempty"`
+	// FailureMessage says what went wrong and what to do, for customers; it is chosen by
+	// FailureCode from a fixed catalog and never carries source URLs or storage names.
+	FailureMessage string `json:"failure_message,omitempty"`
+	// FailureDocs is the code's slug on docs.semafore.app, like the API error envelope's docs.
+	FailureDocs string    `json:"failure_docs,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 	// Internal preparation data and credentials never enter status responses.
 	Request ArtifactImportRequest `json:"-"`
 	Lease   string                `json:"-"`
@@ -68,7 +73,32 @@ func scanArtifactImport(row pgx.Row) (ArtifactImport, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}
-	return j, err
+	return describeImportFailure(j), err
+}
+
+// describeImportFailure fills the customer explanation for a failed job's code.
+func describeImportFailure(j ArtifactImport) ArtifactImport {
+	if j.FailureCode == "" {
+		return j
+	}
+	failure, ok := appartifact.LookupImportFailure(j.FailureCode)
+	if !ok {
+		failure, _ = appartifact.LookupImportFailure(appartifact.ImportFailed)
+	}
+	j.FailureMessage = failure.Meaning
+	if failure.Fix != "" {
+		j.FailureMessage += " " + failure.Fix
+	}
+	j.FailureDocs = failure.Docs()
+	return j
+}
+
+// importFailureCode stores only documented codes; anything else is import_failed.
+func importFailureCode(code string) string {
+	if _, ok := appartifact.LookupImportFailure(code); ok {
+		return code
+	}
+	return appartifact.ImportFailed
 }
 
 // importAppIdentity is called under the organization's lock. An unused name is a
@@ -250,10 +280,10 @@ func (s *Store) claimArtifactImport(ctx context.Context, id, org string) (Artifa
 		terminal = "cancelled"
 	case archived || scopeErr != nil || current != identity:
 		terminal = "failed"
-		code = "scope_changed"
+		code = appartifact.ImportScopeChanged
 	case expired || attempt >= 5:
 		terminal = "failed"
-		code = "import_expired"
+		code = appartifact.ImportExpired
 	}
 	if terminal != "" {
 		if _, err := tx.Exec(ctx, `UPDATE app_artifact_imports SET state=$2,failure_code=$3,request=NULL,lease_hash=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE job_id=$1`, id, terminal, code); err != nil {
@@ -282,7 +312,10 @@ func (s *Store) RenewArtifactImport(ctx context.Context, id, lease string) error
 	}
 	return err
 }
-func (s *Store) FinishArtifactImport(ctx context.Context, id, lease string, report appartifact.PrepareReport, success bool) error {
+
+// FinishArtifactImport records a leased job's outcome. failure is the job's code from
+// appartifact.ClassifyImportFailure; empty means the bundle was published.
+func (s *Store) FinishArtifactImport(ctx context.Context, id, lease string, report appartifact.PrepareReport, failure string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -314,12 +347,12 @@ func (s *Store) FinishArtifactImport(ctx context.Context, id, lease string, repo
 		state = "cancelled"
 	case archived || scopeErr != nil || current != identity:
 		state = "failed"
-		code = "scope_changed"
-	case success:
+		code = appartifact.ImportScopeChanged
+	case failure == "":
 		state = "succeeded"
 	default:
 		state = "failed"
-		code = "import_failed"
+		code = importFailureCode(failure)
 	}
 	_, err = tx.Exec(ctx, `UPDATE app_artifact_imports SET state=$2,failure_code=$3,request=NULL,lease_hash=NULL,lease_until=NULL,downloaded_bytes=$4,reused_bytes=$5,updated_at=clock_timestamp() WHERE job_id=$1`, id, state, code, report.DownloadedBytes, report.ReusedBytes)
 	if err != nil {

@@ -224,7 +224,7 @@ func (api artifactClient) startAndWaitImport(ctx context.Context, org, app strin
 			}
 			return job, nil
 		case "failed", "cancelled":
-			return job, fmt.Errorf("artifact import %s %s; inspect it with artifact import-status --job %s", id, job.State, id)
+			return job, importJobError{job: job}
 		}
 		select {
 		case <-ctx.Done():

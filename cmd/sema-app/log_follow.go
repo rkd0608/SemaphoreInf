@@ -120,7 +120,7 @@ func followOnce(ctx context.Context, client *http.Client, endpoint, token string
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		reason, code := apiErrorDetail(resp.Body)
-		return false, cliHTTPError{api: "organization API", status: resp.StatusCode, reason: reason, code: code}
+		return false, cliHTTPError{api: "organization API", status: resp.StatusCode, reason: reason, code: code, requestID: responseRequestID(resp)}
 	}
 	watchdog := time.AfterFunc(o.idle, func() { cancel(errors.New("no data or heartbeat")) })
 	defer watchdog.Stop()

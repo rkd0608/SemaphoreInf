@@ -5,6 +5,7 @@ import errors from "../generated/errors.json";
 const headings = [
   { depth: 2, slug: "body", text: "Error body" },
   { depth: 2, slug: "codes", text: "API error codes" },
+  { depth: 2, slug: "import-failures", text: "Artifact import failures" },
   { depth: 2, slug: "exit-codes", text: "CLI exit codes" },
   { depth: 2, slug: "sessions", text: "Session errors" },
 ];
@@ -14,7 +15,7 @@ const headings = [
   heading="Errors"
   lead="Every error code the HTTP API returns and every exit status of sema-app, generated from the code. Branch on the code, never on the message text."
   description="API error codes, CLI exit codes and where session errors are documented."
-  sources={["pkg/appapi/error_codes.go", "pkg/appapi/server.go", "cmd/sema-app/exit_codes.go", "cmd/sema-app/automation.go"]}
+  sources={["pkg/appapi/error_codes.go", "pkg/appartifact/import_failure.go", "pkg/appapi/server.go", "cmd/sema-app/exit_codes.go", "cmd/sema-app/automation.go"]}
   headings={headings}
 >
   <h2 id="body">Error body</h2>
@@ -43,6 +44,25 @@ const headings = [
         <tr id={e.anchor}>
           <td><a href={`#${e.anchor}`}><code>{e.code}</code></a></td>
           <td><code>{e.status}</code></td>
+          <td>{e.meaning}</td>
+          <td>{e.fix}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+
+  <h2 id="import-failures">Artifact import failures</h2>
+  <p>
+    A public artifact import runs as a job. When it fails, <code>sema-app artifact import-status --job &lt;id&gt;</code>
+    returns its <code>failure_code</code>, a <code>failure_message</code> and a <code>failure_docs</code> anchor on this page.
+    Include the job ID when you contact support.
+  </p>
+  <table>
+    <thead><tr><th>Code</th><th>Meaning</th><th>What to do</th></tr></thead>
+    <tbody>
+      {errors.import_failures.map((e) => (
+        <tr id={e.anchor}>
+          <td><a href={`#${e.anchor}`}><code>{e.code}</code></a></td>
           <td>{e.meaning}</td>
           <td>{e.fix}</td>
         </tr>

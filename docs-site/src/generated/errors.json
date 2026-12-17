@@ -188,5 +188,85 @@
       "meaning": "Interrupted with Ctrl-C.",
       "action": ""
     }
+  ],
+  "import_failures": [
+    {
+      "code": "storage_inventory_unreconciled",
+      "meaning": "Semafore's artifact storage is being reconciled and is not accepting new files right now. This is on our side, not a problem with your files.",
+      "fix": "Retry the import later. If it keeps failing, contact support with the import job ID.",
+      "anchor": "storage_inventory_unreconciled"
+    },
+    {
+      "code": "storage_quota_exceeded",
+      "meaning": "Your organization's artifact storage quota is full, so the imported files could not be stored.",
+      "fix": "Delete artifacts you no longer need, or ask support to raise the quota, then retry.",
+      "anchor": "storage_quota_exceeded"
+    },
+    {
+      "code": "source_not_found",
+      "meaning": "A source URL returned not found (HTTP 404 or 410).",
+      "fix": "Check the repository, revision and file paths in artifact-source.json; the revision must be a full commit that contains every file in the manifest.",
+      "anchor": "source_not_found"
+    },
+    {
+      "code": "source_unauthorized",
+      "meaning": "A source URL refused access (HTTP 401 or 403). Public imports only fetch files anyone can download.",
+      "fix": "Make the files public, or download them yourself and use sema-app artifact upload.",
+      "anchor": "source_unauthorized"
+    },
+    {
+      "code": "source_refused",
+      "meaning": "A source URL redirected to, or resolved to, a host that public imports do not allow.",
+      "fix": "Use a source on an allowed public host, or upload the files with sema-app artifact upload.",
+      "anchor": "source_refused"
+    },
+    {
+      "code": "source_error",
+      "meaning": "A source returned an error or an unexpected response, such as HTTP 5xx or compressed content.",
+      "fix": "Retry later; if the source keeps failing, upload the files with sema-app artifact upload.",
+      "anchor": "source_error"
+    },
+    {
+      "code": "source_unreachable",
+      "meaning": "Semafore could not connect to a source host.",
+      "fix": "Retry later. If the host is down or blocks automated downloads, upload the files with sema-app artifact upload.",
+      "anchor": "source_unreachable"
+    },
+    {
+      "code": "import_timeout",
+      "meaning": "Copying the source files took longer than the import time limit.",
+      "fix": "Retry; files already copied are reused. For very large or slow sources, upload the files with sema-app artifact upload.",
+      "anchor": "import_timeout"
+    },
+    {
+      "code": "checksum_mismatch",
+      "meaning": "A downloaded file's size or SHA-256 differs from the manifest in app.json.",
+      "fix": "Make the manifest match the files at the pinned revision (sizes and sha256 values), then retry.",
+      "anchor": "checksum_mismatch"
+    },
+    {
+      "code": "import_capacity_unavailable",
+      "meaning": "The import runner had no room to stage the files. This is on our side.",
+      "fix": "Retry later. If it keeps failing, contact support with the import job ID.",
+      "anchor": "import_capacity_unavailable"
+    },
+    {
+      "code": "scope_changed",
+      "meaning": "The app was deleted, recreated or its organization archived while the import ran.",
+      "fix": "Start the import again for the app as it is now.",
+      "anchor": "scope_changed"
+    },
+    {
+      "code": "import_expired",
+      "meaning": "The import did not finish within its time limit or after five attempts.",
+      "fix": "Start the import again; files already copied are reused.",
+      "anchor": "import_expired"
+    },
+    {
+      "code": "import_failed",
+      "meaning": "The import failed for a reason Semafore does not yet classify.",
+      "fix": "Retry. If it fails again, contact support with the import job ID.",
+      "anchor": "import_failed"
+    }
   ]
 }

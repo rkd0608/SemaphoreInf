@@ -118,7 +118,7 @@ func (s *ObjectStore) publishPublicFile(ctx context.Context, org, payload string
 		return nil, err
 	}
 	if fmt.Sprintf("sha256:%x", sum.Sum(nil)) != file.SHA256 {
-		return nil, ErrPublicImport
+		return nil, ErrImportChecksum
 	}
 	return s.publishBlob(ctx, org, file, versions)
 }

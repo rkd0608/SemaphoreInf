@@ -36,6 +36,16 @@ describe("client", () => {
     expect(err).toMatchObject({ status: 403, kind: "forbidden", message: "organization action not permitted", requestId: "req_1" });
   });
 
+  it("keeps the API's error code for the docs link, ignoring malformed codes", async () => {
+    const client = createClient(async () =>
+      json(503, { ok: false, data: null, error: "service temporarily unavailable", code: "unavailable" }, { "X-Request-ID": "req_2" }),
+    );
+    const err = (await client.get("/p", z.unknown()).catch((e: unknown) => e)) as ApiError;
+    expect(err).toMatchObject({ code: "unavailable", requestId: "req_2" });
+    const odd = createClient(async () => json(500, { ok: false, data: null, error: "x", code: "<script>" }));
+    expect(((await odd.get("/p", z.unknown()).catch((e: unknown) => e)) as ApiError).code).toBeUndefined();
+  });
+
   it.each([
     [401, "unauthorized"],
     [404, "not_found"],
