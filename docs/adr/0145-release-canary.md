@@ -1,6 +1,7 @@
 # ADR-145 Release canary: a synthetic customer gates every release
 
-Status: proposed 2026-12-16. Built and tested with fakes only; never run against stage or prod.
+Status: proposed 2026-12-16, revised 2026-12-17 after a safety review. Built and tested with
+fakes only; never run against stage or prod.
 
 ## Context
 
@@ -19,7 +20,7 @@ waits for load-balancer health plus one 200 from `/v1/auth/providers`. A crash-l
 ## Decision
 
 1. **The canary is a customer, not an operator.** It drives only the public `sema-app` CLI
-   (`init`, `deploy`, `app status`, `connect`, `app delete`) with an organization service key
+   (`init`, `deploy`, `app status|list|suspend|resume|delete`, `connect`) with an organization service key
    (`svc_…`) of a dedicated canary organization. A service key is bound to one organization by
    the API (`orgTx` returns not-found for any other org), so the credential cannot reach a
    customer organization. The canary also refuses any other credential shape, pins `--org` to
@@ -46,16 +47,33 @@ waits for load-balancer health plus one 200 from `/v1/auth/providers`. A crash-l
    time to ready; `connect --output json` gives grant, first-output and total latency.
 
 5. **Always tear down, bounded spend.**
-   - Every app the run creates is deleted in a `finally` block (and on SIGTERM/SIGINT), with
-     retries, then confirmed absent from `app list`. A run that cannot confirm deletion exits 3
-     (`LEAK`), emits `TeardownFailed`, and alarms.
-   - Before a run, leftover `canary-*` apps in the canary org are deleted (sweep).
-   - A run computes its worst-case cost (GPUs × hourly price × the sum of its deadlines) and
-     refuses to start above `max_run_usd`. GPU apps also need `--allow-gpu`, count against
-     `max_gpu_runs_per_day` (read from stored results), and must declare `max_replicas` and
-     `min_warm` of at most 1.
-   - One run per environment at a time: an S3 lock written with `If-None-Match: *`, taken over
-     only after it is older than the longest possible run.
+   - Every app is released after its last step in a `finally` block (and on SIGTERM/SIGINT, after
+     killing any CLI process group still running, so a deploy cannot re-create or resume the app
+     afterwards), with retries, and the API must confirm nothing is held. After teardown an audit
+     lists the canary org and treats any `canary-*` app still able to hold a machine as a leak. A
+     run that cannot confirm exits 3 (`leak`), emits `TeardownFailed`, and alarms.
+   - **Teardown mode** (per environment, `teardown` in `canary.json`):
+     - `suspend` (default): `app suspend`, confirmed when the API reports `traffic_phase:
+       suspended`, which it reports only once no session is held and every allocation is
+       released. Needs only `deploy:write`. The apps persist, so their `sessions:mint` keys stay
+       valid, and the next run resumes the app and deploys over it (each run is a redeploy).
+     - `delete`: `app delete --wait`, confirmed by the API's `deleted` phase. This mode is not
+       usable yet: `DeleteOrgApp` needs the `manage` permission, which no service key can hold,
+       and deleting an app revokes its session keys, so the next run's request would be refused.
+       A refused delete falls back to suspend and the run gives no verdict.
+   - Before a run, `canary-*` apps that may still hold a machine (not deleted, not suspended) are
+     released (sweep); an hourly sweeper does the same when no run holds the lock.
+   - A run computes its worst-case cost (GPUs × hourly price × every deadline: deploy, status
+     polling and kill slack, the request and each cross-version read, a fault case's recovery
+     wait, and every teardown attempt) and refuses to start above `max_run_usd`. GPU apps also
+     need `--allow-gpu`, count against `max_gpu_runs_per_day` (a start marker is written before
+     each GPU deploy, so killed runs count), and must declare `max_replicas` and `min_warm` of at
+     most 1. A teardown the API never confirms is not bounded by the estimate; it alarms.
+   - One run per environment at a time: an S3 lock written with `If-None-Match: *`. The holder
+     writes its own expiry (from its own plan), so a shorter run never judges a longer live run
+     stale, and a stale lock is taken over only by a conditional overwrite (`If-Match` on the
+     ETag read), so two runs cannot both take it. A release run waits up to 10 minutes for the
+     sweeper.
 
 6. **Release gate and rollback.** `release` now (a) records the release it replaces, (b) after
    each host restart checks on the host that the new binary hash is installed and the service is
@@ -63,10 +81,18 @@ waits for load-balancer health plus one 200 from `/v1/auth/providers`. A crash-l
    (`NRestarts` unchanged, same main PID), and (c) runs the canary against the released
    environment. A failed host check or a failed canary rolls every updated host back to the
    previous release's agent, which is content-addressed and immutable at
-   `get.semafore.app/agent/<sha256>/…`, and the release exits non-zero. Rollback is binary only:
-   migrations are additive and the old binary applies only its own embedded list. A canary that
-   cannot start (missing key, budget, lock) fails the release without rolling back;
-   `--canary off` skips it explicitly and is recorded in `state/release.json`.
+   `get.semafore.app/agent/<sha256>/…`, restores the previous release's migration files (saved
+   per agent hash, because each binary migrates from the files on disk), reruns its saved role
+   scripts, and the release exits non-zero. Schema changes the failed release applied stay
+   (migrations are additive). The host check hashes `/proc/<MainPID>/exe`, the binary the
+   service really runs; one dropped public probe is tolerated, two in a row fail the soak.
+   Only a verdict rolls back: the canary exits 1 (a step or an enforced SLO failed), or 3 with a
+   failed step. Anything else (exit 2: refused, a set-up problem, a refused credential, a canary
+   bug or plumbing error; or exit 3 with no failed step, since rolling back would not give
+   machines back) fails the release without rolling back and is recorded as `canary: not_run`.
+   A preflight failure against the just-released API other than a refused key is a verdict.
+   Without `--canary-gpu` the release canary runs only the CPU app. `--canary off` skips it
+   explicitly and is recorded in `state/release.json`.
 
 7. **Results.** Each run writes one JSON record (local file and
    `s3://<env artifact bucket>/canary/results/<date>/<run>.json`) and CloudWatch metrics in
@@ -84,15 +110,36 @@ waits for load-balancer health plus one 200 from `/v1/auth/providers`. A crash-l
    is refused on prod. Each case passes when the app is ready again within its recovery SLO, a
    request succeeds, and teardown leaves nothing behind.
 
+## Open API decision
+
+The canary as designed wants each run to create its apps fresh and delete them. Two API rules
+block that today, and both are deliberate product decisions this ADR does not change:
+
+- No organization service key can delete an app (`DeleteOrgApp` needs `manage`; `issueOrgKey`
+  offers no scope that grants it).
+- Session access needs a `sessions:mint` key bound to an existing app; deleting the app revokes
+  it, and the 5-minute try-app key is for humans only (Plan 26 J5).
+
+Until one of these changes, the canary runs in `suspend` mode: apps persist in the canary org,
+are resumed and redeployed each run, and are suspended (no machine held) after it. The cost of
+that choice: a resumed app warms its old revision before the new one replaces it (max_replicas
+1), so start-up timings include that replace, and the fresh-create path is exercised only by
+the first (bootstrap) run. If the API later grants service keys an `apps:delete` scope and lets
+a `deploy:write` key mint a short grant for its own org's apps, set `teardown: "delete"`.
+
 ## Consequences
 
-- Every gated release pays for one H100 start of an 8B model (about 15-25 min, roughly $1.50-
-  $2.00 at $4.50/h) plus a few CPU-worker minutes; the cap and the daily limit bound mistakes.
+- Every gated release with `--canary-gpu` pays for one H100 start of an 8B model (about 15-25
+  min, roughly $1.50-2.25 at $4.50/h; worst case $7.42 against the $8 cap) plus a few
+  CPU-worker minutes; the cap and the daily limit bound mistakes.
 - The canary org needs two kinds of key, created by a human owner because service keys cannot
   mint keys: one deploy key (`apps:read,deploy:write,logs:read`) and one `sessions:mint` key per
-  canary app. Keys live at most 30 days; `rotate-keys` re-issues them into SSM and the canary
-  emits `CredentialDaysLeft` so expiry alarms before it fails a release.
-- Releases take longer: soak plus canary add about 20-30 minutes on prod.
+  canary app, which can be issued only while the app exists (first run with `--bootstrap`).
+  Keys live at most 30 days; `rotate-keys` (pinned to the environment's API, refusing an org
+  whose name does not contain "canary") re-issues them into SSM and the canary emits
+  `CredentialDaysLeft` so expiry alarms before it fails a release.
+- Releases take longer: soak plus canary add about 20-30 minutes on prod. The release
+  CodeBuild timeout is 360 minutes so a worst-case canary plus a full rollback fit.
 - Docker must be available where the CPU app is built (CodeBuild privileged mode), or the CPU
   app is configured with `build: inline`, which deploys a pinned public image with no build.
 - Not yet proven: nothing here has run against a real environment.

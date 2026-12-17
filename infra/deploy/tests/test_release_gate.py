@@ -28,10 +28,12 @@ class FakeEnv:
         self.config = deploy.ENVS["prod"]
         self.outputs = {"artifact_bucket": "prod-artifacts-x", "target_groups": {}}
         self.api_origin = "https://api.example"
-        self.installed = {name: OLD for name in deploy.ROLL_ORDER}
+        self.installed = dict.fromkeys(deploy.ROLL_ORDER, OLD)
         self.restarts = dict.fromkeys(deploy.ROLL_ORDER, 0)
         self.crash_loop_with = crash_loop_with
         self.s3: dict[str, bytes] = {}
+        self.syncs: list[tuple[str, str]] = []
+        self.synced: set[str] = set()
         self.commands: list[tuple[str, str]] = []
         if previous:
             self.s3["state/release.json"] = json.dumps(previous).encode()
@@ -67,7 +69,13 @@ class FakeEnv:
                 raise RuntimeError("aws s3 failed: An error occurred (404) when calling the HeadObject operation")
             return self.s3[key].decode()
         if args[:2] == ("s3", "sync"):
+            source, target = [a for a in args[2:] if not a.startswith("-") and a != "wip/*"][:2]
+            self.syncs.append((source, target))
+            if target.startswith("s3://"):
+                self.synced.add(target.split("/", 3)[3])
             return ""
+        if args[:2] == ("s3", "ls"):
+            return "2026-12-16 file.sql\n" if args[2].split("/", 3)[3] in self.synced else ""
         raise AssertionError(args)
 
     def load_outputs(self):
@@ -156,8 +164,20 @@ def test_host_gate_rejects_wrong_binary_dead_unit_or_bad_api(output, message):
 def test_public_health_failures_during_soak_fail_the_gate():
     env = FakeEnv()
     env.installed["api"] = NEW
-    with pytest.raises(gate.GateFailed, match="failed public health checks"):
+    with pytest.raises(gate.GateFailed, match="public health checks in a row failed"):
         gate.verify_host(env, "api", "i-api", NEW, sleep=lambda _s: None, healthy=lambda _o: False)
+
+
+def test_a_single_dropped_health_probe_is_not_an_outage():
+    env = FakeEnv()
+    env.installed["api"] = NEW
+    answers = iter([True, False] + [True] * 30)
+    gate.verify_host(env, "api", "i-api", NEW, sleep=lambda _s: None, healthy=lambda _o: next(answers),
+                     log=lambda _m: None)
+
+
+def test_host_check_hashes_the_running_process():
+    assert "/proc/$pid/exe" in gate.host_check_command("api")
 
 
 def test_analytics_has_no_release_binary_to_check():
@@ -192,13 +212,18 @@ def test_crash_looping_api_rolls_back_every_touched_host(harness):
     env.s3[f"state/release-scripts/{OLD}/service-bootstrap.sh"] = b"# old service script\n"
     env.s3[f"state/release-scripts/{OLD}/turn-bootstrap.sh"] = b"# old turn script\n"
     env.s3[f"state/release-scripts/{OLD}/analytics-bootstrap.sh"] = b"# old analytics script\n"
+    env.synced.add(f"state/release-migrations/{OLD}/")
     with pytest.raises(SystemExit, match="rolled back to oldcommit"):
         run(env)
+    # The release saved its own migration files; the rollback put the previous release's back.
+    bucket = "s3://" + env.outputs["artifact_bucket"]
+    assert any(t == f"{bucket}/state/release-migrations/{NEW}/" for _, t in env.syncs)
+    assert (f"{bucket}/state/release-migrations/{OLD}/", f"{bucket}/bootstrap/migrations/") in env.syncs
     # relay, analytics and api got the new release; controller and gateways were never touched.
     assert env.rolled() == [("relay", "b"), ("analytics", "b"), ("api", "b"),
                             ("relay", "a"), ("analytics", "a"), ("api", "a")]
     assert set(env.installed.values()) == {OLD}
-    rollback_api = [c for name, c in env.commands if name == "api" and OLD in c and "sema-bootstrap" in c][0]
+    rollback_api = next(c for name, c in env.commands if name == "api" and OLD in c and "sema-bootstrap" in c)
     assert "# old service script" in rollback_api
     record = release_record(env)
     assert record["agent_sha256"] == OLD and record["rolled_back_from"] == "newcommit"
@@ -288,15 +313,21 @@ def test_canary_gate_modes(monkeypatch):
         real("prod", mode="required", **GATE_ARGS)
 
 
-@pytest.mark.parametrize("code,raises", [(0, None), (1, gate.GateFailed), (3, gate.GateFailed),
-                                         (2, gate.CanaryNotRun)])
-def test_canary_gate_maps_exit_codes(monkeypatch, code, raises):
+@pytest.mark.parametrize("code,steps,raises", [
+    (0, [], None),
+    (1, [{"error": "x"}], gate.GateFailed),
+    (3, [{"error": "x"}], gate.GateFailed),  # a failed step whose app also leaked
+    (3, [{}], gate.CanaryNotRun),  # a leak alone: rolling back would not give machines back
+    (2, [{"problem": "x"}], gate.CanaryNotRun),
+])
+def test_canary_gate_maps_exit_codes(monkeypatch, code, steps, raises):
     canary_enabled(monkeypatch, True)
     seen = {}
 
     def runner(env_name, **kwargs):
         seen.update(kwargs, env=env_name)
-        return code, {"outcome": {0: "pass", 1: "fail", 2: "refused", 3: "leak"}[code], "run_id": "r", "failures": []}
+        return code, {"outcome": {0: "pass", 1: "fail", 2: "refused", 3: "leak"}[code], "run_id": "r",
+                      "failures": [], "steps": steps}
 
     if raises:
         with pytest.raises(raises):
@@ -304,3 +335,14 @@ def test_canary_gate_maps_exit_codes(monkeypatch, code, raises):
     else:
         assert gate.run_canary_gate("prod", mode="auto", runner=runner, **GATE_ARGS)["outcome"] == "pass"
     assert seen["trigger"] == "release" and seen["candidate_cli"] == Path("/x") and seen["env"] == "prod"
+    assert seen["only_apps"] == ("cpu",)  # GPU apps are dropped without --canary-gpu
+
+
+def test_canary_plumbing_errors_never_roll_back(monkeypatch):
+    canary_enabled(monkeypatch, True)
+
+    def runner(_env, **_kwargs):
+        raise RuntimeError("get.semafore.app/latest: 503")
+
+    with pytest.raises(gate.CanaryNotRun, match="could not run"):
+        gate.run_canary_gate("prod", mode="auto", runner=runner, **GATE_ARGS)

@@ -16,7 +16,9 @@ import json
 import os
 import platform
 import re
+import signal
 import subprocess
+import threading
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,7 +27,8 @@ from pathlib import Path
 from canary_config import APP_NAME, ORG_ID
 
 SERVICE_KEY = re.compile(r"^svc_[0-9a-f]{64}$")
-SECRET_TEXT = re.compile(r"(svc_|usr_|hss_|sgr_)[0-9A-Za-z_-]{8,}")
+# Service, user and host keys, and session grants (pkg/appcontrol: SessionGrantPrefix "sg_").
+SECRET_TEXT = re.compile(r"(svc_|usr_|hss_|sgr_|sg_)[0-9A-Za-z_-]{8,}")
 VERSION = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[A-Za-z0-9.-]+)?$")
 ALLOWED = frozenset(
     {
@@ -38,8 +41,12 @@ ALLOWED = frozenset(
         ("app", "list"),
         ("app", "delete"),
         ("app", "suspend"),
+        ("app", "resume"),
     }
 )
+# The API's answer for an app (or org) the key cannot see; anything else is not "absent".
+NOT_FOUND = "HTTP 404: organization resource not found"
+REFUSED_BY_API = re.compile(r"HTTP (401|403)\b")
 # Passed through to the CLI; everything else, including any SEMA_* variable, is dropped.
 PASS_THROUGH = ("PATH", "TMPDIR", "DOCKER_HOST", "DOCKER_CONFIG", "SSL_CERT_FILE", "LANG")
 
@@ -68,21 +75,58 @@ class Outcome:
 Runner = Callable[[list[str], dict[str, str], Path | None, float], Outcome]
 
 
+_RUNNING: set[subprocess.Popen] = set()
+_RUNNING_LOCK = threading.Lock()
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def kill_running() -> int:
+    """Kill every CLI process group still running (a deploy outliving its watch, or teardown
+    after a signal), so nothing can re-create an app after it was torn down."""
+    with _RUNNING_LOCK:
+        procs = list(_RUNNING)
+    for proc in procs:
+        _kill_group(proc)
+    return len(procs)
+
+
 def subprocess_runner(
     argv: list[str], env: dict[str, str], cwd: Path | None, timeout: float
 ) -> Outcome:
+    """Run the CLI in its own process group and kill the whole group on timeout or on any
+    exception (including the canary's own SIGTERM), so no child (a docker build or push, the
+    deploy's API calls) outlives the call."""
+    proc = subprocess.Popen(
+        argv,
+        env=env,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    with _RUNNING_LOCK:
+        _RUNNING.add(proc)
     try:
-        done = subprocess.run(
-            argv, env=env, cwd=cwd, timeout=timeout, capture_output=True, text=True, check=False
-        )
-    except subprocess.TimeoutExpired as expired:
-        out = (
-            expired.stdout.decode(errors="replace")
-            if isinstance(expired.stdout, bytes)
-            else expired.stdout or ""
-        )
-        return Outcome(124, out, f"timed out after {timeout:.0f}s")
-    return Outcome(done.returncode, done.stdout, done.stderr)
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        out, _ = proc.communicate()
+        return Outcome(124, out or "", f"timed out after {timeout:.0f}s")
+    except BaseException:
+        _kill_group(proc)
+        proc.wait()
+        raise
+    finally:
+        with _RUNNING_LOCK:
+            _RUNNING.discard(proc)
+    return Outcome(proc.returncode, out, err)
 
 
 def redact(text: str) -> str:
@@ -105,6 +149,11 @@ def last_json(text: str) -> dict:
     except json.JSONDecodeError:
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def refused_by_api(error: BaseException) -> bool:
+    """The API refused the credential (401/403): a canary set-up problem, not a verdict."""
+    return isinstance(error, CliFailed) and bool(REFUSED_BY_API.search(error.detail))
 
 
 def check_service_key(key: str, what: str) -> None:
@@ -203,23 +252,44 @@ class SemaCli:
         return self.call(args, app=app, cwd=project, timeout=timeout_s + 300)
 
     def status(self, app: str) -> dict | None:
-        """The app's status, or None when the API says it does not exist."""
+        """The app's status, or None when the API says it does not exist.
+
+        Only the API's own not-found answer counts as absent: any other failure (a load
+        balancer 404, a route regression, a timeout) raises, so a leak is never hidden.
+        """
         outcome = self.call(
             ["app", "status", "--name", app, "--output", "json"], app=app, timeout=60
         )
         if outcome.code != 0:
-            if "not found" in (outcome.stderr + outcome.stdout).lower():
+            if NOT_FOUND in outcome.stderr:
                 return None
             raise CliFailed("app status", outcome.code, redact(outcome.stderr.strip()[-800:]))
         return last_json(outcome.stdout)
 
-    def list_apps(self) -> list[str]:
-        """Every app name in the canary org (first page; the org holds only a few)."""
+    def list_apps(self) -> list[dict]:
+        """Every app in the canary org (first page; the org holds only a few), with its `state`
+        and `traffic_phase`. Deleted apps stay listed with state "deleted" until the name is
+        reused (pkg/directory/appdir/operations.go)."""
         data = last_json(self.checked(["app", "list", "--output", "json"], timeout=60).stdout)
         items = data.get("data", data)
         if isinstance(items, dict):
             items = items.get("apps") or items.get("items") or []
-        return [item.get("app") or item.get("name", "") for item in items if isinstance(item, dict)]
+        return [
+            {
+                "app": item.get("app") or item.get("name", ""),
+                "state": item.get("state", ""),
+                "traffic_phase": item.get("traffic_phase", ""),
+            }
+            for item in items
+            if isinstance(item, dict)
+        ]
+
+    def traffic(self, action: str, app: str) -> dict:
+        """`app suspend` or `app resume`; returns the app as the API now reports it."""
+        if action not in ("suspend", "resume"):
+            raise CanaryRefused(f"{action} is not a canary traffic action")
+        out = self.checked(["app", action, "--name", app, "--output", "json"], app=app, timeout=120)
+        return last_json(out.stdout)
 
     def delete(self, app: str, wait_s: int = 600) -> Outcome:
         return self.call(
@@ -247,6 +317,16 @@ class SemaCli:
         if outcome.code != 0:
             raise CliFailed("connect", outcome.code, redact(outcome.stderr.strip()[-1500:]))
         return last_json(outcome.stdout)
+
+
+def holds_nothing(status: dict | None) -> bool:
+    """True when the API reports the app can hold no session, replica or machine: absent,
+    deleted, or suspended with every allocation released (the runtime view reports
+    "cleanup_pending" while one remains)."""
+    if status is None:
+        return True
+    body = status.get("data", status) if isinstance(status.get("data"), dict) else status
+    return body.get("state") == "deleted" or body.get("traffic_phase") == "suspended"
 
 
 # -- the published CLI ---------------------------------------------------------------------------

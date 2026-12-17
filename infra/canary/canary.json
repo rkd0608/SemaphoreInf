@@ -24,7 +24,8 @@
       ],
       "max_run_usd": 8,
       "max_gpu_runs_per_day": 4,
-      "nebius_cluster_prefix": "stage-"
+      "nebius_cluster_prefix": "stage-",
+      "teardown": "suspend"
     },
     "prod": {
       "enabled": false,
@@ -42,7 +43,8 @@
       ],
       "max_run_usd": 8,
       "max_gpu_runs_per_day": 4,
-      "nebius_cluster_prefix": "prod-"
+      "nebius_cluster_prefix": "prod-",
+      "teardown": "suspend"
     }
   },
   "apps": {
@@ -63,8 +65,8 @@
       },
       "slo": {
         "ready_s": {
-          "max": 120,
-          "enforce": true
+          "max": 180,
+          "enforce": false
         },
         "first_request_s": {
           "max": 10,

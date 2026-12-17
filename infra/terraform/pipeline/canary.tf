@@ -118,8 +118,8 @@ resource "aws_codebuild_project" "canary" {
   name         = "semafore-canary-${each.key}"
   description  = "Release canary for ${each.key}: hourly sweep, nightly run"
   service_role = aws_iam_role.canary[each.key].arn
-  # Longer than the longest canary run (an 8B GPU start plus two CPU apps and teardown).
-  build_timeout = 180
+  # Longer than the longest canary run at its worst case (~232 min) plus set-up.
+  build_timeout = 300
 
   source {
     type            = "GITHUB"

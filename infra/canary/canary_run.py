@@ -1,7 +1,8 @@
 """One canary run: preflight, sweep, deploy and test each reference app, always tear down (ADR-145).
 
-Exit codes: 0 passed, 1 failed (a step or an enforced SLO), 2 refused before acting (config,
-credentials, budget, lock), 3 teardown could not be confirmed (resources may still be held).
+Exit codes: 0 passed; 1 failed (the platform did not behave: a step or an enforced SLO); 2 no
+verdict (refused before acting, or the canary itself could not do its job: credentials, the
+lock, a refused delete); 3 teardown could not be confirmed (resources may still be held).
 """
 
 from __future__ import annotations
@@ -18,23 +19,41 @@ from pathlib import Path
 
 import canary_apps
 import canary_timeline as timeline
-from canary_cli import CanaryRefused, CliFailed, SemaCli, check_service_key, last_json, redact
-from canary_config import REQUEST_BUDGET_S, TEARDOWN_BUDGET_S, AppConfig, CanaryConfig, EnvCanary
+from canary_cli import (
+    CanaryRefused,
+    CliFailed,
+    SemaCli,
+    check_service_key,
+    holds_nothing,
+    kill_running,
+    last_json,
+    redact,
+    refused_by_api,
+)
+from canary_config import REQUEST_BUDGET_S, AppConfig, CanaryConfig, EnvCanary
 from canary_store import (
     LockHeld,
     Metrics,
     Store,
     acquire_lock,
     gpu_runs_on,
+    mark_gpu_start,
     release_lock,
     result_key,
 )
 
 PASSED, FAILED, REFUSED, LEAKED = 0, 1, 2, 3
 OUTCOMES = {PASSED: "pass", FAILED: "fail", REFUSED: "refused", LEAKED: "leak"}
-DELETE_ATTEMPTS = 3
-DELETE_WAIT_S = 600
+RELEASE_ATTEMPTS = 3
+RELEASE_WAIT_S = 600  # per attempt: the delete's --wait, or the wait for a confirmed suspension
 CREDENTIAL_WARN_DAYS = 7
+POLL_SLACK_S = 120  # status polling continues this long past the deploy's own --timeout
+KILL_SLACK_S = 300  # the deploy subprocess is killed this long past its --timeout
+DELETE_FORBIDDEN = (
+    "the API refused to delete a canary app with the deploy key (service keys cannot hold the "
+    "manage permission DeleteOrgApp needs); the app was suspended instead. Set teardown "
+    '"suspend" for this environment, or add a delete scope to the API (ADR-145)'
+)
 
 
 class Interrupted(BaseException):
@@ -73,6 +92,9 @@ class RunOptions:
     only_apps: tuple[str, ...] = ()
     allow_gpu: bool = False
     trigger: str = "manual"
+    # Creates the apps without testing them, so their sessions:mint keys can be issued
+    # (rotate-keys needs an active app). Always a no-verdict run.
+    bootstrap: bool = False
     release_version: str = ""
     clock: Clock = field(default_factory=Clock)
 
@@ -95,22 +117,36 @@ def plan_steps(apps: list[AppConfig], roles: set[str]) -> list[Step]:
     return steps
 
 
-def worst_case_usd(config: CanaryConfig, steps: list[Step]) -> float:
-    """What the run costs if every app uses every deadline, one app at a time."""
-    total = 0.0
-    for step in steps:
-        hours = (step.app.ready_timeout_s + REQUEST_BUDGET_S + TEARDOWN_BUDGET_S) / 3600
-        total += config.hourly_usd(step.app) * hours
-    return round(total, 2)
-
-
-def max_run_seconds(steps: list[Step]) -> int:
+def step_seconds(step: Step, extra_s: float = 0) -> float:
+    """The longest one step can hold its machine when every deadline runs out: the deploy and
+    its watch, the kill slack, the request and every cross-version read, `extra_s` (a fault
+    case's recovery wait), and every teardown attempt with its back-off."""
+    reads = len([r for r in step.app.read_with if r != step.role])
     return (
-        sum(s.app.ready_timeout_s + REQUEST_BUDGET_S + TEARDOWN_BUDGET_S + 300 for s in steps) + 900
+        step.app.ready_timeout_s
+        + POLL_SLACK_S
+        + KILL_SLACK_S
+        + REQUEST_BUDGET_S * (1 + reads)
+        + extra_s
+        + RELEASE_ATTEMPTS * (RELEASE_WAIT_S + 120)
+        + sum(10 * a for a in range(1, RELEASE_ATTEMPTS + 1))
     )
 
 
-def evaluate_slos(app: AppConfig, values: dict[str, float | None], *, fault: bool = False) -> list[dict]:
+def worst_case_usd(config: CanaryConfig, steps: list[Step], extra_s: float = 0) -> float:
+    """What the run costs if every app uses every deadline, one app at a time. A teardown the
+    API never confirms is not bounded here: it exits 3 and alarms."""
+    total = sum(config.hourly_usd(s.app) * step_seconds(s, extra_s) / 3600 for s in steps)
+    return round(total, 2)
+
+
+def max_run_seconds(steps: list[Step], extra_s: float = 0) -> int:
+    return int(sum(step_seconds(s, extra_s) for s in steps)) + 900
+
+
+def evaluate_slos(
+    app: AppConfig, values: dict[str, float | None], *, fault: bool = False
+) -> list[dict]:
     """Check the SLOs that apply: recovery only in a fault case, start-up times only outside one.
 
     A phase the start never entered took 0 s; any other missing value fails its SLO.
@@ -121,7 +157,9 @@ def evaluate_slos(app: AppConfig, values: dict[str, float | None], *, fault: boo
             continue
         value = values.get(name, 0.0 if name.startswith("phase:") else None)
         ok = value is not None and value <= slo.max_s
-        results.append({"name": name, "max_s": slo.max_s, "value_s": value, "enforce": slo.enforce, "ok": ok})
+        results.append(
+            {"name": name, "max_s": slo.max_s, "value_s": value, "enforce": slo.enforce, "ok": ok}
+        )
     return results
 
 
@@ -132,8 +170,10 @@ class CanaryRun:
         self.o = options
         self.run_id = options.clock.now().strftime("%Y%m%dt%H%M%S") + "-" + secrets.token_hex(3)
         self.created: list[str] = []  # app names this run may have created, in order
-        self.failures: list[str] = []
+        self.failures: list[str] = []  # the platform misbehaved: a verdict
+        self.problems: list[str] = []  # the canary could not do its job: no verdict
         self.leaks: list[str] = []
+        self.delete_forbidden = options.env.teardown == "suspend"
         self.record: dict = {
             "schema_version": 1,
             "run_id": self.run_id,
@@ -155,26 +195,33 @@ class CanaryRun:
         try:
             try:
                 steps = self.preflight()
+            except PreflightFailed as error:
+                self.failures.append(str(error))
+                raise CanaryRefused("preflight failed against the API") from error
             except CliFailed as error:
                 raise CanaryRefused(f"preflight: {error}") from error
             code = FAILED  # until every step passed and teardown is confirmed
             try:
                 self.sweep()
-                for step in steps:
-                    self.run_step(step)
+                for index, step in enumerate(steps):
+                    last = all(s.app.name != step.app.name for s in steps[index + 1 :])
+                    self.run_step(step, last=last)
             except Interrupted:
-                self.failures.append("interrupted; tearing down")
-            except Exception as error:  # a canary bug must still tear down and fail the gate
-                self.failures.append(f"canary error: {redact(repr(error))}")
+                self.problems.append("interrupted; tearing down")
+            except Exception as error:  # a canary bug must still tear down; no verdict
+                self.problems.append(f"canary error: {redact(repr(error))}")
             finally:
                 self.teardown_all()
-            code = FAILED if self.failures else PASSED
+                self.audit()
+            code = FAILED if self.failures else REFUSED if self.problems else PASSED
         except (CanaryRefused, LockHeld) as refusal:
-            self.failures.append(f"refused: {refusal}")
+            self.problems.append(f"refused: {refusal}")
+            if self.failures:  # preflight reached the new API and it failed: a verdict
+                code = FAILED
         except Interrupted:
-            self.failures.append("interrupted")
+            self.problems.append("interrupted")
         finally:
-            # Anything not confirmed deleted may still hold a machine.
+            # Anything not confirmed released may still hold a machine.
             self.leaks += [name for name in self.created if name not in self.leaks]
             if self.leaks:
                 code = LEAKED
@@ -227,25 +274,65 @@ class CanaryRun:
             if used >= o.env.max_gpu_runs_per_day:
                 raise CanaryRefused(f"{used} GPU canary runs today already (max_gpu_runs_per_day)")
         self._check_keys(steps)
-        acquire_lock(o.store, self.run_id, o.clock.now(), max_run_seconds(steps))
-        self.locked = True
         for role, cli in o.clis.items():
             self.record["clis"][role] = {"version": cli.version(), "binary": cli.binary.name}
+        self.take_lock(max_run_seconds(steps, self.extra_step_s()))
         # The deploy key must see the canary org: service keys get not-found for any other org,
-        # so a successful list also proves the key belongs to this org.
+        # so a successful list also proves the key belongs to this org. A refused key is a set-up
+        # problem; any other failure is the API misbehaving (a verdict on this release).
         for cli in o.clis.values():
-            cli.list_apps()
+            try:
+                cli.list_apps()
+            except CliFailed as error:
+                if refused_by_api(error) or "HTTP 404" in error.detail:
+                    raise CanaryRefused(
+                        f"the deploy key cannot read the canary org: {error}"
+                    ) from error
+                raise PreflightFailed(
+                    f"{cli.role} CLI could not list the canary org's apps: {error}"
+                ) from error
         self.record["plan"] = [{"app": s.app.key, "cli": s.role} for s in steps]
+        self.record["teardown_mode"] = o.env.teardown
         return steps
+
+    def extra_step_s(self) -> float:
+        """Seconds a step may hold its machine beyond the normal deadlines (fault recovery)."""
+        return 0
+
+    def take_lock(self, max_run_s: int) -> None:
+        """Release runs wait a few minutes for the hourly sweeper; other runs refuse at once."""
+        o = self.o
+        waited = 0
+        while True:
+            try:
+                acquire_lock(o.store, self.run_id, o.clock.now(), max_run_s)
+                self.locked = True
+                return
+            except LockHeld:
+                if o.trigger != "release" or waited >= LOCK_WAIT_S:
+                    raise
+            o.clock.sleep(30)
+            waited += 30
 
     def _check_keys(self, steps: list[Step]) -> None:
         now = self.o.clock.now()
-        names = ["deploy", *dict.fromkeys(s.app.name for s in steps)]
+        names = (
+            ["deploy"]
+            if self.o.bootstrap
+            else ["deploy", *dict.fromkeys(s.app.name for s in steps)]
+        )
         soonest = None
         for name in names:
             key = self.o.keys(name)
             if key is None:
-                raise CanaryRefused(f"no canary key for {name}")
+                hint = (
+                    ""
+                    if name == "deploy"
+                    else (
+                        "; if the app does not exist yet, run once with --bootstrap, then rotate-keys"
+                    )
+                )
+                raise CanaryRefused(f"no canary key for {name}{hint}")
             check_service_key(key.token, f"the {name} key")
             if key.expires_at is not None:
                 if key.expires_at <= now:
@@ -261,41 +348,115 @@ class CanaryRun:
     # -- sweep and teardown --------------------------------------------------------------------
 
     def sweep(self) -> None:
-        """Delete canary apps a crashed earlier run left behind (this run holds the lock)."""
+        """Release canary apps a crashed earlier run left holding machines (this run holds the
+        lock, so no live run owns them). Deleted apps stay listed; suspended ones hold nothing."""
         cli = self._any_cli()
-        leftovers = [name for name in cli.list_apps() if name.startswith("canary-")]
+        leftovers = [
+            item["app"]
+            for item in cli.list_apps()
+            if item["app"].startswith("canary-")
+            and item["state"] != "deleted"
+            and item["traffic_phase"] != "suspended"
+        ]
         self.record["swept"] = leftovers
         for name in leftovers:
             if name not in self.created:
                 self.created.append(name)
-            self.delete(cli, name)
+            if self.release(cli, name):
+                self.created.remove(name)
+            else:
+                self.leaks.append(name)
+                self.created.remove(name)
 
-    def delete(self, cli: SemaCli, name: str) -> bool:
-        """Delete and confirm the app is gone; True when confirmed."""
+    def release(self, cli: SemaCli, name: str) -> str:
+        """Give back everything the app holds and confirm it with the API.
+
+        Returns "deleted", "suspended", or "" when the API never confirmed it.
+        """
         started = self.o.clock.monotonic()
-        for attempt in range(1, DELETE_ATTEMPTS + 1):
+        for attempt in range(1, RELEASE_ATTEMPTS + 1):
             try:
-                outcome = cli.delete(name, DELETE_WAIT_S)
-                # "deleted" is the API's confirmed retirement: no session, replica or machine of
-                # the app remains (pkg/directory/appdir/org_app_delete.go). Not-found means the
-                # app never existed or is already gone; preflight proved the key sees this org.
-                gone = deletion_phase(outcome.stdout) == "deleted" if outcome.code == 0 else False
-                if gone or cli.status(name) is None:
-                    if name in self.created:
-                        self.created.remove(name)
+                result = (
+                    self._suspend(cli, name) if self.delete_forbidden else self._delete(cli, name)
+                )
+                if result:
                     self.o.metrics.add(
                         "TeardownSeconds", self.o.clock.monotonic() - started, App=name
                     )
-                    return True
-            except Exception as error:  # keep retrying; an unconfirmed delete is reported as a leak
-                self.failures.append(f"delete {name} attempt {attempt}: {redact(str(error))}")
+                    return result
+            except Interrupted:
+                raise
+            except Exception as error:  # keep trying; an unconfirmed release is a leak
+                self.failures.append(f"release {name} attempt {attempt}: {redact(str(error))}")
             self.o.clock.sleep(10 * attempt)
-        return False
+        return ""
+
+    def _delete(self, cli: SemaCli, name: str) -> str:
+        outcome = cli.delete(name, RELEASE_WAIT_S)
+        # "deleted" is the API's confirmed retirement: no session, replica or machine of the app
+        # remains (pkg/directory/appdir/org_app_delete.go).
+        if outcome.code == 0 and deletion_phase(outcome.stdout) == "deleted":
+            return "deleted"
+        if outcome.code != 0 and refused_by_api(
+            CliFailed("app delete", outcome.code, outcome.stderr)
+        ):
+            self.delete_forbidden = True
+            if DELETE_FORBIDDEN not in self.problems:
+                self.problems.append(DELETE_FORBIDDEN)
+            return self._suspend(cli, name)
+        status = cli.status(name)
+        if status is None or timeline.unwrap(status).get("state") == "deleted":
+            return "deleted"
+        return ""
+
+    def _suspend(self, cli: SemaCli, name: str) -> str:
+        """Suspend and wait until the API reports no session and no allocation left."""
+        status = cli.status(name)
+        if status is None or timeline.unwrap(status).get("state") == "deleted":
+            return "deleted"
+        if timeline.unwrap(status).get("admission_mode") != "suspended":
+            cli.traffic("suspend", name)
+        deadline = self.o.clock.monotonic() + RELEASE_WAIT_S
+        while True:
+            status = cli.status(name)
+            if holds_nothing(status):
+                return (
+                    "deleted"
+                    if status is None or timeline.unwrap(status).get("state") == "deleted"
+                    else "suspended"
+                )
+            if self.o.clock.monotonic() >= deadline:
+                return ""
+            self.o.clock.sleep(self.o.config.poll_interval_s)
 
     def teardown_all(self) -> None:
+        # A deploy still running (its watch gave up, or a signal arrived) could re-create or
+        # resume the app after it was released: kill every CLI process group first.
+        kill_running()
         cli = self._any_cli()
         for name in list(self.created):
-            if not self.delete(cli, name):
+            if self.release(cli, name):
+                self.created.remove(name)
+            else:
+                self.leaks.append(name)
+                self.created.remove(name)
+
+    def audit(self) -> None:
+        """After teardown, every canary app must hold nothing; anything else is a leak."""
+        try:
+            listed = self._any_cli().list_apps()
+        except Exception as error:
+            self.problems.append(f"post-teardown audit could not list apps: {redact(str(error))}")
+            return
+        for item in listed:
+            name = item["app"]
+            if not name.startswith("canary-") or item["state"] == "deleted" or name in self.leaks:
+                continue
+            try:
+                held = not holds_nothing(self._any_cli().status(name))
+            except Exception:
+                held = True
+            if held:
                 self.leaks.append(name)
 
     def _any_cli(self) -> SemaCli:
@@ -303,7 +464,7 @@ class CanaryRun:
 
     # -- one step -------------------------------------------------------------------------------
 
-    def run_step(self, step: Step) -> None:
+    def run_step(self, step: Step, last: bool = True) -> None:
         o, app = self.o, step.app
         cli = o.clis[step.role]
         rec = step.record = {
@@ -317,8 +478,11 @@ class CanaryRun:
         try:
             project = canary_apps.prepare(cli, app, o.workdir / self.run_id / step.role)
             if app.uses_gpu:
+                mark_gpu_start(o.store, o.clock.now().strftime("%Y-%m-%d"), self.run_id, app.key)
                 self.record["gpu_deployed"] = True
-            self.created.append(app.name)
+            if app.name not in self.created:
+                self.created.append(app.name)
+            self.reopen(cli, app, rec)
             ready, deploy_started = self.deploy_and_watch(cli, app, project, rec)
             values["ready_s"] = rec.get("ready_s")
             for phase, seconds in rec.get("phases", {}).items():
@@ -333,25 +497,56 @@ class CanaryRun:
                 if role != step.role and role in o.clis:
                     self.cross_read(o.clis[role], app, project, rec)
             rec["held_seconds"] = round(o.clock.monotonic() - deploy_started, 1)
+            rec["completed"] = True
+        except SetupProblem as problem:
+            rec["problem"] = redact(str(problem))
+            self.problems.append(rec["problem"])
         except (StepFailed, CliFailed, CanaryRefused) as error:
             rec["error"] = redact(str(error))
             self.failures.append(rec["error"])
             self.diagnose(cli, app, rec)
         finally:
-            if app.name in self.created:
+            # The next step of the same app (the other CLI) redeploys over this one; release
+            # once, after the app's last step.
+            if last and app.name in self.created:
                 started = o.clock.monotonic()
-                rec["teardown_ok"] = self.delete(cli, app.name)
+                rec["teardown"] = self.release(cli, app.name)
+                rec["teardown_ok"] = bool(rec["teardown"])
                 rec["teardown_s"] = round(o.clock.monotonic() - started, 1)
+                self.created.remove(app.name)
                 if not rec["teardown_ok"]:
                     self.leaks.append(app.name)
-                    self.created.remove(app.name)
             rec["slo"] = evaluate_slos(app, values)
             for slo in rec["slo"]:
-                if slo["enforce"] and not slo["ok"] and "error" not in rec:
+                # Only a step that ran to the end is judged by its SLOs; an error, a set-up
+                # problem or an interruption already decided it.
+                if slo["enforce"] and not slo["ok"] and rec.get("completed"):
                     self.failures.append(
                         f"{app.key}: SLO {slo['name']} {slo['value_s']} > {slo['max_s']}s"
                     )
             self._step_metrics(step, values)
+
+    def reopen(self, cli: SemaCli, app: AppConfig, rec: dict) -> None:
+        """A suspended canary app (teardown "suspend") must be resumed before a deploy can go
+        ready. Resuming warms its old revision until the new one replaces it (max_replicas 1)."""
+        status = cli.status(app.name)
+        if status is None:
+            return
+        body = timeline.unwrap(status)
+        if body.get("state") != "active" or body.get("admission_mode") != "suspended":
+            return
+        rec["resumed_existing_app"] = True
+        deadline = self.o.clock.monotonic() + RELEASE_WAIT_S
+        while True:
+            try:
+                cli.traffic("resume", app.name)
+                return
+            except CliFailed as error:  # still draining its last suspension
+                if self.o.clock.monotonic() >= deadline:
+                    raise StepFailed(
+                        f"{app.key}: could not resume the suspended app: {error}"
+                    ) from error
+            self.o.clock.sleep(self.o.config.poll_interval_s)
 
     def deploy_and_watch(
         self,
@@ -382,7 +577,7 @@ class CanaryRun:
         worker.start()
         samples: list[timeline.Sample] = []
         poll_errors = 0
-        deadline = started + app.ready_timeout_s + 120
+        deadline = started + app.ready_timeout_s + POLL_SLACK_S
         while o.clock.monotonic() < deadline:
             try:
                 status = cli.status(app.name)
@@ -398,6 +593,12 @@ class CanaryRun:
                 break
             o.clock.sleep(o.config.poll_interval_s)
         worker.join(timeout=5)
+        if worker.is_alive():
+            # Past every deadline: kill the deploy's process group so it cannot create or update
+            # the app after teardown, then wait for its thread.
+            kill_running()
+            worker.join(timeout=30)
+            rec["deploy_killed"] = True
         elapsed = o.clock.monotonic() - started
         final = cli.status(app.name) or {}
         samples.append(timeline.sample(elapsed, final))
@@ -426,10 +627,7 @@ class CanaryRun:
         return ready, started
 
     def request(self, cli: SemaCli, app: AppConfig, project: Path, rec: dict) -> float:
-        key = self.o.keys(app.name)
-        reply = cli.connect(
-            project, app.name, key.token if key else "", app.request_kind, app.request
-        )
+        reply = self._connect(cli, app, project)
         check_reply(app, reply)
         rec["request"] = {
             "grant_s": _seconds(reply.get("grant_ns")),
@@ -453,10 +651,7 @@ class CanaryRun:
             raise StepFailed(
                 f"{app.key}: the {other.role} CLI could not read the ready app's status"
             )
-        key = self.o.keys(app.name)
-        reply = other.connect(
-            project, app.name, key.token if key else "", app.request_kind, app.request
-        )
+        reply = self._connect(other, app, project)
         check_reply(app, reply)
         rec.setdefault("reads", []).append(
             {
@@ -466,6 +661,25 @@ class CanaryRun:
                 "first_output_s": _seconds(reply.get("first_output_ns")),
             }
         )
+
+    def _connect(self, cli: SemaCli, app: AppConfig, project: Path) -> dict:
+        if self.o.bootstrap:
+            raise SetupProblem(f"bootstrap run: {app.name} exists now; run rotate-keys")
+        key = self.o.keys(app.name)
+        if key is None:
+            raise SetupProblem(
+                f"no session key for {app.name}; the app now exists, so run rotate-keys"
+            )
+        try:
+            return cli.connect(project, app.name, key.token, app.request_kind, app.request)
+        except CliFailed as error:
+            if refused_by_api(error):
+                raise SetupProblem(
+                    f"the API refused {app.name}'s session key ({error.detail[-200:]}); it may "
+                    "have expired or been revoked (deleting an app revokes its session keys); "
+                    "run rotate-keys"
+                ) from error
+            raise
 
     def diagnose(self, cli: SemaCli, app: AppConfig, rec: dict) -> None:
         """Keep what the API says went wrong (redacted), for the record and the alarm."""
@@ -510,8 +724,11 @@ class CanaryRun:
             exit_code=code,
             outcome=OUTCOMES[code],
             failures=[redact(f) for f in self.failures],
+            problems=[redact(p) for p in self.problems],
             leaks=self.leaks,
         )
+        if code == REFUSED and self.record["steps"]:
+            self.record["outcome"] = "no_verdict"
         o.metrics.add("RunSucceeded", 1 if code == PASSED else 0, "Count")
         o.metrics.add("TeardownFailed", 1 if code == LEAKED else 0, "Count")
         try:
@@ -530,6 +747,17 @@ class CanaryRun:
 
 class StepFailed(RuntimeError):
     """A reference app did not behave like a working customer app."""
+
+
+class SetupProblem(RuntimeError):
+    """The canary's own set-up (credentials, keys) stopped it; says nothing about the release."""
+
+
+class PreflightFailed(RuntimeError):
+    """The just-released API failed a read the canary needs before deploying anything."""
+
+
+LOCK_WAIT_S = 600
 
 
 def check_reply(app: AppConfig, reply: dict) -> None:

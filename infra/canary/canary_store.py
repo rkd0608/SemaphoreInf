@@ -6,17 +6,19 @@ Python dependencies in CodeBuild.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import tempfile
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 REGION = "eu-north-1"
 NAMESPACE = "Semafore/Canary"
 LOCK_KEY = "canary/lock.json"
 RESULTS_PREFIX = "canary/results/"
+GPU_STARTS_PREFIX = "canary/gpu-starts/"
 
 
 class Store:
@@ -36,6 +38,14 @@ class Store:
         raise NotImplementedError
 
     def delete(self, key: str) -> None:
+        raise NotImplementedError
+
+    def get_with_etag(self, key: str) -> tuple[dict | None, str]:
+        """The document and a version tag for `replace_json`."""
+        raise NotImplementedError
+
+    def replace_json(self, key: str, value: dict, etag: str) -> bool:
+        """Overwrite only if the document still has `etag`; False when it changed."""
         raise NotImplementedError
 
 
@@ -78,6 +88,19 @@ class LocalStore(Store):
 
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)
+
+    def get_with_etag(self, key: str) -> tuple[dict | None, str]:
+        path = self._path(key)
+        if not path.exists():
+            return None, ""
+        data = path.read_bytes()
+        return json.loads(data), hashlib.sha256(data).hexdigest()
+
+    def replace_json(self, key: str, value: dict, etag: str) -> bool:
+        if self.get_with_etag(key)[1] != etag:
+            return False
+        self._path(key).write_text(json.dumps(value))
+        return True
 
 
 AwsCall = Callable[..., str]
@@ -160,25 +183,74 @@ class S3Store(Store):
     def delete(self, key: str) -> None:
         self.aws("s3api", "delete-object", "--bucket", self.bucket, "--key", key)
 
+    def get_with_etag(self, key: str) -> tuple[dict | None, str]:
+        with tempfile.TemporaryDirectory() as scratch:
+            target = Path(scratch) / "object.json"
+            try:
+                head = json.loads(
+                    self.aws(
+                        "s3api", "get-object", "--bucket", self.bucket, "--key", key, str(target)
+                    )
+                    or "{}"
+                )
+            except RuntimeError as error:
+                if "NoSuchKey" in str(error) or "404" in str(error):
+                    return None, ""
+                raise
+            return json.loads(target.read_text() or "null"), str(head.get("ETag", ""))
+
+    def replace_json(self, key: str, value: dict, etag: str) -> bool:
+        try:
+            self._put(key, value, "--if-match", etag)
+        except RuntimeError as error:
+            if "PreconditionFailed" in str(error) or "412" in str(error):
+                return False
+            raise
+        return True
+
 
 # -- the run lock --------------------------------------------------------------------------------
 
 
 def acquire_lock(store: Store, run_id: str, now: datetime, max_run_s: int) -> None:
-    """Take the environment's single canary lock, or take over one older than any run can be."""
-    body = {"run_id": run_id, "taken_at": now.isoformat()}
+    """Take the environment's single canary lock.
+
+    The holder writes when its own run must be over (`expires_at`, from its own plan), so a run
+    with a shorter plan can never judge a longer live run stale. A stale lock is taken over with
+    a conditional overwrite of the exact version read, so two runs cannot both take it.
+    """
+    body = {
+        "run_id": run_id,
+        "taken_at": now.isoformat(),
+        "expires_at": (now + timedelta(seconds=max_run_s)).isoformat(),
+    }
     if store.create_json(LOCK_KEY, body):
         return
-    held = store.get_json(LOCK_KEY) or {}
+    held, etag = store.get_with_etag(LOCK_KEY)
+    if held is None:  # released between the two calls
+        if store.create_json(LOCK_KEY, body):
+            return
+        raise LockHeld("another canary run took the lock first")
     try:
-        age = (now - datetime.fromisoformat(held.get("taken_at", ""))).total_seconds()
-    except ValueError:
-        age = float("inf")
-    if age <= max_run_s:
-        raise LockHeld(f"canary run {held.get('run_id', '?')} holds the lock ({age:.0f}s old)")
-    store.delete(LOCK_KEY)
-    if not store.create_json(LOCK_KEY, body):
+        expires = datetime.fromisoformat(held["expires_at"])
+    except (KeyError, TypeError, ValueError):
+        expires = None  # unreadable lock: stale only after the longest any run may take
+        try:
+            expires = datetime.fromisoformat(held.get("taken_at", "")) + timedelta(
+                seconds=LOCK_FALLBACK_S
+            )
+        except (TypeError, ValueError):
+            pass
+    if expires is not None and now <= expires:
+        raise LockHeld(
+            f"canary run {held.get('run_id', '?')} holds the lock until {expires.isoformat()}"
+        )
+    if not store.replace_json(LOCK_KEY, body, etag):
         raise LockHeld("another canary run took the stale lock first")
+
+
+# A lock without its own expiry is stale only after the longest run the release project allows.
+LOCK_FALLBACK_S = 5 * 3600
 
 
 def release_lock(store: Store, run_id: str) -> None:
@@ -199,12 +271,22 @@ def result_key(record: dict) -> str:
     return f"{RESULTS_PREFIX}{day}/{record['run_id']}.json"
 
 
+def mark_gpu_start(store: Store, day: str, run_id: str, app: str) -> None:
+    """Written before a GPU app is deployed, so a run killed before it records its result still
+    counts against max_gpu_runs_per_day."""
+    store.put_json(f"{GPU_STARTS_PREFIX}{day}/{run_id}.json", {"run_id": run_id, "app": app})
+
+
 def gpu_runs_on(store: Store, day: str) -> int:
-    count = 0
+    runs = {
+        key.rsplit("/", 1)[-1].removesuffix(".json")
+        for key in store.keys(f"{GPU_STARTS_PREFIX}{day}/")
+    }
     for key in store.keys(f"{RESULTS_PREFIX}{day}/"):
         record = store.get_json(key) or {}
-        count += 1 if record.get("gpu_deployed") else 0
-    return count
+        if record.get("gpu_deployed"):
+            runs.add(str(record.get("run_id", key)))
+    return len(runs)
 
 
 def recent_records(store: Store, days: list[str]) -> list[dict]:

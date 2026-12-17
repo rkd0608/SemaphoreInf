@@ -154,6 +154,7 @@ def run_canary(
     workdir: Path | None = None,
     fault: str = "",
     config_path: Path = canary_config.CONFIG_PATH,
+    bootstrap: bool = False,
 ) -> tuple[int, dict]:
     """Run the canary; also the entry point semafore_deploy.py's release gate calls."""
     config = canary_config.load(config_path)
@@ -199,6 +200,7 @@ def run_canary(
         allow_gpu=allow_gpu,
         trigger=trigger,
         release_version=release_version,
+        bootstrap=bootstrap,
     )
     if fault:
         import canary_faults
@@ -236,6 +238,9 @@ def fault_tools(env_name: str):
 
 
 # -- commands --------------------------------------------------------------------------------------
+
+
+SWEEP_LOCK_S = 2 * 3600
 
 
 def cmd_run(args, fault: str = "") -> int:
@@ -287,6 +292,7 @@ def cmd_run(args, fault: str = "") -> int:
             workdir=Path(args.workdir) if args.workdir else None,
             fault=fault,
             config_path=Path(args.config),
+            bootstrap=getattr(args, "bootstrap", False),
         )
     except CanaryRefused as refusal:
         log(f"refused: {refusal}")
@@ -299,8 +305,7 @@ def cmd_fault(args) -> int:
 
 
 def cmd_sweep(args) -> int:
-    """Delete leftover canary apps when no run holds the lock (no deploys, CPU only)."""
-    args.apps, args.dry_run = "", False
+    """Release leftover canary apps when no run holds the lock (no deploys, CPU only)."""
     config = canary_config.load(Path(args.config))
     env = config.environment(args.env)
     if not env.enabled:
@@ -312,33 +317,45 @@ def cmd_sweep(args) -> int:
     if key is None:
         log("no deploy key; cannot sweep")
         return REFUSED
-    run_id = "sweep-" + datetime.now(UTC).strftime("%Y%m%dt%H%M%S")
-    try:
-        # Holding the run lock means no canary run can be deploying while this deletes.
-        canary_store.acquire_lock(store, run_id, datetime.now(UTC), int(args.stale_hours * 3600))
-    except canary_store.LockHeld as held:
-        log(f"{held}; not sweeping")
-        return 0
     workdir = Path(tempfile.mkdtemp(prefix="sema-canary-sweep-"))
+    metrics = canary_store.CloudWatchMetrics(args.env)
     try:
         clis = build_clis(
             config, env, env.api_origin or outputs["api_origin"], key, workdir, None, "", True
         )
-        cli = clis["published"]
-        leftovers = [name for name in cli.list_apps() if name.startswith("canary-")]
-        for name in leftovers:
-            log(f"deleting leftover {name}")
-            cli.delete(name)
-        still = [name for name in leftovers if cli.status(name) is not None]
+        run = CanaryRun(
+            RunOptions(
+                env=env,
+                config=config,
+                clis=clis,
+                keys=lambda _name: None,
+                store=store,
+                metrics=metrics,
+                workdir=workdir,
+                trigger="sweep",
+            )
+        )
+        try:
+            # Holding the run lock means no canary run is deploying while this releases apps.
+            canary_store.acquire_lock(store, run.run_id, datetime.now(UTC), SWEEP_LOCK_S)
+        except canary_store.LockHeld as held:
+            log(f"{held}; not sweeping")
+            return 0
+        try:
+            run.sweep()
+            run.audit()
+        finally:
+            canary_store.release_lock(store, run.run_id)
     finally:
-        canary_store.release_lock(store, run_id)
         shutil.rmtree(workdir, ignore_errors=True)
-    metrics = canary_store.CloudWatchMetrics(args.env)
-    metrics.add("SweptApps", len(leftovers), "Count")
-    metrics.add("TeardownFailed", 1 if still else 0, "Count")
+    swept, leaks = run.record.get("swept", []), sorted(set(run.leaks))
+    for name in swept:
+        log(f"released leftover {name}")
+    metrics.add("SweptApps", len(swept), "Count")
+    metrics.add("TeardownFailed", 1 if leaks else 0, "Count")
     metrics.flush()
-    if still:
-        log(f"could not confirm deletion of {still}")
+    if leaks:
+        log(f"could not confirm {leaks} hold nothing")
         return 3
     return 0
 
@@ -387,26 +404,51 @@ def cmd_rotate_keys(args) -> int:
     ttl = KEY_TTL_DAYS * 86400
     stamp = datetime.now(UTC).strftime("%Y%m%d")
 
-    def issue(*extra: str) -> Key:
-        done = subprocess.run(
-            [
-                args.sema_app,
-                "org-key",
-                "create",
-                "--org",
-                env.canary_org,
-                "--ttl-seconds",
-                str(ttl),
-                "--output",
-                "json",
-                *extra,
-            ],
+    origin = args.api_origin or env.api_origin
+    if not origin:
+        raise SystemExit("set environments.<env>.api_origin (or pass --api-origin) first")
+
+    def operator(*argv: str) -> subprocess.CompletedProcess:
+        # The operator's own CLI and sign-in, pinned to this environment's API.
+        return subprocess.run(
+            [args.sema_app, *argv],
             capture_output=True,
             text=True,
             timeout=60,
             check=False,
+            env={**os.environ, "SEMA_API_URL": origin},
+        )
+
+    # Refuse unless the configured ID names an organization whose name says it is the canary's:
+    # this command signs in as a human owner, who may also own customer organizations.
+    listed = operator("org", "list", "--output", "json")
+    if listed.returncode != 0:
+        raise SystemExit(f"org list failed: {listed.stderr.strip()[-400:]}")
+    orgs = json.loads(listed.stdout or "{}").get("data") or []
+    orgs = orgs.get("organizations", []) if isinstance(orgs, dict) else orgs
+    match = [
+        o for o in orgs if isinstance(o, dict) and o.get("id", o.get("org_id")) == env.canary_org
+    ]
+    if not match or "canary" not in str(match[0].get("name", "")).lower():
+        raise SystemExit(
+            f"{env.canary_org} is not an organization named *canary* that you belong to; refusing"
+        )
+
+    def issue(*extra: str) -> Key | None:
+        done = operator(
+            "org-key",
+            "create",
+            "--org",
+            env.canary_org,
+            "--ttl-seconds",
+            str(ttl),
+            "--output",
+            "json",
+            *extra,
         )
         if done.returncode != 0:
+            if "HTTP 404" in done.stderr and "--app" in extra:
+                return None  # a sessions:mint key needs the app to exist
             raise SystemExit(f"org-key create failed: {done.stderr.strip()[-400:]}")
         data = json.loads(done.stdout).get("data", {})
         key = Key(
@@ -431,16 +473,28 @@ def cmd_rotate_keys(args) -> int:
         )
         log(f"stored {name} (expires {key.expires_at:%Y-%m-%d})")
 
-    store(
-        f"{env.key_parameter_prefix}/deploy-key",
-        issue("--name", f"canary-deploy-{stamp}", "--scopes", "apps:read,deploy:write,logs:read"),
-    )
+    # Issue everything first, so a failure part-way overwrites nothing.
+    issued = {
+        f"{env.key_parameter_prefix}/deploy-key": issue(
+            "--name", f"canary-deploy-{stamp}", "--scopes", "apps:read,deploy:write,logs:read"
+        )
+    }
+    missing = []
     for app in config.apps_for(env):
-        store(
-            f"{env.key_parameter_prefix}/session-key/{app.name}",
-            issue(
-                "--name", f"canary-session-{stamp}", "--app", app.name, "--scopes", "sessions:mint"
-            ),
+        key = issue(
+            "--name", f"canary-session-{stamp}", "--app", app.name, "--scopes", "sessions:mint"
+        )
+        if key is None:
+            missing.append(app.key)
+        else:
+            issued[f"{env.key_parameter_prefix}/session-key/{app.name}"] = key
+    for name, key in issued.items():
+        store(name, key)
+    if missing:
+        log(
+            f"no session key for {missing}: those apps do not exist yet. Run `canary.py run --env "
+            f"{args.env} --bootstrap --apps {','.join(missing)}` (it deploys and suspends them), "
+            "then rotate-keys again"
         )
     log(
         "old canary keys stay valid until they expire; revoke them with `sema-app org-key revoke` if needed"
@@ -485,6 +539,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run")
     run_flags(p)
     p.add_argument("--trigger", default="manual", choices=("manual", "release", "nightly"))
+    p.add_argument(
+        "--bootstrap",
+        action="store_true",
+        help="create the apps without testing them, so rotate-keys can issue their session keys",
+    )
     p.set_defaults(func=cmd_run)
     p = sub.add_parser("fault")
     run_flags(p)
@@ -492,12 +551,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_fault)
     p = sub.add_parser("sweep")
     p.add_argument("--env", required=True, choices=("stage", "prod"))
-    p.add_argument(
-        "--stale-hours",
-        type=float,
-        default=4,
-        help="take over a run lock older than this (longer than any run)",
-    )
     p.set_defaults(func=cmd_sweep)
     p = sub.add_parser("report")
     p.add_argument("--env", required=True, choices=("stage", "prod"))
@@ -515,6 +568,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--sema-app", default="sema-app", help="your signed-in CLI (an owner of the canary org)"
     )
+    p.add_argument("--api-origin", default="", help="defaults to the environment's api_origin")
     p.set_defaults(func=cmd_rotate_keys)
     return parser
 

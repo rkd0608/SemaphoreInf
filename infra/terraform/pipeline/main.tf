@@ -203,9 +203,11 @@ resource "aws_codebuild_project" "release" {
   name         = "semafore-release-${each.key}"
   description  = "Build the Semafore release and roll it out to ${each.key}"
   service_role = aws_iam_role.release[each.key].arn
-  # Host soak windows and the release canary (an 8B model start on an H100) run inside the
-  # release; a timeout mid-canary leaves its apps to the hourly sweeper (canary.tf).
-  build_timeout = 240
+  # Build (~30 min), host rolls with soak windows (~20), the release canary at its worst case
+  # (every deadline of a CPU app on two CLIs and an 8B model on an H100: ~232 min) and a full
+  # rollback (~25) must all fit, so a timeout never cuts a rollback in half. A timeout mid-canary
+  # leaves its apps to the hourly sweeper (canary.tf).
+  build_timeout = 360
 
   source {
     type      = "CODEPIPELINE"

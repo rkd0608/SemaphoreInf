@@ -612,6 +612,7 @@ def cmd_release(args) -> None:
     publish_agent(release)
     scripts = role_scripts()
     release_gate.save_role_scripts(env, release.agent_sha256, scripts)
+    release_gate.save_migrations(env, release.agent_sha256, ROOT / "infra/migrations")
     updated: list[str] = []
     try:
         install_release(env, release)
@@ -654,8 +655,9 @@ def install_release(env: Environment, release: Release) -> None:
 
 def rollback(env: Environment, previous: dict, updated: list[str], *, failed: Release, reason: str) -> None:
     """Put the previous release back: its agent (content-addressed, immutable), its fleet catalog
-    pins and, on every host the failed release touched, its own role script. Migrations stay:
-    they are additive and the old binary applies only its own list."""
+    pins, its migration files and, on every host the failed release touched, its own role script.
+    Schema changes the failed release applied stay (migrations are additive); the old binary
+    migrates from its own files again."""
     sha = previous["agent_sha256"]
     log(f"rolling back to {previous.get('version')} ({sha[:12]}) on {updated or 'no hosts'}")
     try:
@@ -665,6 +667,8 @@ def rollback(env: Environment, previous: dict, updated: list[str], *, failed: Re
             env.aws("s3", "cp", "--only-show-errors", str(agent),
                     f"s3://{env.outputs['artifact_bucket']}/bootstrap/sema-app")
             update_fleet_catalog(env, target)
+            if not release_gate.restore_migrations(env, sha):
+                log("the previous release's migration files were not saved; the failed release's files stay")
             names = sorted({role_script_name(name) for name in ROLL_ORDER})
             scripts = release_gate.load_role_scripts(env, sha, names)
             if scripts is None:

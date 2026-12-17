@@ -21,9 +21,10 @@ from dataclasses import dataclass
 
 import canary_apps
 import canary_timeline as timeline
-from canary_cli import CanaryRefused, CliFailed
+from canary_cli import CanaryRefused, CliFailed, redact
 from canary_config import FAULTS, SHARED_IMPACT_FAULTS
-from canary_run import CanaryRun, RunOptions, Step, StepFailed, evaluate_slos
+from canary_run import CanaryRun, RunOptions, SetupProblem, Step, StepFailed, evaluate_slos
+from canary_store import mark_gpu_start
 
 TRIGGER_PHASES = {
     "worker-kill": ("weight_download", "image_pull", "app_start"),
@@ -128,7 +129,11 @@ def worker_still_running(tools: FaultTools, worker: Worker) -> bool:
     try:
         if worker.provider == "nebius":
             got = tools.nebius("compute", "instance", "get", "--id", worker.instance)
-            return (got.get("status", {}).get("state", "") or "").upper() not in ("DELETED", "DELETING", "")
+            return (got.get("status", {}).get("state", "") or "").upper() not in (
+                "DELETED",
+                "DELETING",
+                "",
+            )
         described = json.loads(
             tools.aws("ec2", "describe-instances", "--instance-ids", worker.instance) or "{}"
         )
@@ -160,7 +165,14 @@ class FaultRun(CanaryRun):
         self.record["trigger"] = "fault"
         self.record["fault"] = {"case": case}
 
-    def run_step(self, step: Step) -> None:
+    def extra_step_s(self) -> float:
+        """The recovery wait, which holds the machine on top of the normal deadlines."""
+        app = self.o.config.apps[self.o.only_apps[0]]
+        if "recovery_s" in app.slo:
+            return app.slo["recovery_s"].max_s
+        return DEFAULT_RECOVERY_S["gpu" if app.uses_gpu else "cpu"]
+
+    def run_step(self, step: Step, last: bool = True) -> None:
         o, app = self.o, step.app
         cli = o.clis[step.role]
         rec = step.record = {
@@ -190,8 +202,12 @@ class FaultRun(CanaryRun):
 
         try:
             project = canary_apps.prepare(cli, app, o.workdir / self.run_id / step.role)
-            self.record["gpu_deployed"] = self.record["gpu_deployed"] or app.uses_gpu
-            self.created.append(app.name)
+            if app.uses_gpu:
+                mark_gpu_start(o.store, o.clock.now().strftime("%Y-%m-%d"), self.run_id, app.key)
+                self.record["gpu_deployed"] = True
+            if app.name not in self.created:
+                self.created.append(app.name)
+            self.reopen(cli, app, rec)
             ready, started = self.deploy_and_watch(cli, app, project, rec, hook=hook)
             rec["injected"] = injected
             if not injected:
@@ -213,22 +229,29 @@ class FaultRun(CanaryRun):
             values["recovery_s"] = round(ready_at - injected["at"], 1)
             rec["recovery_s"] = values["recovery_s"]
             values["first_request_s"] = self.request(cli, app, project, rec)
+            rec["completed"] = True
+        except SetupProblem as problem:
+            rec["problem"] = redact(str(problem))
+            self.problems.append(rec["problem"])
         except (StepFailed, CliFailed, CanaryRefused) as error:
-            rec["error"] = str(error)
+            rec["error"] = redact(str(error))
             self.failures.append(rec["error"])
             self.diagnose(cli, app, rec)
         finally:
-            if app.name in self.created:
-                rec["teardown_ok"] = self.delete(cli, app.name)
+            if last and app.name in self.created:
+                rec["teardown"] = self.release(cli, app.name)
+                rec["teardown_ok"] = bool(rec["teardown"])
+                self.created.remove(app.name)
                 if not rec["teardown_ok"]:
                     self.leaks.append(app.name)
-                    self.created.remove(app.name)
             for worker in self.workers:
                 if worker_still_running(self.tools, worker):
                     self.leaks.append(f"{worker.provider}:{worker.instance}")
             rec["slo"] = evaluate_slos(app, values, fault=True)
             for slo in rec["slo"]:
-                if slo["enforce"] and not slo["ok"] and "error" not in rec:
+                # Only a step that ran to the end is judged by its SLOs; an error, a set-up
+                # problem or an interruption already decided it.
+                if slo["enforce"] and not slo["ok"] and rec.get("completed"):
                     self.failures.append(
                         f"{app.key}: SLO {slo['name']} {slo['value_s']} > {slo['max_s']}s"
                     )

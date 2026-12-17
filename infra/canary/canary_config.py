@@ -26,6 +26,14 @@ SHARED_IMPACT_FAULTS = frozenset({"api-restart"})
 # Deadlines the worst-case cost estimate adds to every app's ready timeout.
 REQUEST_BUDGET_S = 300
 TEARDOWN_BUDGET_S = 900
+# How the canary gives machines back after each app:
+# - "suspend": `app suspend`, confirmed when the API reports traffic_phase "suspended" (no session
+#   and no allocation left). Needs only deploy:write, so it works with today's service keys; the
+#   apps (and their sessions:mint keys) persist, and each run redeploys over the suspended app.
+# - "delete": `app delete --wait`, confirmed by the API's "deleted" phase. Service keys cannot
+#   delete apps today (DeleteOrgApp needs manage), and deleting an app revokes its session keys,
+#   so this mode needs an API change first (ADR-145); a refused delete falls back to suspend.
+TEARDOWN_MODES = ("suspend", "delete")
 
 
 class ConfigError(ValueError):
@@ -95,6 +103,7 @@ class EnvCanary:
     max_run_usd: float
     max_gpu_runs_per_day: int
     nebius_cluster_prefix: str
+    teardown: str = "suspend"
 
 
 @dataclass(frozen=True)
@@ -239,6 +248,8 @@ def _environment(name: str, raw: dict) -> EnvCanary:
     )
     origin = raw.get("api_origin", "")
     _require(origin == "" or origin.startswith("https://"), f"{name}: api_origin must be https")
+    teardown = raw.get("teardown", "suspend")
+    _require(teardown in TEARDOWN_MODES, f"{name}: teardown must be one of {TEARDOWN_MODES}")
     return EnvCanary(
         name=name,
         enabled=bool(raw.get("enabled", False)),
@@ -251,6 +262,7 @@ def _environment(name: str, raw: dict) -> EnvCanary:
         max_run_usd=float(raw.get("max_run_usd", 10)),
         max_gpu_runs_per_day=int(raw.get("max_gpu_runs_per_day", 4)),
         nebius_cluster_prefix=raw.get("nebius_cluster_prefix", f"{name}-"),
+        teardown=teardown,
     )
 
 
