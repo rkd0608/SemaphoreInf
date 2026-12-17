@@ -1,0 +1,37 @@
+{
+  "driver": {
+    "file": "NVIDIA-Linux-x86_64-595.112.13.run",
+    "url": "https://download.nvidia.com/XFree86/Linux-x86_64/595.112.13/NVIDIA-Linux-x86_64-595.112.13.run",
+    "sha256": "786bdedcb2fee53dcac627cdbdee9a25fcac50c7ac7c660b2398334c25cc833f",
+    "size": 423376038,
+    "pin_basis": "NVIDIA-Linux-x86_64-595.112.13.run.sha256sum published beside the driver; size from the HTTPS response (read 2026-12-17)"
+  },
+  "toolkit": {
+    "file": "nvidia-container-toolkit_1.18.0_deb_amd64.tar.gz",
+    "url": "https://github.com/NVIDIA/nvidia-container-toolkit/releases/download/v1.18.0/nvidia-container-toolkit_1.18.0_deb_amd64.tar.gz",
+    "sha256": "7b38bfa7798e5321f327a043cd110e0e92a46acb8d333eb4a0e60ca03ff2f7d2",
+    "size": 9732427,
+    "pin_basis": "NVIDIA release asset digest (unchanged from dist/r7-image-artifacts-a)"
+  },
+  "docker": {
+    "file": "docker-28.3.0.tgz",
+    "url": "https://download.docker.com/linux/static/stable/x86_64/docker-28.3.0.tgz",
+    "sha256": "f3cd1cc6e79b78a5f4ac007dcde7ffc0c7f34926f5bff3a0452cccbd5633bd75",
+    "size": 81874097,
+    "pin_basis": "unchanged from dist/r7-image-artifacts-a"
+  },
+  "fabricmanager": {
+    "file": "nvidia-fabricmanager_595.112.13-1ubuntu1_amd64.deb",
+    "url": "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/nvidia-fabricmanager_595.112.13-1ubuntu1_amd64.deb",
+    "sha256": "24e5da7046932c06c99552053166d3240efbe30017c6f1e6ca8743c9a3d93555",
+    "size": 9805544,
+    "pin_basis": "SHA256 and Size from the CUDA ubuntu2404 x86_64 repository Packages index over HTTPS (read 2026-12-17); verify the index against the repository's signed InRelease before freezing"
+  },
+  "nscq": {
+    "file": "libnvidia-nscq_595.112.13-1ubuntu1_amd64.deb",
+    "url": "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/libnvidia-nscq_595.112.13-1ubuntu1_amd64.deb",
+    "sha256": "e0182f1325bf13107579e38d6be13663b1851e12747c1479e79a4ea72046d87f",
+    "size": 430496,
+    "pin_basis": "SHA256 and Size from the CUDA ubuntu2404 x86_64 repository Packages index over HTTPS (read 2026-12-17); verify the index against the repository's signed InRelease before freezing"
+  }
+}

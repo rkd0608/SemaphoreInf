@@ -208,13 +208,13 @@ func (s *Store) HandoffBuildPublication(ctx context.Context, request BuildPublic
 		first := current.State != "active"
 		revision, rollout := current.ActiveRevision, ""
 		if first || (current.SpecSHA256 == digest && current.ResolvedImage != nil && *current.ResolvedImage == image && slices.Equal(current.SecretVersions, refs)) {
-			if err := deployOrgAppTx(ctx, tx, actor, pub.Org, op.App, raw, digest, refs, &image, &current); err != nil {
+			if err := deployOrgAppTx(ctx, tx, actor, pub.Org, op.App, raw, digest, refs, &image, "", &current); err != nil {
 				return err
 			}
 			revision = current.ActiveRevision
 		} else {
 			var child OrgDeployment
-			if err := stageOrgRevisionTx(ctx, tx, actor, pub.Org, op.App, op.ID, op.requestHash, "", raw, digest, refs, &image, &child); err != nil {
+			if err := stageOrgRevisionTx(ctx, tx, actor, pub.Org, op.App, op.ID, op.requestHash, "", raw, digest, refs, &image, "", &child); err != nil {
 				return err
 			}
 			revision, rollout = child.RevisionID, child.ID

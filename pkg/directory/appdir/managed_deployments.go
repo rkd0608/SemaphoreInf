@@ -140,13 +140,13 @@ func (s *Store) SubmitManagedDeployment(ctx context.Context, token, org, app, ke
 		revision, baseline, rollout := current.ActiveRevision, current.ActiveRevision, ""
 		first := current.State != "active"
 		if first || (current.SpecSHA256 == digest && current.ResolvedImage != nil && *current.ResolvedImage == *image && slices.Equal(current.SecretVersions, refs)) {
-			if err := deployOrgAppTx(ctx, tx, actor, org, app, raw, digest, refs, image, &current); err != nil {
+			if err := deployOrgAppTx(ctx, tx, actor, org, app, raw, digest, refs, image, "", &current); err != nil {
 				return err
 			}
 			revision = current.ActiveRevision
 		} else {
 			var candidate OrgDeployment
-			if err := stageOrgRevisionTx(ctx, tx, actor, org, app, id, request, "", raw, digest, refs, image, &candidate); err != nil {
+			if err := stageOrgRevisionTx(ctx, tx, actor, org, app, id, request, "", raw, digest, refs, image, "", &candidate); err != nil {
 				return err
 			}
 			revision, rollout = candidate.RevisionID, candidate.ID

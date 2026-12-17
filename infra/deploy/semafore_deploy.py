@@ -466,38 +466,83 @@ def wait_targets(env: Environment) -> None:
         raise TimeoutError(f"targets not healthy: {sorted(pending)}")
 
 
+# Optional provider catalog fields this checkout's binary reads. Older binaries refuse unknown
+# catalog fields, so the release record names them and a rollback to a release that does not
+# list one sets that field aside (ADR-146).
+CATALOG_FEATURES = ("cuda",)
+CUDA_FACTS = "cuda-facts.json"
+
+
 def record(env: Environment, release: Release, **extra) -> None:
     """Remember which release the environment runs, beside its bootstrap files."""
     body = {"version": release.version, "agent_sha256": release.agent_sha256,
-            "deployed_at": datetime.now(UTC).isoformat(timespec="seconds"), **extra}
+            "deployed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "catalog_features": list(CATALOG_FEATURES), **extra}
     release_gate.write_json(env, release_gate.RELEASE_KEY, body)
 
 
-def update_fleet_catalog(env: Environment, release: Release) -> None:
+def pin_fleet(catalog: dict, nebius: dict, agent_sha256: str, agent_url: str, *,
+              cuda_supported: bool, saved_cuda: dict) -> tuple[dict, dict, dict]:
+    """The fleet files pointed at an agent, with each GPU profile's CUDA fact handled.
+
+    With a binary that reads `cuda`, declared facts (and any set aside by an earlier rollback)
+    are checked against the profile's pinned driver; a disagreement stops the release. With an
+    older binary they are moved into `saved_cuda`, which no binary reads, so it can boot.
+    Facts are never added here: the first declaration is `fleet-image` or a reviewed edit.
+    """
+    import worker_images
+
+    catalog, nebius, saved = json.loads(json.dumps(catalog)), dict(nebius), dict(saved_cuda)
+    updated = 0
+    for profile in catalog["profiles"]:
+        config = profile.get("config", {})
+        if "agent_sha256" in config:
+            config.update(agent_sha256=agent_sha256, agent_url=agent_url)
+            updated += 1
+        name = profile["name"]
+        if not cuda_supported:
+            if "cuda" in profile:
+                saved[name] = profile.pop("cuda")
+            continue
+        declared = profile.get("cuda") or saved.pop(name, None)
+        if declared:
+            profile["cuda"] = worker_images.placement_cuda(config, declared)
+    if not updated:
+        raise RuntimeError("no GPU worker profile with an agent hash in the fleet catalog")
+    nebius.update(agent_sha256=agent_sha256, agent_url=agent_url)
+    return catalog, nebius, saved
+
+
+def update_fleet_catalog(env: Environment, release: Release, *, cuda_supported: bool = True) -> None:
     """Point the GPU fleet at the new agent and re-pin the catalog digests the roles verify."""
     bucket = env.outputs["artifact_bucket"]
     with tempfile.TemporaryDirectory(prefix="sema-fleet-") as directory:
         local = Path(directory)
         for name in ("providers.json", "nebius-profile.json"):
             env.aws("s3", "cp", "--only-show-errors", f"s3://{bucket}/bootstrap/{name}", str(local / name))
-        catalog = json.loads((local / "providers.json").read_text())
-        updated = 0
-        for profile in catalog["profiles"]:
-            config = profile.get("config", {})
-            if "agent_sha256" in config:
-                config.update(agent_sha256=release.agent_sha256, agent_url=release.agent_url)
-                updated += 1
-        if not updated:
-            raise RuntimeError("no GPU worker profile with an agent hash in the fleet catalog")
-        nebius = json.loads((local / "nebius-profile.json").read_text())
-        nebius.update(agent_sha256=release.agent_sha256, agent_url=release.agent_url)
-        files = {
-            "providers.json": (json.dumps(catalog, indent=2) + "\n").encode(),
-            "nebius-profile.json": (json.dumps(nebius, indent=2) + "\n").encode(),
-        }
-        for name, data in files.items():
-            (local / name).write_bytes(data)
-            env.aws("s3", "cp", "--only-show-errors", str(local / name), f"s3://{bucket}/bootstrap/{name}")
+        catalog, nebius, saved = pin_fleet(
+            json.loads((local / "providers.json").read_text()),
+            json.loads((local / "nebius-profile.json").read_text()),
+            release.agent_sha256, release.agent_url,
+            cuda_supported=cuda_supported, saved_cuda=read_cuda_facts(env))
+        write_fleet(env, local, catalog, nebius, saved)
+
+
+def read_cuda_facts(env: Environment) -> dict:
+    return release_gate.read_json(env, "state/" + CUDA_FACTS) or {}
+
+
+def write_fleet(env: Environment, local: Path, catalog: dict, nebius: dict, saved_cuda: dict) -> None:
+    """Upload the fleet files and re-pin the digests the API and controller verify at boot."""
+    bucket = env.outputs["artifact_bucket"]
+    files = {
+        "providers.json": (json.dumps(catalog, indent=2) + "\n").encode(),
+        "nebius-profile.json": (json.dumps(nebius, indent=2) + "\n").encode(),
+    }
+    for name, data in files.items():
+        (local / name).write_bytes(data)
+        env.aws("s3", "cp", "--only-show-errors", str(local / name), f"s3://{bucket}/bootstrap/{name}")
+    release_gate.write_json(env, "state/" + CUDA_FACTS, saved_cuda)
     catalog_sha = hashlib.sha256(files["providers.json"]).hexdigest()
     profile_sha = hashlib.sha256(files["nebius-profile.json"]).hexdigest()
     for role in ("api", "controller"):
@@ -508,6 +553,73 @@ def update_fleet_catalog(env: Environment, release: Release) -> None:
         if role == "api":
             settings["fleet"]["nebius_profile_sha256"] = profile_sha
         env.put_parameter(f"{role}-runtime", json.dumps(settings))
+
+
+def switch_worker_image(catalog: dict, nebius: dict, placement: str, image: str,
+                        images: dict | None = None) -> tuple[dict, dict, dict]:
+    """The fleet files with one placement booting another worker image (ADR-146).
+
+    The image ID, the pinned GPU profile digest (so the driver every new worker's preflight
+    demands) and the placement's `cuda.driver_max` move together. Workers already running keep
+    the VM they booted: Nebius worker identity does not include the image, so they keep serving
+    until they are released, and only workers created afterwards boot the new image.
+    Returns the new catalog, the new Nebius profile file and a summary of the change.
+    """
+    import worker_images
+
+    catalog = json.loads(json.dumps(catalog))
+    matches = [p for p in catalog["profiles"] if p["name"] == placement]
+    if len(matches) != 1 or matches[0].get("provider") != "nebius":
+        raise SystemExit(f"no single Nebius placement named {placement!r} in the fleet catalog")
+    profile = matches[0]
+    before = {k: profile["config"].get(k) for k in ("image_id", "gpu_profile_sha256")}
+    before["cuda"] = profile.get("cuda")
+    shared = nebius == profile["config"]  # the API verifies this placement's workers from the file
+    profile["config"] = worker_images.select_image(profile["config"], image, images)
+    cuda = worker_images.placement_cuda(profile["config"])
+    if cuda is None:
+        raise SystemExit(f"{placement}: image {image} has no recorded CUDA maximum")
+    if (profile.get("cuda") or {}).get("forward_compatible_major"):
+        raise SystemExit(f"{placement} declares a forward-compatible major; review it by hand before switching")
+    profile["cuda"] = cuda
+    if shared:
+        nebius = dict(profile["config"])
+    after = {k: profile["config"][k] for k in ("image_id", "gpu_profile_sha256")} | {"cuda": cuda}
+    return catalog, nebius, {"placement": placement, "image": image, "before": before, "after": after,
+                             "nebius_profile_file": "updated" if shared else "unchanged"}
+
+
+def cmd_fleet_image(args) -> None:
+    """Show, and with --apply make, a placement's switch to another worker image."""
+    env = Environment(ENVS[args.env])
+    env.load_outputs()
+    live = release_gate.read_json(env, release_gate.RELEASE_KEY) or {}
+    if "cuda" not in live.get("catalog_features", []):
+        raise SystemExit(f"{args.env} runs {live.get('version', 'an unrecorded release')}, which does not "
+                         "read catalog CUDA facts; release this checkout first")
+    bucket = env.outputs["artifact_bucket"]
+    with tempfile.TemporaryDirectory(prefix="sema-fleet-") as directory:
+        local = Path(directory)
+        for name in ("providers.json", "nebius-profile.json"):
+            env.aws("s3", "cp", "--only-show-errors", f"s3://{bucket}/bootstrap/{name}", str(local / name))
+        catalog, nebius, summary = switch_worker_image(
+            json.loads((local / "providers.json").read_text()),
+            json.loads((local / "nebius-profile.json").read_text()), args.placement, args.image)
+        print(json.dumps(summary, indent=2))
+        if not args.apply:
+            log("dry run: nothing changed. Pass --apply to switch; new workers then boot the new image")
+            return
+        write_fleet(env, local, catalog, nebius, read_cuda_facts(env))
+    # The API (deploy preflight) and the controller (placement) read the catalog at boot.
+    with tempfile.TemporaryDirectory(prefix="sema-fleet-agent-") as directory:
+        sha = live["agent_sha256"]
+        agent = release_gate.download_agent(f"{DOWNLOAD_ORIGIN}/agent/{sha}/sema-linux-amd64", sha, Path(directory))
+        current = Release(agent.parent, live.get("version", "live"), sha, "")
+        roll(env, current, None, release_gate.load_role_scripts(
+            env, sha, sorted({role_script_name(n) for n in ROLL_ORDER})), only=["api", "controller"])
+    record(env, current, **{k: v for k, v in live.items() if k not in ("version", "agent_sha256", "deployed_at")},
+           worker_image={args.placement: args.image})
+    log(f"{args.placement} now boots {args.image} for new workers; running workers are unchanged")
 
 
 def sync_api_settings(env: Environment) -> None:
@@ -666,7 +778,7 @@ def rollback(env: Environment, previous: dict, updated: list[str], *, failed: Re
             target = Release(agent.parent, previous.get("version", "previous"), sha, "")
             env.aws("s3", "cp", "--only-show-errors", str(agent),
                     f"s3://{env.outputs['artifact_bucket']}/bootstrap/sema-app")
-            update_fleet_catalog(env, target)
+            update_fleet_catalog(env, target, cuda_supported="cuda" in previous.get("catalog_features", []))
             if not release_gate.restore_migrations(env, sha):
                 log("the previous release's migration files were not saved; the failed release's files stay")
             names = sorted({role_script_name(name) for name in ROLL_ORDER})
@@ -868,6 +980,12 @@ def build_parser() -> argparse.ArgumentParser:
                            help="let the canary rent a GPU for the 8B app (costs money)")
             p.add_argument("--no-rollback", action="store_true",
                            help="on a failed gate, leave the new release in place")
+    p = sub.add_parser("fleet-image", help="switch a GPU placement to another worker image (ADR-146)")
+    p.add_argument("--env", choices=ENVS, required=True)
+    p.add_argument("--placement", required=True, help="catalog profile name, such as nebius-h100")
+    p.add_argument("--image", required=True, help="worker image from infra/worker-image-nebius/images.json")
+    p.add_argument("--apply", action="store_true", help="write the catalog and restart the API and controller")
+    p.set_defaults(func=cmd_fleet_image)
     p = sub.add_parser("down")
     p.add_argument("--env", choices=ENVS, required=True)
     p.add_argument("--yes", action="store_true", help="destroy without typing the environment name")

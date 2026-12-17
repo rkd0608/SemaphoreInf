@@ -103,7 +103,7 @@ SELECT count(*) FROM (
 	return nil
 }
 
-func insertOrgRevision(ctx context.Context, tx pgx.Tx, org, app string, spec json.RawMessage, digest string, refs []string, image *appspec.ResolvedImage) (OrgRevision, error) {
+func insertOrgRevision(ctx context.Context, tx pgx.Tx, org, app string, spec json.RawMessage, digest string, refs []string, image *appspec.ResolvedImage, imageCUDA string) (OrgRevision, error) {
 	if refs == nil {
 		refs = []string{}
 	}
@@ -111,6 +111,10 @@ func insertOrgRevision(ctx context.Context, tx pgx.Tx, org, app string, spec jso
 	err := tx.QueryRow(ctx, `
 INSERT INTO app_org_revisions (revision_id,org_id,app,spec,spec_sha256,secret_versions,resolved_image,created_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp()) RETURNING created_at`, row.ID, org, app, spec, digest, refs, image).Scan(&row.CreatedAt)
+	if err == nil && imageCUDA != "" {
+		// Written only when known (migration 0106), so the controller can route it (ADR-146).
+		_, err = tx.Exec(ctx, `UPDATE app_org_revisions SET image_cuda=$2 WHERE revision_id=$1`, row.ID, imageCUDA)
+	}
 	return row, err
 }
 
@@ -162,10 +166,11 @@ func (s *Store) StageOrgDeploymentWithImageProof(ctx context.Context, token, org
 	var op OrgDeployment
 	err = s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
 		// After authorisation, so only the org's deployers learn the fleet's driver facts.
-		if err := s.checkImageCUDA(app, spec, proof); err != nil {
+		imageCUDA, err := s.checkImageCUDA(app, spec, proof)
+		if err != nil {
 			return err
 		}
-		return stageOrgRevisionTx(ctx, tx, actor, org, app, key, hashKey(request), "", spec, digest, refs, image, &op)
+		return stageOrgRevisionTx(ctx, tx, actor, org, app, key, hashKey(request), "", spec, digest, refs, image, imageCUDA, &op)
 	})
 	return op, err
 }
@@ -183,13 +188,13 @@ func (s *Store) StageOrgRollback(ctx context.Context, token, org, app, key, sour
 func (s *Store) stageOrgRevision(ctx context.Context, token, org, app, key, requestHash, source string, spec json.RawMessage, digest string, refs []string, image *appspec.ResolvedImage) (OrgDeployment, error) {
 	var op OrgDeployment
 	err := s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
-		return stageOrgRevisionTx(ctx, tx, actor, org, app, key, requestHash, source, spec, digest, refs, image, &op)
+		return stageOrgRevisionTx(ctx, tx, actor, org, app, key, requestHash, source, spec, digest, refs, image, "", &op)
 	})
 	return op, err
 }
 
 // stageOrgRevisionTx records a candidate using the caller's organization write lock.
-func stageOrgRevisionTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app, key, requestHash, source string, spec json.RawMessage, digest string, refs []string, image *appspec.ResolvedImage, op *OrgDeployment) error {
+func stageOrgRevisionTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app, key, requestHash, source string, spec json.RawMessage, digest string, refs []string, image *appspec.ResolvedImage, imageCUDA string, op *OrgDeployment) error {
 	current, err := lockOrgApp(ctx, tx, org, app)
 	if err != nil {
 		return err
@@ -202,11 +207,11 @@ func stageOrgRevisionTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app
 	}
 	if source != "" {
 		err := tx.QueryRow(ctx, `
-SELECT v.spec,v.spec_sha256,v.secret_versions,v.resolved_image FROM app_org_revisions v
+SELECT v.spec,v.spec_sha256,v.secret_versions,v.resolved_image,COALESCE(to_jsonb(v)->>'image_cuda','') FROM app_org_revisions v
 WHERE v.org_id=$1 AND v.app=$2 AND v.revision_id=$3 AND v.created_at>=`+incarnationStart("$1", "$2")+`
 AND (NOT EXISTS (SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=$1 AND o.app=$2 AND o.revision_id=v.revision_id)
      OR EXISTS (SELECT 1 FROM app_org_deployment_operations o WHERE o.org_id=$1 AND o.app=$2 AND o.revision_id=v.revision_id AND o.state='promoted'))`,
-			org, app, source).Scan(&spec, &digest, &refs, &image)
+			org, app, source).Scan(&spec, &digest, &refs, &image, &imageCUDA)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -266,7 +271,7 @@ FROM app_org_deployment_operations WHERE org_id=$1 AND state='staged'`, org, app
 		}
 		return err
 	}
-	revision, err := insertOrgRevision(ctx, tx, org, app, spec, digest, refs, image)
+	revision, err := insertOrgRevision(ctx, tx, org, app, spec, digest, refs, image, imageCUDA)
 	if err != nil {
 		return err
 	}

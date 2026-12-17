@@ -92,3 +92,85 @@ def test_logs_subcommand_is_registered():
     parser = deploy.build_parser()
     args = parser.parse_args(["logs", "--env", "prod", "--id", "req_" + "C" * 26, "--since", "6h"])
     assert args.func is deploy.cmd_logs and args.since == "6h" and args.roles == "api,controller,gateway"
+
+
+# -- GPU worker images and catalog CUDA facts (ADR-146) -----------------------------------------
+
+import json as _json
+
+import pytest
+import worker_images
+
+R575 = "fb85f3d4b8757346d7168440c9aebb49b77711368ee1c3324bc89d769ae0de8b"
+R595 = "d33a0aab91cac2d421a658bfce58240bc4ad1ce21befae8799507893b3029309"
+
+
+def h100(sha=R575, image="computeimage-e00q00k3ynmtj8rs8k"):
+    return {"gpu": {"type": "H100", "count": 1}, "gpu_profile_sha256": sha, "image_id": image,
+            "agent_sha256": "a" * 64, "agent_url": "https://old"}
+
+
+def fleet(cuda=None):
+    profile = {"name": "nebius-h100", "provider": "nebius", "config": h100()}
+    if cuda:
+        profile["cuda"] = cuda
+    return {"profiles": [profile]}
+
+
+def baked_images():
+    images = worker_images.load_images()
+    images["h100-r595"] = dict(images["h100-r595"], image_id="computeimage-e00new595img", status="baked")
+    return images
+
+
+def test_pin_fleet_checks_declared_facts_and_never_adds_new_ones():
+    catalog, nebius, saved = deploy.pin_fleet(fleet(), h100(), "b" * 64, "https://new",
+                                                        cuda_supported=True, saved_cuda={})
+    assert "cuda" not in catalog["profiles"][0] and saved == {}
+    assert catalog["profiles"][0]["config"]["agent_sha256"] == "b" * 64 and nebius["agent_url"] == "https://new"
+    catalog, _, _ = deploy.pin_fleet(fleet({"driver_max": "12.9"}), h100(), "b" * 64, "u",
+                                              cuda_supported=True, saved_cuda={})
+    assert catalog["profiles"][0]["cuda"] == {"driver_max": "12.9"}
+    with pytest.raises(worker_images.WorkerImageMismatch):
+        deploy.pin_fleet(fleet({"driver_max": "13.2"}), h100(), "b" * 64, "u",
+                                  cuda_supported=True, saved_cuda={})
+
+
+def test_rollback_to_an_older_binary_sets_facts_aside_and_the_next_release_restores_them():
+    catalog, _, saved = deploy.pin_fleet(fleet({"driver_max": "12.9"}), h100(), "c" * 64, "u",
+                                                  cuda_supported=False, saved_cuda={})
+    assert "cuda" not in catalog["profiles"][0]
+    assert saved == {"nebius-h100": {"driver_max": "12.9"}}
+    restored, _, left = deploy.pin_fleet(catalog, h100(), "d" * 64, "u",
+                                                  cuda_supported=True, saved_cuda=saved)
+    assert restored["profiles"][0]["cuda"] == {"driver_max": "12.9"} and left == {}
+
+
+def test_switch_worker_image_moves_image_profile_and_cuda_together_and_back():
+    images = baked_images()
+    catalog, nebius, summary = deploy.switch_worker_image(fleet({"driver_max": "12.9"}), h100(),
+                                                                   "nebius-h100", "h100-r595", images)
+    config = catalog["profiles"][0]["config"]
+    assert config["image_id"] == "computeimage-e00new595img" and config["gpu_profile_sha256"] == R595
+    assert catalog["profiles"][0]["cuda"] == {"driver_max": "13.2"}
+    assert nebius == config and summary["nebius_profile_file"] == "updated"
+    assert config["agent_sha256"] == "a" * 64  # nothing else moves
+    back, nebius_back, _ = deploy.switch_worker_image(catalog, nebius, "nebius-h100", "h100-r575", images)
+    assert back == fleet({"driver_max": "12.9"}) and nebius_back == h100()
+
+
+def test_switch_worker_image_refuses_unbaked_unknown_or_ambiguous_targets():
+    with pytest.raises(worker_images.WorkerImageMismatch, match="pending_bake"):
+        deploy.switch_worker_image(fleet(), h100(), "nebius-h100", "h100-r595")
+    with pytest.raises(SystemExit):
+        deploy.switch_worker_image(fleet(), h100(), "nebius-l40s", "h100-r575", baked_images())
+    forward = fleet({"driver_max": "12.9", "forward_compatible_major": 13})
+    with pytest.raises(SystemExit, match="forward-compatible"):
+        deploy.switch_worker_image(forward, h100(), "nebius-h100", "h100-r595", baked_images())
+
+
+def test_fleet_image_subcommand_is_registered_and_dry_run_by_default():
+    args = deploy.build_parser().parse_args(
+        ["fleet-image", "--env", "stage", "--placement", "nebius-h100", "--image", "h100-r595"])
+    assert args.func is deploy.cmd_fleet_image and not args.apply
+    _json.dumps(vars(args), default=str)

@@ -286,6 +286,9 @@ type AllocatorConfig struct {
 	// API signs the worker's artifact grants from that placement's store (ADR-112). Empty
 	// records nothing (a single-placement controller); requires migration 0068 when set.
 	Placement string
+	// Driver is the placement's declared CUDA driver fact from the provider catalog (ADR-146);
+	// a revision whose recorded image CUDA it cannot run is refused here, before a create.
+	Driver PlacementDriver
 }
 
 // Pricing is an hourly price in micro-units of the operator's currency.
@@ -450,6 +453,9 @@ func (a *Allocator) allocate(ctx context.Context, rec AppRecord, limits allocLim
 				return err
 			}
 			if err := CheckPreparedPlacement(a.cfg.Provider.(PreparedRevisionProvider), spec); err != nil {
+				return err
+			}
+			if err := checkRevisionDriver(ctx, tx, revision, a.cfg.Driver); err != nil {
 				return err
 			}
 			if spec.Artifacts != nil {

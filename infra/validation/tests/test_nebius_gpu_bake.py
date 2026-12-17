@@ -155,3 +155,60 @@ def test_prepulled_record_pairs_each_ref_with_its_id_and_repo_digest():
             prepulled_record([LLM, STT], bad)
     with pytest.raises(RuntimeError, match="prepulled"):
         prepulled_record([LLM], out.replace("b" * 64, "c" * 64).splitlines()[0])
+
+
+# -- named worker image variants (ADR-146) ----------------------------------------------------
+
+import json as _json
+
+import nebius_gpu_bake as bake
+import worker_images as wi
+
+
+def r595_plan():
+    image = wi.load_images()["h100-r595"]
+    return {
+        "worker_image": "h100-r595",
+        "profile": image["gpu_profile"],
+        "artifact_manifest": image["artifact_manifest"],
+        "driver_cuda": "infra/worker-ami/gpu/driver-cuda.json",
+        "files": {
+            image["gpu_profile"]: image["gpu_profile_sha256"],
+            "infra/worker-ami/gpu/driver-cuda.json": wi.sha256_file(wi.DRIVER_CUDA_PATH),
+        },
+    }
+
+
+def r595_inputs():
+    profile = _json.loads((wi.ROOT / "infra/worker-ami/gpu/h100-r595.json").read_text())
+    artifacts = _json.loads((wi.ROOT / "infra/worker-image-nebius/artifacts-r595.json").read_text())
+    return profile, artifacts
+
+
+def test_worker_image_bake_accepts_the_reviewed_variant():
+    profile, artifacts = r595_inputs()
+    bake.check_worker_image(r595_plan(), "H100", profile, artifacts)
+
+
+@pytest.mark.parametrize(
+    "mutate, message",
+    [
+        (lambda plan, prof, art: plan.update(worker_image="h100-r575"), "not a pending"),
+        (lambda plan, prof, art: plan.update(profile="infra/worker-ami/gpu/h100.json"), "pinned profile"),
+        (lambda plan, prof, art: art["driver"].update(sha256="0" * 64), "reviewed manifest"),
+        (lambda plan, prof, art: plan.pop("driver_cuda"), "driver CUDA table"),
+    ],
+)
+def test_worker_image_bake_refuses_any_disagreement(mutate, message):
+    plan = r595_plan()
+    profile, artifacts = r595_inputs()
+    mutate(plan, profile, artifacts)
+    with pytest.raises(ValueError, match=message):
+        bake.check_worker_image(plan, "H100", profile, artifacts)
+
+
+def test_reported_cuda_reads_the_nvidia_smi_banner():
+    banner = "| NVIDIA-SMI 595.112.13   Driver Version: 595.112.13   CUDA Version: 13.2     |"
+    assert bake.reported_cuda(banner) == "13.2"
+    with pytest.raises(RuntimeError):
+        bake.reported_cuda("no driver")

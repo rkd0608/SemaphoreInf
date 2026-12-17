@@ -93,6 +93,8 @@ type catalogPlacement struct {
 	provider       string
 	artifacts      *catalogArtifactStore
 	config         json.RawMessage
+	// cuda is the placement's declared driver fact; the allocator routes by it (ADR-146).
+	cuda parsedCUDA
 }
 
 // Cloud placements need the operational supply monitor, even for one profile.
@@ -162,7 +164,8 @@ func parseProviderPlacements(source io.Reader, selected []string, requestedProvi
 				return nil, fmt.Errorf("profile %q: %w", profile.Name, err)
 			}
 		}
-		if _, err := profile.CUDA.parse(); err != nil {
+		cuda, err := profile.CUDA.parse()
+		if err != nil {
 			return nil, fmt.Errorf("profile %q: %w", profile.Name, err)
 		}
 		factory, err := adapter.Configure(profile.Config)
@@ -172,6 +175,7 @@ func parseProviderPlacements(source io.Reader, selected []string, requestedProvi
 		byName[profile.Name] = catalogPlacement{
 			name: profile.Name, factory: factory, pricing: *profile.Pricing, maxAllocations: profile.MaxAllocations,
 			provider: profile.Provider, artifacts: profile.Artifacts, config: append(json.RawMessage(nil), profile.Config...),
+			cuda: cuda,
 		}
 		providers[profile.Name] = profile.Provider
 	}

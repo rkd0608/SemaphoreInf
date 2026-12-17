@@ -151,3 +151,62 @@ func TestPgImageCUDAPreflightRefusesStageAndDeploy(t *testing.T) {
 		t.Fatalf("stage of the CUDA 12.9 build: %+v %v", staged, err)
 	}
 }
+
+// ADR-146: stage and deploy record the CUDA each GPU revision's image needs, even before any
+// placement declares a driver; the allocator then refuses a placement whose declared driver is
+// too old for it, so a mixed fleet or a driver rollback cannot start a worker that would exit.
+func TestPgImageCUDAIsRecordedAndRoutesPlacements(t *testing.T) {
+	f := newPreparedFleet(t)
+	need := func(revision string) string {
+		var v *string
+		if err := f.s.pool.QueryRow(f.ctx, `SELECT image_cuda FROM app_org_revisions WHERE revision_id=$1`, revision).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		if v == nil {
+			return ""
+		}
+		return *v
+	}
+	stage := func(key, build string, env ...string) string {
+		proof, ref := vllmProof(t, build)
+		spec := f.spec
+		spec.Image, spec.GPU, spec.Env = ref, appspec.GPU{Type: "H100", Count: 1}, env
+		op, err := f.s.StageOrgDeploymentWithImageProof(f.ctx, f.key, f.org, fleetApp, key, f.specJSON(spec), f.digest(spec), nil, proof)
+		if err != nil {
+			t.Fatalf("stage %s: %v", build, err)
+		}
+		return op.RevisionID
+	}
+	cu13 := stage("cu13", "cu132")
+	if got := need(cu13); got != "13.2" {
+		t.Fatalf("CUDA 13 revision recorded %q", got)
+	}
+	compat := stage("compat", "cu132", "VLLM_ENABLE_CUDA_COMPATIBILITY=1")
+	if got := need(compat); got != "" {
+		t.Fatalf("a forward-compatible image recorded a need: %q", got)
+	}
+	route := func(revision string, driver PlacementDriver) error {
+		tx, err := f.s.pool.Begin(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(f.ctx) }()
+		return checkRevisionDriver(f.ctx, tx, revision, driver)
+	}
+	r575 := PlacementDriver{DriverMax: appspec.CUDAVersion{Major: 12, Minor: 9}}
+	r595 := PlacementDriver{DriverMax: appspec.CUDAVersion{Major: 13, Minor: 2}}
+	if err := route(cu13, r575); !errors.Is(err, ErrPlacementUnavailable) || !strings.Contains(err.Error(), "needs CUDA 13.2") {
+		t.Fatalf("a CUDA 12.9 placement took the CUDA 13 revision: %v", err)
+	}
+	for name, err := range map[string]error{
+		"new driver":           route(cu13, r595),
+		"unknown driver":       route(cu13, PlacementDriver{}),
+		"forward compatible":   route(compat, r575),
+		"verified forward lib": route(cu13, PlacementDriver{DriverMax: r575.DriverMax, ForwardCompatibleMajor: 13}),
+		"older revision":       route(f.active(), r575),
+	} {
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

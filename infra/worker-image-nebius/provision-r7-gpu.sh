@@ -32,9 +32,47 @@ if command -v nvidia-smi >/dev/null; then
   echo 'R7 clean builder unexpectedly contains an NVIDIA driver' >&2
   exit 1
 fi
-sh ./NVIDIA-Linux-x86_64-575.57.08.run --silent --dkms
+# The driver is the manifest's pinned installer, and it must be the profile's exact version
+# (the worker preflight refuses any other at every boot). Open kernel modules: NVIDIA's
+# supported module type for Hopper since R560, and the only one for Blackwell.
+driver_info=$(python3 - <<'PY'
+import json, re
+driver = json.load(open('manifest.json'))['driver']['file']
+match = re.fullmatch(r'NVIDIA-Linux-x86_64-([0-9]{3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?)\.run', driver)
+if not match:
+    raise SystemExit('driver artifact is not an NVIDIA Linux x86_64 installer')
+profile = json.load(open('gpu-profile.json'))
+print(driver, match.group(1), profile['driver_version'], profile.get('gpu_count') or 1)
+PY
+)
+read -r driver_file driver_version profile_driver gpu_count <<<"$driver_info"
+[ -n "$driver_version" ] && [ "$driver_version" = "$profile_driver" ] || { echo "driver $driver_version differs from the GPU profile's $profile_driver" >&2; exit 1; }
+sh "./$driver_file" --silent --dkms --kernel-module-type=open
 modprobe nvidia
+grep -q 'Open Kernel Module' /proc/driver/nvidia/version || { echo 'the open NVIDIA kernel module is not loaded' >&2; exit 1; }
 nvidia-smi --query-gpu=uuid,name,memory.total,driver_version --format=csv,noheader,nounits
+# The driver's own CUDA maximum must equal the recorded one for its branch
+# (infra/worker-ami/gpu/driver-cuda.json); the catalog declares that value as cuda.driver_max.
+if [ -f driver-cuda.json ]; then
+  reported=$(nvidia-smi | sed -n 's/.*CUDA Version: *\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)
+  expected=$(python3 -c "import json,sys; print(json.load(open('driver-cuda.json'))['branches'][sys.argv[1].split('.')[0]])" "$driver_version")
+  [ -n "$reported" ] && [ "$reported" = "$expected" ] ||
+    { echo "driver $driver_version reports CUDA ${reported:-none}, recorded maximum is $expected" >&2; exit 1; }
+  echo "driver $driver_version CUDA maximum $reported"
+fi
+# A GPU set (Plan 38) on NVSwitch needs the fabric manager of exactly the driver's version, and
+# NSCQ for its switch telemetry; both come from the manifest, never from a moving apt source.
+if [ "$gpu_count" -gt 1 ]; then
+  for part in fabricmanager nscq; do
+    deb=$(python3 -c "import json,sys; print(json.load(open('manifest.json'))[sys.argv[1]]['file'])" "$part") ||
+      { echo "a multi-GPU image needs the pinned $part package" >&2; exit 1; }
+    [ "$(dpkg-deb -f "$deb" Version)" = "$driver_version-1ubuntu1" ] ||
+      { echo "$part version does not match driver $driver_version" >&2; exit 1; }
+    debs+=("./$deb")
+  done
+  apt-get install -y --no-install-recommends "${debs[@]}"
+  systemctl enable --now nvidia-fabricmanager.service
+fi
 
 mkdir -p docker-static toolkit-deb
 tar -xzf docker-28.3.0.tgz -C docker-static

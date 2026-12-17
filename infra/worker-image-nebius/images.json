@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "note": "Nebius GPU worker images by driver. A catalog placement selects one by name (ADR-146); its image_id, gpu_profile_sha256 and cuda.driver_max move together. Keep the previous variant until its rollback window ends.",
+  "images": {
+    "h100-r575": {
+      "gpu_type": "H100",
+      "image_id": "computeimage-e00q00k3ynmtj8rs8k",
+      "gpu_profile": "infra/worker-ami/gpu/h100.json",
+      "gpu_profile_sha256": "fb85f3d4b8757346d7168440c9aebb49b77711368ee1c3324bc89d769ae0de8b",
+      "cuda_driver_max": "12.9",
+      "artifact_manifest": "dist/r7-image-artifacts-a/manifest.json",
+      "bake": "r7img-h100-m0-20261213-b (dist/m0-h100-bake-20261213-b/result.json, status pass)",
+      "status": "serving"
+    },
+    "h100-r595": {
+      "gpu_type": "H100",
+      "image_id": "",
+      "gpu_profile": "infra/worker-ami/gpu/h100-r595.json",
+      "gpu_profile_sha256": "d33a0aab91cac2d421a658bfce58240bc4ad1ce21befae8799507893b3029309",
+      "cuda_driver_max": "13.2",
+      "artifact_manifest": "dist/r7-image-artifacts-r595/manifest.json",
+      "manifest_source": "infra/worker-image-nebius/artifacts-r595.json",
+      "bake": "",
+      "status": "pending_bake"
+    }
+  }
+}
