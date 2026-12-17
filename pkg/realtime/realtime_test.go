@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -165,5 +166,32 @@ func TestControlMessageShape(t *testing.T) {
 	want := `{"v":1,"message_id":"c_1","session_id":"s","type":"going_away","reason":"drain","deadline":"2026-12-17T20:52:00Z","time_left_ms":120000}`
 	if string(data) != want {
 		t.Fatalf("got %s", data)
+	}
+}
+
+func TestSimulateClaimRoundTripAndOmittedWhenEmpty(t *testing.T) {
+	plain, err := EncodeClaims(Claims{SessionID: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded, _ := base64.RawURLEncoding.DecodeString(plain); strings.Contains(string(decoded), "simulate") {
+		t.Fatalf("simulate sent on a live session: %s", decoded)
+	}
+	header, err := EncodeClaims(Claims{SessionID: "s", Simulate: json.RawMessage(`{"outcome":"model_error","after_s":3}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeClaims(header)
+	if err != nil || string(got.Simulate) != `{"outcome":"model_error","after_s":3}` {
+		t.Fatalf("simulate %s %v", got.Simulate, err)
+	}
+}
+
+func TestStartRefusalsAreTyped(t *testing.T) {
+	if !errors.Is(ErrStartLimitReached.With("x", "model"), ErrStartLimitReached) || ErrStartLimitReached.Type() != "rate_limit_error" {
+		t.Fatal("start_limit_reached")
+	}
+	if ErrStartUnavailable.Status != 503 {
+		t.Fatal("start_unavailable")
 	}
 }

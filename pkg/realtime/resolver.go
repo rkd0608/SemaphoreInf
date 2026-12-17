@@ -72,6 +72,10 @@ type Resolution struct {
 	// Capabilities is the revision's §5.3 capabilities object, opaque to the gateway; nil for
 	// app refs. The gateway never reads it.
 	Capabilities json.RawMessage
+	// StartOnRequest marks a model kept cold until a session asks for it: when no replica is
+	// ready, the gateway records the start with StartRequests before the admission that
+	// starts one.
+	StartOnRequest bool
 }
 
 // Resolver resolves a model reference for a caller (ADR-151 §3, ADR-152). R4-catalog
