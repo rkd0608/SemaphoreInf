@@ -3,6 +3,7 @@ package appdir
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -57,6 +58,10 @@ type AppAllocationRuntime struct {
 	ReleaseRequestedAt *time.Time `json:"release_requested_at,omitempty"`
 	// Weights is the worker's weight download while it starts, until the weights are verified.
 	Weights *WeightProgress `json:"weights,omitempty"`
+	// Start is the worker's first start, phase by phase (ADR-150).
+	Start *StartTimeline `json:"start,omitempty"`
+	// weightBytes is the size the worker reported for its weights, kept for its timeline.
+	weightBytes int64
 }
 
 const appRuntimeInstanceLimit = 50
@@ -188,11 +193,54 @@ ORDER BY (a.state='terminating') DESC, a.updated_at DESC,a.allocation_id LIMIT $
 		if err == nil && downloaded != nil && total != nil && at != nil {
 			a.Weights = &WeightProgress{DownloadedBytes: *downloaded, TotalBytes: *total, UpdatedAt: *at}
 		}
+		if total != nil {
+			a.weightBytes = *total
+		}
 		return a, err
 	})
+	if err != nil {
+		return err
+	}
 	if len(status.Allocations) > appRuntimeInstanceLimit {
 		status.AllocationsTruncated = true
 		status.Allocations = status.Allocations[:appRuntimeInstanceLimit]
 	}
-	return err
+	return readAllocationStarts(ctx, tx, status.Allocations)
+}
+
+// readAllocationStarts times the first few listed allocations' starts. The timelines are
+// diagnostics: a failure to read them is logged and leaves them out instead of failing the
+// status read, inside a savepoint so the status transaction stays usable.
+func readAllocationStarts(ctx context.Context, tx pgx.Tx, allocations []AppAllocationRuntime) error {
+	if len(allocations) == 0 {
+		return nil
+	}
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	starts, err := readStarts(ctx, sp, allocations[:min(len(allocations), maxStatusTimelines)])
+	if err != nil {
+		slog.Warn("app status: start timelines unavailable", "error", err)
+		return sp.Rollback(ctx)
+	}
+	for i, start := range starts {
+		allocations[i].Start = start
+	}
+	return sp.Commit(ctx)
+}
+
+func readStarts(ctx context.Context, tx pgx.Tx, allocations []AppAllocationRuntime) ([]*StartTimeline, error) {
+	if ok, err := hasStartTimelines(ctx, tx); err != nil || !ok {
+		return nil, err
+	}
+	starts := make([]*StartTimeline, len(allocations))
+	for i, a := range allocations {
+		start, err := readStartTimeline(ctx, tx, a.AllocationID, a.RevisionID, a.weightBytes)
+		if err != nil {
+			return nil, err
+		}
+		starts[i] = start
+	}
+	return starts, nil
 }

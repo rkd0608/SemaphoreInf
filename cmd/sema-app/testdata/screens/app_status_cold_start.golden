@@ -1,0 +1,81 @@
+== nocolor
+■ my-app  ● serving
+
+  Workers     2 ready · min warm 1 · max 4
+  Slots       ▰▱▱▱  3 of 4 free · 1 in use
+  Sessions    1 open
+  Hardware    L40S × 1
+  Recycle     reuse · 2 sessions per worker · websocket
+  Rollout     active rev_13a9f0c2 = desired
+  Image       sha256:9f2c1b7e4d3a…
+  Endpoint    /v1/orgs/org_3f9a/apps/my-app/session
+
+  WORKER         PHASE   SESSIONS   UP       REVISION
+  rep_8c1e5d2a   ready   1/2        3h 12m   rev_13a9f0c2
+  rep_19ab77c0   ready   0/2        41m      rev_13a9f0c2
+
+  Last worker start alloc_8c1e5d · serving after 4m22s
+  PHASE                   AT      TOOK    NOTE
+  machine boot            0.0s    1m42s
+  weights                 1m42s   48s     17.5 GB at 363 MB/s
+  image pull              1m42s   1m11s   beside the weights
+  image pull wait         2m30s   23s     waited for that pull
+  artifact verification   2m53s   3.4s
+  container creation      2m57s   0.6s
+  application startup     2m57s   1m24s
+
+  › sema-app app logs --follow --name my-app
+== ascii
+# my-app  * serving
+
+  Workers     2 ready - min warm 1 - max 4
+  Slots       #---  3 of 4 free - 1 in use
+  Sessions    1 open
+  Hardware    L40S x 1
+  Recycle     reuse - 2 sessions per worker - websocket
+  Rollout     active rev_13a9f0c2 = desired
+  Image       sha256:9f2c1b7e4d3a...
+  Endpoint    /v1/orgs/org_3f9a/apps/my-app/session
+
+  WORKER         PHASE   SESSIONS   UP       REVISION
+  rep_8c1e5d2a   ready   1/2        3h 12m   rev_13a9f0c2
+  rep_19ab77c0   ready   0/2        41m      rev_13a9f0c2
+
+  Last worker start alloc_8c1e5d - serving after 4m22s
+  PHASE                   AT      TOOK    NOTE
+  machine boot            0.0s    1m42s
+  weights                 1m42s   48s     17.5 GB at 363 MB/s
+  image pull              1m42s   1m11s   beside the weights
+  image pull wait         2m30s   23s     waited for that pull
+  artifact verification   2m53s   3.4s
+  container creation      2m57s   0.6s
+  application startup     2m57s   1m24s
+
+  > sema-app app logs --follow --name my-app
+== color
+[38;5;215m■[0m [1mmy-app[0m  [38;5;72m● serving[0m
+
+  [38;5;245mWorkers[0m     [38;5;255m2 ready[0m[38;5;245m · min warm 1 · max 4[0m
+  [38;5;245mSlots[0m       [38;5;215m▰[0m[38;5;245m▱▱▱[0m  [38;5;255m3 of 4 free[0m[38;5;245m · 1 in use[0m
+  [38;5;245mSessions[0m    [38;5;255m1 open[0m
+  [38;5;245mHardware[0m    [38;5;255mL40S × 1[0m
+  [38;5;245mRecycle[0m     [38;5;255mreuse[0m[38;5;245m · 2 sessions per worker · websocket[0m
+  [38;5;245mRollout[0m     [38;5;255mactive rev_13a9f0c2[38;5;245m = desired[0m[0m
+  [38;5;245mImage[0m       [38;5;255msha256:9f2c1b7e4d3a…[0m
+  [38;5;245mEndpoint[0m    [38;5;255m/v1/orgs/org_3f9a/apps/my-app/session[0m
+
+  [38;5;245mWORKER[0m         [38;5;245mPHASE[0m   [38;5;245mSESSIONS[0m   [38;5;245mUP[0m       [38;5;245mREVISION[0m
+  [38;5;255mrep_8c1e5d2a[0m   [38;5;72mready[0m   [38;5;255m1/2[0m        [38;5;255m3h 12m[0m   [38;5;255mrev_13a9f0c2[0m
+  [38;5;255mrep_19ab77c0[0m   [38;5;72mready[0m   [38;5;255m0/2[0m        [38;5;255m41m[0m      [38;5;255mrev_13a9f0c2[0m
+
+  [38;5;248mLast worker start alloc_8c1e5d · serving after 4m22s[0m
+  [38;5;245mPHASE[0m                   [38;5;245mAT[0m      [38;5;245mTOOK[0m    [38;5;245mNOTE[0m
+  [38;5;255mmachine boot[0m            [38;5;245m0.0s[0m    [38;5;255m1m42s[0m
+  [38;5;255mweights[0m                 [38;5;245m1m42s[0m   [38;5;255m48s[0m     [38;5;245m17.5 GB at 363 MB/s[0m
+  [38;5;255mimage pull[0m              [38;5;245m1m42s[0m   [38;5;255m1m11s[0m   [38;5;245mbeside the weights[0m
+  [38;5;255mimage pull wait[0m         [38;5;245m2m30s[0m   [38;5;255m23s[0m     [38;5;245mwaited for that pull[0m
+  [38;5;255martifact verification[0m   [38;5;245m2m53s[0m   [38;5;255m3.4s[0m
+  [38;5;255mcontainer creation[0m      [38;5;245m2m57s[0m   [38;5;255m0.6s[0m
+  [38;5;255mapplication startup[0m     [38;5;245m2m57s[0m   [38;5;255m1m24s[0m
+
+  [38;5;245m›[0m [38;5;255msema-app app logs --follow --name my-app[0m

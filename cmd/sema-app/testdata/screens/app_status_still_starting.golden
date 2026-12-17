@@ -1,0 +1,54 @@
+== nocolor
+■ my-app  ● serving
+
+  Workers     2 ready · min warm 1 · max 4
+  Sessions    1 open
+  Hardware    L40S × 1
+  Recycle     reuse · 2 sessions per worker · websocket
+  Rollout     active rev_13a9f0c2 = desired
+  Image       sha256:9f2c1b7e4d3a…
+  Endpoint    /v1/orgs/org_3f9a/apps/my-app/session
+
+  Last worker start alloc_02ff · still starting
+  PHASE          AT      TOOK      NOTE
+  machine boot   0.0s    1m04s
+  weights        1m04s   running
+  image pull     1m05s   12s       failed; the replica pulls it itself
+
+  › sema-app app logs --follow --name my-app
+== ascii
+# my-app  * serving
+
+  Workers     2 ready - min warm 1 - max 4
+  Sessions    1 open
+  Hardware    L40S x 1
+  Recycle     reuse - 2 sessions per worker - websocket
+  Rollout     active rev_13a9f0c2 = desired
+  Image       sha256:9f2c1b7e4d3a...
+  Endpoint    /v1/orgs/org_3f9a/apps/my-app/session
+
+  Last worker start alloc_02ff - still starting
+  PHASE          AT      TOOK      NOTE
+  machine boot   0.0s    1m04s
+  weights        1m04s   running
+  image pull     1m05s   12s       failed; the replica pulls it itself
+
+  > sema-app app logs --follow --name my-app
+== color
+[38;5;215m■[0m [1mmy-app[0m  [38;5;72m● serving[0m
+
+  [38;5;245mWorkers[0m     [38;5;255m2 ready[0m[38;5;245m · min warm 1 · max 4[0m
+  [38;5;245mSessions[0m    [38;5;255m1 open[0m
+  [38;5;245mHardware[0m    [38;5;255mL40S × 1[0m
+  [38;5;245mRecycle[0m     [38;5;255mreuse[0m[38;5;245m · 2 sessions per worker · websocket[0m
+  [38;5;245mRollout[0m     [38;5;255mactive rev_13a9f0c2[38;5;245m = desired[0m[0m
+  [38;5;245mImage[0m       [38;5;255msha256:9f2c1b7e4d3a…[0m
+  [38;5;245mEndpoint[0m    [38;5;255m/v1/orgs/org_3f9a/apps/my-app/session[0m
+
+  [38;5;248mLast worker start alloc_02ff · still starting[0m
+  [38;5;245mPHASE[0m          [38;5;245mAT[0m      [38;5;245mTOOK[0m      [38;5;245mNOTE[0m
+  [38;5;255mmachine boot[0m   [38;5;245m0.0s[0m    [38;5;255m1m04s[0m
+  [38;5;255mweights[0m        [38;5;245m1m04s[0m   [38;5;215mrunning[0m
+  [38;5;255mimage pull[0m     [38;5;245m1m05s[0m   [38;5;167m12s[0m       [38;5;245mfailed; the replica pulls it itself[0m
+
+  [38;5;245m›[0m [38;5;255msema-app app logs --follow --name my-app[0m

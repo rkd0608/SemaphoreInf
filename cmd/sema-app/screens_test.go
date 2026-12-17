@@ -59,6 +59,27 @@ func screenFixtures() []struct {
 		RecentFailures:   []appdir.DiagnosticFailure{{Replica: "rep_01aa", Reason: "health check returned 503", At: screenNow.Add(-4 * time.Minute)}},
 		PlacementBlocked: &appdir.PlacementBlock{Reason: "no provider offers L40S in this region", Since: screenNow.Add(-10 * time.Minute)},
 	}
+	coldStart := status
+	coldStart.Runtime = &appdir.OrgAppRuntime{Replicas: status.Runtime.Replicas, Allocations: []appdir.AppAllocationRuntime{
+		{AllocationID: "alloc_old", Start: &appdir.StartTimeline{StartedAt: screenNow.Add(-26 * time.Hour), Phases: []appdir.TimelinePhase{{Name: appdir.PhaseMachineBoot, Seconds: ptr(90.0)}}}},
+		{AllocationID: "alloc_8c1e5d2a9b77", Start: &appdir.StartTimeline{StartedAt: screenNow.Add(-10 * time.Minute), AdmittableSeconds: ptr(262.4), ReadySeconds: ptr(261.0), Phases: []appdir.TimelinePhase{
+			{Name: appdir.PhaseMachineBoot, Seconds: ptr(101.8)},
+			{Name: appdir.PhaseWeights, StartSeconds: 101.8, Seconds: ptr(48.2), Bytes: 17_500_000_000},
+			{Name: appdir.PhaseImagePull, StartSeconds: 102.3, Seconds: ptr(71.0)},
+			{Name: appdir.PhaseImagePullWait, StartSeconds: 150.4, Seconds: ptr(22.9)},
+			{Name: "artifact_verification", StartSeconds: 173.3, Seconds: ptr(3.4)},
+			{Name: "container_creation", StartSeconds: 176.7, Seconds: ptr(0.6)},
+			{Name: "application_startup", StartSeconds: 177.3, Seconds: ptr(83.7)},
+		}}},
+	}}
+	stillStarting := status
+	stillStarting.Runtime = &appdir.OrgAppRuntime{Allocations: []appdir.AppAllocationRuntime{
+		{AllocationID: "alloc_02ff", Start: &appdir.StartTimeline{StartedAt: screenNow.Add(-3 * time.Minute), Phases: []appdir.TimelinePhase{
+			{Name: appdir.PhaseMachineBoot, Seconds: ptr(64.0)},
+			{Name: appdir.PhaseWeights, StartSeconds: 64},
+			{Name: appdir.PhaseImagePull, StartSeconds: 65, Seconds: ptr(12.0), Failed: true},
+		}}},
+	}}
 	staged := appdir.OrgDeployment{ID: "op_51c0aa77e2", App: "my-app", RevisionID: "rev_14b2", State: "staged", CandidateReady: true,
 		Image: "r/acme/my-app@sha256:77ae1c2b3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4", CreatedAt: screenNow.Add(-2 * time.Minute), UpdatedAt: screenNow.Add(-1 * time.Minute)}
 	promoted := appdir.OrgDeployment{ID: "op_19ff", App: "my-app", RevisionID: "rev_13a9", State: "promoted", Image: staged.Image, CreatedAt: screenNow.Add(-26 * time.Hour), UpdatedAt: screenNow.Add(-26 * time.Hour)}
@@ -73,6 +94,8 @@ func screenFixtures() []struct {
 		{"app_list_empty", "app list", appdir.OrgAppPage{Apps: []appdir.OrgAppStatus{}}},
 		{"app_status", "app status", status},
 		{"app_status_failing", "app status", failing},
+		{"app_status_cold_start", "app status", coldStart},
+		{"app_status_still_starting", "app status", stillStarting},
 		{"deployment_list", "deployment list", []appdir.OrgDeployment{staged, promoted}},
 		{"deployment_ready", "deployment status", staged},
 		{"deployment_failed", "deployment status", failed},
