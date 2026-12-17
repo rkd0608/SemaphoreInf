@@ -172,6 +172,18 @@ data "aws_iam_policy_document" "release" {
     actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["arn:aws:logs:${var.region}:${var.account_id}:log-group:/semafore/release/${each.key}*"]
   }
+  # The release canary (ADR-145) reports its measurements; its keys and results already sit under
+  # the environment's parameters and bucket above.
+  statement {
+    sid       = "CanaryMetrics"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["Semafore/Canary"]
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "release" {
@@ -187,11 +199,15 @@ resource "aws_cloudwatch_log_group" "release" {
 }
 
 resource "aws_codebuild_project" "release" {
-  for_each      = local.environments
-  name          = "semafore-release-${each.key}"
-  description   = "Build the Semafore release and roll it out to ${each.key}"
-  service_role  = aws_iam_role.release[each.key].arn
-  build_timeout = 90
+  for_each     = local.environments
+  name         = "semafore-release-${each.key}"
+  description  = "Build the Semafore release and roll it out to ${each.key}"
+  service_role = aws_iam_role.release[each.key].arn
+  # Build (~30 min), host rolls with soak windows (~20), the release canary at its worst case
+  # (every deadline of a CPU app on two CLIs and an 8B model on an H100: ~232 min) and a full
+  # rollback (~25) must all fit, so a timeout never cuts a rollback in half. A timeout mid-canary
+  # leaves its apps to the hourly sweeper (canary.tf).
+  build_timeout = 360
 
   source {
     type      = "CODEPIPELINE"
@@ -204,9 +220,15 @@ resource "aws_codebuild_project" "release" {
     compute_type = "BUILD_GENERAL1_LARGE"
     image        = "aws/codebuild/standard:7.0"
     type         = "LINUX_CONTAINER"
+    # The canary's CPU app is the `sema-app init` starter, built with Docker like a customer's.
+    privileged_mode = true
     environment_variable {
       name  = "SEMAFORE_ENV"
       value = each.key
+    }
+    environment_variable {
+      name  = "SEMAFORE_CANARY_GPU"
+      value = contains(var.canary_gpu_environments, each.key) ? "1" : "0"
     }
   }
   logs_config {

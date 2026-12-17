@@ -1,0 +1,31 @@
+# The scheduled release canary (infra/terraform/pipeline/canary.tf, ADR-145). CANARY_COMMAND is
+# "sweep" (hourly: delete leftover canary apps when no run is active) or "run" (nightly). The
+# nightly run uses the published CLI customers install; GPU apps only when CANARY_GPU is "1".
+version: 0.2
+
+env:
+  variables:
+    TERRAFORM_VERSION: "1.15.8"
+    CANARY_COMMAND: "sweep"
+    CANARY_GPU: "0"
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - curl -fsSLo /tmp/terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+      - unzip -q -o /tmp/terraform.zip -d /usr/local/bin && terraform version
+  build:
+    commands:
+      - |
+        set -eu
+        case "$CANARY_COMMAND" in
+          sweep) python3 infra/canary/canary.py sweep --env "$SEMAFORE_ENV" ;;
+          run)
+            gpu=""
+            if [ "$CANARY_GPU" = 1 ]; then gpu="--allow-gpu"; fi
+            python3 infra/canary/canary.py run --env "$SEMAFORE_ENV" --trigger nightly $gpu
+            python3 infra/canary/canary.py report --env "$SEMAFORE_ENV" --days 7 ;;
+          *) echo "unknown CANARY_COMMAND $CANARY_COMMAND" >&2; exit 2 ;;
+        esac

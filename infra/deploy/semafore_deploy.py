@@ -35,6 +35,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infra/validation"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import release_gate  # noqa: E402
 
 ACCOUNT = "014498623375"
 REGION = "eu-north-1"
@@ -463,12 +466,11 @@ def wait_targets(env: Environment) -> None:
         raise TimeoutError(f"targets not healthy: {sorted(pending)}")
 
 
-def record(env: Environment, release: Release) -> None:
+def record(env: Environment, release: Release, **extra) -> None:
     """Remember which release the environment runs, beside its bootstrap files."""
-    body = json.dumps({"version": release.version, "agent_sha256": release.agent_sha256,
-                       "deployed_at": datetime.now(UTC).isoformat(timespec="seconds")})
-    env.aws("s3", "cp", "--only-show-errors", "-", f"s3://{env.outputs['artifact_bucket']}/state/release.json",
-            stdin=body.encode())
+    body = {"version": release.version, "agent_sha256": release.agent_sha256,
+            "deployed_at": datetime.now(UTC).isoformat(timespec="seconds"), **extra}
+    release_gate.write_json(env, release_gate.RELEASE_KEY, body)
 
 
 def update_fleet_catalog(env: Environment, release: Release) -> None:
@@ -541,9 +543,19 @@ ROLE_SCRIPTS = {"relay": "turn-bootstrap.sh", "analytics": "analytics-bootstrap.
 SCRIPT_DELIMITER = "SEMAFORE_BOOT_SCRIPT_END"
 
 
-def roll_command(name: str, agent_sha256: str) -> str:
+def role_script_name(name: str) -> str:
+    return ROLE_SCRIPTS.get(name, "service-bootstrap.sh")
+
+
+def role_scripts() -> dict[str, str]:
+    """This checkout's role scripts, by file name."""
+    names = {role_script_name(name) for name in ROLL_ORDER}
+    return {name: (ROOT / "infra/staging" / name).read_text() for name in sorted(names)}
+
+
+def roll_command(name: str, agent_sha256: str, scripts: dict[str, str] | None = None) -> str:
     """Install the release's role script on a host, point it at the new binary and rerun it."""
-    script = (ROOT / "infra/staging" / ROLE_SCRIPTS.get(name, "service-bootstrap.sh")).read_text()
+    script = (scripts or role_scripts())[role_script_name(name)]
     if SCRIPT_DELIMITER in script:
         raise ValueError("bootstrap script contains the delimiter")
     return "\n".join([
@@ -559,13 +571,21 @@ def roll_command(name: str, agent_sha256: str) -> str:
     ])
 
 
-def roll(env: Environment, release: Release) -> None:
-    """Rerun each host's bootstrap with the new release, one host at a time."""
+def roll(env: Environment, release: Release, updated: list[str] | None = None,
+         scripts: dict[str, str] | None = None, only: list[str] | None = None) -> None:
+    """Rerun each host's bootstrap with the release, one host at a time, and gate each host:
+    the new binary must be installed and its service must stay up through a soak window.
+    `updated` collects every host that was touched, for rollback."""
     for name, instance in env.nodes().items():
+        if only is not None and name not in only:
+            continue
         log(f"updating {name}")
-        env.ssm(instance, roll_command(name, release.agent_sha256))
+        if updated is not None:
+            updated.append(name)
+        env.ssm(instance, roll_command(name, release.agent_sha256, scripts))
         wait_targets(env)
         wait_healthy(env)
+        release_gate.verify_host(env, name, instance, release.agent_sha256, log=log)
 
 
 def wait_healthy(env: Environment) -> None:
@@ -587,18 +607,82 @@ def cmd_release(args) -> None:
     if env.parameter("api-runtime") is None:
         raise SystemExit(f"{args.env} has not been booted yet; run `boot` first")
     release = Release.load(Path(args.release)) if args.release else latest_release()
-    log(f"releasing {release.version} to {args.env}")
+    previous = release_gate.read_json(env, release_gate.RELEASE_KEY)
+    log(f"releasing {release.version} to {args.env} (replacing {(previous or {}).get('version', 'nothing recorded')})")
     publish_agent(release)
+    scripts = role_scripts()
+    release_gate.save_role_scripts(env, release.agent_sha256, scripts)
+    release_gate.save_migrations(env, release.agent_sha256, ROOT / "infra/migrations")
+    updated: list[str] = []
+    try:
+        install_release(env, release)
+        roll(env, release, updated, scripts)
+        canary = release_gate.run_canary_gate(
+            args.env, mode=args.canary, allow_gpu=args.canary_gpu, candidate_cli=release.cli,
+            release_version=release.version, api_origin=env.api_origin, bucket=env.outputs["artifact_bucket"],
+            log=log)
+    except release_gate.CanaryNotRun as refusal:
+        # The release itself is healthy; it stays, but it is not verified, so the release fails.
+        record(env, release, previous=previous, canary={"outcome": "not_run", "reason": str(refusal)})
+        raise SystemExit(f"{args.env} runs {release.version}, but the canary could not run: {refusal}. "
+                         "Fix the canary and rerun it, or release again with --canary off.") from refusal
+    except Exception as failure:
+        log(f"release failed: {failure}")
+        if args.no_rollback or not previous:
+            reason = "--no-rollback" if args.no_rollback else "no previous release is recorded"
+            raise SystemExit(f"{args.env}: release {release.version} failed and was NOT rolled back ({reason}); "
+                             f"hosts updated: {updated or 'none'}") from failure
+        rollback(env, previous, updated, failed=release, reason=str(failure))
+        raise SystemExit(f"{args.env}: release {release.version} failed and was rolled back to "
+                         f"{previous['version']}: {failure}") from failure
+    if previous:
+        release_gate.write_json(env, release_gate.PREVIOUS_KEY, previous)
+    record(env, release, previous_version=(previous or {}).get("version"), canary=canary)
+    log(f"{args.env} runs {release.version}")
+
+
+def install_release(env: Environment, release: Release) -> None:
+    """Point the environment's bootstrap files and fleet at a release (before hosts restart)."""
     bucket = env.outputs["artifact_bucket"]
     env.aws("s3", "cp", "--only-show-errors", str(release.agent), f"s3://{bucket}/bootstrap/sema-app")
     env.aws("s3", "sync", "--only-show-errors", "--delete", str(ROOT / "infra/migrations"),
             f"s3://{bucket}/bootstrap/migrations/", "--exclude", "wip/*")
     update_fleet_catalog(env, release)
     sync_api_settings(env)
-    renew_gateway_certificate(env, release)
-    roll(env, release)
-    record(env, release)
-    log(f"{args.env} runs {release.version}")
+    if release.cli_sha256:
+        renew_gateway_certificate(env, release)
+
+
+def rollback(env: Environment, previous: dict, updated: list[str], *, failed: Release, reason: str) -> None:
+    """Put the previous release back: its agent (content-addressed, immutable), its fleet catalog
+    pins, its migration files and, on every host the failed release touched, its own role script.
+    Schema changes the failed release applied stay (migrations are additive); the old binary
+    migrates from its own files again."""
+    sha = previous["agent_sha256"]
+    log(f"rolling back to {previous.get('version')} ({sha[:12]}) on {updated or 'no hosts'}")
+    try:
+        with tempfile.TemporaryDirectory(prefix="sema-rollback-") as directory:
+            agent = release_gate.download_agent(f"{DOWNLOAD_ORIGIN}/agent/{sha}/sema-linux-amd64", sha, Path(directory))
+            target = Release(agent.parent, previous.get("version", "previous"), sha, "")
+            env.aws("s3", "cp", "--only-show-errors", str(agent),
+                    f"s3://{env.outputs['artifact_bucket']}/bootstrap/sema-app")
+            update_fleet_catalog(env, target)
+            if not release_gate.restore_migrations(env, sha):
+                log("the previous release's migration files were not saved; the failed release's files stay")
+            names = sorted({role_script_name(name) for name in ROLL_ORDER})
+            scripts = release_gate.load_role_scripts(env, sha, names)
+            if scripts is None:
+                log("the previous release's role scripts were not saved; rerunning this checkout's scripts")
+            if updated:
+                roll(env, target, None, scripts, only=list(updated))
+    except Exception as error:
+        raise release_gate.RollbackFailed(
+            f"ROLLBACK FAILED for {env.config.name}: {error}. Hosts touched: {updated}. "
+            f"Release the previous version by hand: semafore_deploy.py release --env {env.config.name} "
+            "--release <its directory> --canary off") from error
+    record(env, target, rolled_back_from=failed.version, rollback_reason=reason[:500],
+           rolled_back_at=release_gate.now_iso())
+    log(f"{env.config.name} is back on {previous.get('version')}")
 
 
 def cmd_status(args) -> None:
@@ -777,6 +861,13 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--env", choices=ENVS, required=True)
         p.add_argument("--release", help="release directory (default: the latest build)")
         p.set_defaults(func=func)
+        if name == "release":
+            p.add_argument("--canary", choices=("auto", "required", "off"), default="auto",
+                           help="run the release canary (ADR-145): auto when canary.json enables the env")
+            p.add_argument("--canary-gpu", action="store_true",
+                           help="let the canary rent a GPU for the 8B app (costs money)")
+            p.add_argument("--no-rollback", action="store_true",
+                           help="on a failed gate, leave the new release in place")
     p = sub.add_parser("down")
     p.add_argument("--env", choices=ENVS, required=True)
     p.add_argument("--yes", action="store_true", help="destroy without typing the environment name")
