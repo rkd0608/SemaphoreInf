@@ -5,6 +5,10 @@ Read `AGENTS.md`, `docs/context/CONTINUATION_STATE.json` and
 
 The current checkpoint uses the existing dirty local checkout and external pinned engine sources.
 Do not start from Git HEAD alone or create a clean worktree; that would omit substantial work.
+Exception (user, 2026-12-17): Plan 39 build sessions each work in their own worktree and branch
+(`plan39/<milestone>`) cut from the integration branch tip; the orchestrating session merges them
+into the integration branch after review and tests, and announces milestone merges to main (which
+deploys to stage) to the user first. Python harness runs that need `infra/validation/.venv` stay here.
 Latest hardware was H100 80GB, not L4. Its initial worker-readiness refusal remains unresolved.
 
 For a supplied handover packet, read its `CLAUDE.md` and `state.json`. There is no writer

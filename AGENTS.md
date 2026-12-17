@@ -40,6 +40,8 @@ packets and inject the native dispatch protocol immediately after compaction. A 
 single-use: no automatic retry after an ambiguous create-thread result. After launching, stop work in
 the predecessor and report the new chat. Never create a worktree, copy raw transcripts/credentials,
 renew GPU authorization or bypass review/hook trust as part of handover.
+Plan 39 build sessions are the exception to the worktree rule (user, 2026-12-17): one worktree and
+branch per session, merged into the integration branch by the orchestrating session (see `CLAUDE.md`).
 
 <!-- BEGIN AWS Agent Toolkit rules -->
 _Appended from the AWS Agent Toolkit advanced rules on 2026-11-21. These are generic AWS
