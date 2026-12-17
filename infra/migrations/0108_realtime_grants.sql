@@ -5,11 +5,14 @@
 -- Exactly one of the two is set.
 
 -- realtime:mint stands alone, like sessions:mint: it may only mint and revoke client secrets.
+-- Every boot re-runs every migration, so each version of this check is NOT VALID: the earlier,
+-- narrower ones (0017, 0022, 0096) must not fail on keys with newer scopes, and new rows are
+-- still checked against the last version applied, this one until a later migration widens it.
 ALTER TABLE app_org_service_keys
     DROP CONSTRAINT IF EXISTS app_org_service_keys_scopes_check,
     ADD CONSTRAINT app_org_service_keys_scopes_check CHECK (cardinality(scopes) > 0 AND
         (scopes <@ ARRAY['apps:read','deploy:write','secrets:bind','logs:read','usage:read','models:invoke'] OR
-         scopes IN (ARRAY['sessions:mint'], ARRAY['sessions:end'], ARRAY['realtime:mint'])));
+         scopes IN (ARRAY['sessions:mint'], ARRAY['sessions:end'], ARRAY['realtime:mint']))) NOT VALID;
 
 ALTER TABLE app_session_grants ALTER COLUMN issuer_id DROP NOT NULL;
 ALTER TABLE app_session_grants

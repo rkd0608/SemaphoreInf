@@ -11,7 +11,7 @@ ALTER TABLE app_org_service_keys
     DROP CONSTRAINT IF EXISTS app_org_service_keys_scopes_check,
     ADD CONSTRAINT app_org_service_keys_scopes_check CHECK (cardinality(scopes) > 0 AND
         (scopes <@ ARRAY['apps:read','deploy:write','secrets:bind','logs:read','usage:read','models:invoke'] OR
-         scopes IN (ARRAY['sessions:mint'], ARRAY['sessions:end'])));
+         scopes IN (ARRAY['sessions:mint'], ARRAY['sessions:end']))) NOT VALID;
 
 CREATE TABLE IF NOT EXISTS app_org_credit_accounts (
     org_id               TEXT PRIMARY KEY REFERENCES app_organizations(org_id) ON DELETE CASCADE,

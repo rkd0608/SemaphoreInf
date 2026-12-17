@@ -275,3 +275,25 @@ func TestPgRealtimeCredentialsAdapter(t *testing.T) {
 		t.Fatalf("after revoke: %v", err)
 	}
 }
+
+// Every boot re-runs the migrations in order (defaultAppMigrations). Keys with the newer
+// scopes and issuer-key grants must not make an earlier migration fail.
+func TestPgRealtimeGrantsSurviveMigrationRerun(t *testing.T) {
+	f := newRealtimeGrantFixture(t, true)
+	ctx := t.Context()
+	if _, err := f.s.IssueRealtimeGrant(ctx, f.mint, f.request()); err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, name := range []string{"0017_app_session_grants", "0022_app_service_key_permissions", "0023_app_session_duration_policy",
+		"0096_model_api_credit", "0097_function_admission", "0108_realtime_grants", "0109_admit_v2_realtime_grants"} {
+		paths = append(paths, realtimeMigrations+name+".sql")
+	}
+	if err := f.s.Migrate(ctx, paths...); err != nil {
+		t.Fatalf("re-running the migrations: %v", err)
+	}
+	// The scope check that ends up in force is 0108's: realtime:mint stands alone.
+	if _, err := f.s.IssueOrgServiceKey(ctx, f.owner, f.org, "mixed", []string{OrgRealtimeMint, OrgReadApps}, 600); err == nil {
+		t.Fatal("realtime:mint was accepted with another scope")
+	}
+}
