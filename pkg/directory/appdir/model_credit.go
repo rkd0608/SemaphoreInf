@@ -352,9 +352,7 @@ RETURNING model, actor_label, characters, amount_micros`, id, org).Scan(&model, 
 	if charge {
 		status, charged = "charged", amount
 	}
-	if _, err := tx.Exec(ctx, `
-UPDATE app_org_credit_accounts
-SET held_micros=held_micros-$2, balance_micros=balance_micros-$3, updated_at=clock_timestamp() WHERE org_id=$1`, org, amount, charged); err != nil {
+	if err := debitCredit(ctx, tx, org, charged, amount); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `

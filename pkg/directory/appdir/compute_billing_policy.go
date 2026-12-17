@@ -43,9 +43,10 @@ func readCreditPolicy(ctx context.Context, tx pgx.Tx, org string) (creditPolicy,
 	var p creditPolicy
 	var firstPaid *time.Time
 	err := tx.QueryRow(ctx, `
-SELECT balance_micros, held_micros, credit_limit_micros, monthly_limit_micros, first_paid_at, credit_low_warned_at
+SELECT balance_micros, held_micros, credit_limit_micros, monthly_limit_micros, first_paid_at, credit_low_warned_at,
+       CASE WHEN month_start = `+currentMonthSQL+` THEN month_spent_micros ELSE 0 END
 FROM app_org_credit_accounts WHERE org_id=$1`, org).
-		Scan(&p.balance, &p.held, &p.creditLimit, &p.monthlyLimit, &firstPaid, &p.warnedAt)
+		Scan(&p.balance, &p.held, &p.creditLimit, &p.monthlyLimit, &firstPaid, &p.warnedAt, &p.monthSpent)
 	if err != nil {
 		return p, err
 	}
@@ -53,18 +54,38 @@ FROM app_org_credit_accounts WHERE org_id=$1`, org).
 	if firstPaid != nil {
 		p.regime = RegimePaying
 	}
-	p.monthSpent, err = monthSpend(ctx, tx, org)
-	return p, err
+	return p, nil
 }
 
-// monthSpend is this calendar month's charges (Model API, compute and session), in UTC.
-func monthSpend(ctx context.Context, tx pgx.Tx, org string) (int64, error) {
-	var spent int64
+// currentMonthSQL is the UTC month a month_spent_micros counter belongs to.
+const currentMonthSQL = `date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC')::date`
+
+// debitCredit takes a charge from the organization's balance, releases held of its holds, and
+// adds the charge to this month's spend; a strict organization's charge also counts toward
+// today's platform-wide free-credit spend. It runs under the account row lock.
+func debitCredit(ctx context.Context, tx pgx.Tx, org string, charged, released int64) error {
+	var strict bool
 	err := tx.QueryRow(ctx, `
-SELECT COALESCE(sum(amount_micros),0)::bigint FROM app_org_credit_entries
-WHERE org_id=$1 AND kind IN ('charge','compute','session')
-  AND created_at>=date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, org).Scan(&spent)
-	return spent, err
+UPDATE app_org_credit_accounts SET balance_micros=balance_micros-$2, held_micros=held_micros-$3,
+  month_spent_micros=CASE WHEN month_start=`+currentMonthSQL+` THEN month_spent_micros+$2 ELSE $2 END,
+  month_start=`+currentMonthSQL+`, updated_at=clock_timestamp()
+WHERE org_id=$1 RETURNING first_paid_at IS NULL`, org, charged, released).Scan(&strict)
+	if err != nil || !strict {
+		return err
+	}
+	return recordFreeSpend(ctx, tx, org, charged)
+}
+
+// effectiveFloor is the lowest balance the organization may reach now: its regime's floor, or
+// higher where the monthly spending limit would be reached first. The gateway's cut-off at the
+// floor then also enforces the monthly limit mid-session.
+func effectiveFloor(p creditPolicy, burnPerMinute int64) int64 {
+	floor := CreditFloor(p.regime, burnPerMinute, p.creditLimit)
+	if p.monthlyLimit != nil {
+		// Spending (balance − held − floor) more would pass the limit by exactly that excess.
+		floor = max(floor, p.balance-*p.monthlyLimit+p.monthSpent)
+	}
+	return floor
 }
 
 // orgBurn is the organization's current spend rate, in micro-USD per minute.
@@ -166,18 +187,23 @@ WHERE gpu_type = ANY($1) AND effective_from <= clock_timestamp() ORDER BY gpu_ty
 }
 
 // applyCreditPolicy warns once when credit runs low and suspends billed GPU apps before the
-// floor, from the balance after this transaction's charges. report may be nil.
-func applyCreditPolicy(ctx context.Context, tx pgx.Tx, org string, report *ComputeMeterReport) error {
+// floor, from the balance after this transaction's charges. It returns what it read, so the
+// caller answers from the same numbers. report may be nil.
+func applyCreditPolicy(ctx context.Context, tx pgx.Tx, org string, report *ComputeMeterReport) (creditPolicy, orgBurn, error) {
 	p, err := readCreditPolicy(ctx, tx, org)
 	if err != nil {
-		return err
+		return p, orgBurn{}, err
 	}
 	burn, err := readOrgBurn(ctx, tx, org)
 	if err != nil {
-		return err
+		return p, burn, err
 	}
+	return p, burn, enforceCreditPolicy(ctx, tx, org, p, burn, report)
+}
+
+func enforceCreditPolicy(ctx context.Context, tx pgx.Tx, org string, p creditPolicy, burn orgBurn, report *ComputeMeterReport) error {
 	total := burn.total()
-	floor := CreditFloor(p.regime, total, p.creditLimit)
+	floor := effectiveFloor(p, total)
 	room := p.balance - p.held - floor // what may still be spent before the floor
 	low := total > 0 && room < lowCreditMinutes*total
 	switch {
@@ -201,8 +227,7 @@ func applyCreditPolicy(ctx context.Context, tx pgx.Tx, org string, report *Compu
 		return nil
 	}
 	next := ComputeChargeMicros(1, cutoffHorizon, total*60) // total burn over the horizon
-	limited := p.monthlyLimit != nil && p.monthSpent >= *p.monthlyLimit
-	if room-next > 0 && !limited {
+	if room-next > 0 {
 		return nil
 	}
 	return suspendBilledApps(ctx, tx, org, burn.computeApps, report)

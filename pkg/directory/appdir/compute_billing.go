@@ -249,7 +249,7 @@ func (s *Store) meterOrg(ctx context.Context, org string, report *ComputeMeterRe
 			}
 		}
 	}
-	if err := applyCreditPolicy(ctx, tx, org, report); err != nil {
+	if _, _, err := applyCreditPolicy(ctx, tx, org, report); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -378,8 +378,7 @@ VALUES ($1,'compute','charged',$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id, ref) WHER
 	if tag.RowsAffected() == 0 {
 		return false, 0, nil
 	}
-	_, err = tx.Exec(ctx, `
-UPDATE app_org_credit_accounts SET balance_micros=balance_micros-$2, updated_at=clock_timestamp() WHERE org_id=$1`, org, amount)
+	err = debitCredit(ctx, tx, org, amount, 0)
 	return err == nil, amount, err
 }
 

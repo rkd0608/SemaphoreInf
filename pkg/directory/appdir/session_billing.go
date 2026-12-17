@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Realtime session billing (Plan 39 R4, ADR-151 §11, migration 0113): a metered (catalog)
@@ -101,13 +102,15 @@ func (s *Store) AdmitSession(ctx context.Context, a SessionAdmission) (SessionAc
 	defer cancel()
 	var out SessionAccount
 	err := s.creditTx(ctx, a.PayerOrgID, func(tx pgx.Tx) error {
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app_session_billing WHERE session_id=$1)`, a.SessionID).Scan(&exists); err != nil {
-			return err
-		}
-		if exists {
-			var err error
+		var payer string
+		err := tx.QueryRow(ctx, `SELECT payer_org_id FROM app_session_billing WHERE session_id=$1`, a.SessionID).Scan(&payer)
+		switch {
+		case err == nil && payer != a.PayerOrgID:
+			return ErrCreditInvalid // the session is already admitted for another payer
+		case err == nil:
 			out, err = sessionAccount(ctx, tx, a.SessionID)
+			return err
+		case !errors.Is(err, pgx.ErrNoRows):
 			return err
 		}
 		p, err := readCreditPolicy(ctx, tx, a.PayerOrgID)
@@ -118,20 +121,32 @@ func (s *Store) AdmitSession(ctx context.Context, a SessionAdmission) (SessionAc
 		if available < a.PriceMicrosPerMinute {
 			return ErrInsufficientCredit
 		}
-		if p.monthlyLimit != nil && p.monthSpent+p.held >= *p.monthlyLimit {
-			return ErrSpendLimitReached
+		limitRoom := int64(MaxCreditMicros)
+		if p.monthlyLimit != nil {
+			limitRoom = *p.monthlyLimit - p.monthSpent - p.held
+			if limitRoom <= 0 {
+				return ErrSpendLimitReached
+			}
 		}
 		if err := checkSessionCaps(ctx, tx, a); err != nil {
 			return err
 		}
 		var hold int64
 		if p.regime == RegimeStrict {
-			hold = available
+			hold = min(available, limitRoom)
 			if a.MaxSessionSeconds > 0 {
 				hold = min(hold, SessionChargeMicros(a.MaxSessionSeconds, a.PriceMicrosPerMinute))
 			}
 			if a.MaxSpendMicros > 0 {
 				hold = min(hold, a.MaxSpendMicros)
+			}
+			if a.Purpose == PurposePlayground {
+				left, err := strictPlaygroundLimits(ctx, tx, a.PlaygroundUserID)
+				if err != nil {
+					return err
+				}
+				// The hold ends the session at today's limit: the gateway cuts at hold exhaustion.
+				hold = min(hold, SessionChargeMicros(left, a.PriceMicrosPerMinute))
 			}
 		}
 		model, _, _ := strings.Cut(a.ModelRef, "@")
@@ -141,8 +156,12 @@ INSERT INTO app_session_billing (session_id, payer_org_id, owner_org_id, app, mo
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 			a.SessionID, a.PayerOrgID, a.OwnerOrgID, a.App, model, a.Revision, a.Purpose,
 			a.PlaygroundUserID, a.EndUserID, p.regime, a.PriceMicrosPerMinute, a.MaxSpendMicros, hold); err != nil {
-			if strings.Contains(err.Error(), "app_session_billing_session_id_fkey") {
+			var pgErr *pgconn.PgError
+			switch {
+			case errors.As(err, &pgErr) && pgErr.ConstraintName == "app_session_billing_session_id_fkey":
 				return ErrNotFound
+			case errors.As(err, &pgErr) && pgErr.ConstraintName == "app_session_billing_pkey":
+				return ErrCreditInvalid // admitted at the same moment for another payer
 			}
 			return err
 		}
@@ -157,9 +176,28 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 	return out, err
 }
 
+// strictPlaygroundLimits applies a strict user's free playground limits (Plan 39 §9a): refused
+// once the free playground is closed for the day or the user's daily minutes are used; otherwise
+// the seconds left today.
+func strictPlaygroundLimits(ctx context.Context, tx pgx.Tx, userID string) (int64, error) {
+	if err := freePlaygroundOpen(ctx, tx); err != nil {
+		return 0, err
+	}
+	left, err := playgroundSecondsLeft(ctx, tx, userID)
+	if err != nil {
+		return 0, err
+	}
+	if left <= 0 {
+		refusal := *ErrPlaygroundDailyLimit
+		refusal.RetryAfter = untilNextUTCDay(time.Now())
+		return 0, &refusal
+	}
+	return left, nil
+}
+
 func validSessionAdmission(a SessionAdmission) error {
 	switch {
-	case a.SessionID == "" || len(a.SessionID) > 200 || a.PayerOrgID == "":
+	case !validSessionID(a.SessionID) || a.PayerOrgID == "":
 		return ErrCreditInvalid
 	case a.PriceMicrosPerMinute <= 0 || a.PriceMicrosPerMinute > 1_000_000_000:
 		return ErrCreditInvalid
@@ -171,6 +209,19 @@ func validSessionAdmission(a SessionAdmission) error {
 		return ErrCreditInvalid
 	}
 	return nil
+}
+
+// validSessionID keeps ledger refs unambiguous: session:<id>:<n> must not admit a ':' in <id>.
+func validSessionID(id string) bool {
+	if id == "" || len(id) > 200 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 // checkSessionCaps counts the payer's live metered sessions across all owners, and a playground
@@ -191,6 +242,11 @@ WHERE b.payer_org_id=$1 AND b.settled_at IS NULL AND s.state<>'ended'`, a.PayerO
 	}
 	if a.PlaygroundUserID == "" {
 		return nil
+	}
+	// A playground user may be a member of several payers, whose account locks do not exclude
+	// each other: the user's own transaction lock serializes their admissions.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('playground:' || $1, 0))`, a.PlaygroundUserID); err != nil {
+		return err
 	}
 	var userLive int
 	if err := tx.QueryRow(ctx, `
@@ -273,7 +329,7 @@ func (s *Store) SettleSession(ctx context.Context, sessionID string) (SessionAcc
 		if b.billableFrom != nil && reason != "unjoined" && ended.After(*b.billableFrom) {
 			seconds = min(int64(ended.Sub(*b.billableFrom)/time.Second), maxSessionSeconds)
 		}
-		b.settle = true
+		b.settle, b.connected = true, seconds
 		return seconds, fmt.Sprintf("session:%s:end", b.id), nil
 	})
 }
@@ -285,7 +341,8 @@ func (s *Store) SettleEndedSessions(ctx context.Context) (int, error) {
 	defer cancel()
 	rows, err := s.pool.Query(list, `
 SELECT b.session_id FROM app_session_billing b JOIN app_sessions s ON s.session_id=b.session_id
-WHERE b.settled_at IS NULL AND s.state='ended' ORDER BY b.session_id LIMIT $1`, sessionSettleBatch)
+WHERE b.settled_at IS NULL AND s.state='ended' AND s.ended_at IS NOT NULL
+ORDER BY s.ended_at, b.session_id LIMIT $1`, sessionSettleBatch)
 	if err != nil {
 		return 0, err
 	}
@@ -311,8 +368,10 @@ type sessionBilling struct {
 	chargedSeconds                     int64
 	billableFrom                       *time.Time
 	settled                            bool
-	// settle marks the final settlement: the hold is released and the row closed.
-	settle bool
+	// settle marks the final settlement: the hold is released and the row closed with the
+	// session's connected seconds from its record.
+	settle    bool
+	connected int64
 }
 
 // chargeSession runs one accrual or settlement under the payer's account row lock. pick reads
@@ -355,15 +414,18 @@ func (s *Store) chargeSession(ctx context.Context, sessionID string,
 UPDATE app_org_credit_accounts SET held_micros=held_micros-$2, updated_at=clock_timestamp() WHERE org_id=$1`, b.payer, b.hold); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE app_session_billing SET hold_micros=0, settled_at=clock_timestamp() WHERE session_id=$1`, b.id); err != nil {
+			if _, err := tx.Exec(ctx, `
+UPDATE app_session_billing SET hold_micros=0, connected_seconds=$2, settled_at=clock_timestamp() WHERE session_id=$1`, b.id, b.connected); err != nil {
 				return err
 			}
+			b.hold = 0
 		}
-		if err := applyCreditPolicy(ctx, tx, b.payer, nil); err != nil {
+		p, burn, err := applyCreditPolicy(ctx, tx, b.payer, nil)
+		if err != nil {
 			return err
 		}
-		out, err = sessionAccount(ctx, tx, sessionID)
-		return err
+		out = accountView(p, burn, b.hold, b.charged)
+		return nil
 	})
 	return out, err
 }
@@ -411,9 +473,7 @@ VALUES ($1,'session','charged',$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id, ref) WHER
 		return nil
 	}
 	held := max(fromHold, 0)
-	if _, err := tx.Exec(ctx, `
-UPDATE app_org_credit_accounts SET balance_micros=balance_micros-$2, held_micros=held_micros-$3, updated_at=clock_timestamp()
-WHERE org_id=$1`, b.payer, due, held); err != nil {
+	if err := debitCredit(ctx, tx, b.payer, due, held); err != nil {
 		return err
 	}
 	b.charged += due
@@ -442,10 +502,14 @@ SELECT payer_org_id, hold_micros, charged_micros FROM app_session_billing WHERE 
 	if err != nil {
 		return out, err
 	}
-	out.Regime, out.BalanceMicros = p.regime, p.balance
-	out.BurnMicrosPerMinute = burn.total()
-	out.FloorMicros = CreditFloor(p.regime, burn.total(), p.creditLimit)
-	return out, nil
+	return accountView(p, burn, out.HoldRemainingMicros, out.ChargedMicros), nil
+}
+
+// accountView is the gateway's view: the floor includes the monthly limit, and the burn is the
+// organization's total, sessions and GPU compute, since both run it toward that floor.
+func accountView(p creditPolicy, burn orgBurn, hold, charged int64) SessionAccount {
+	return SessionAccount{Regime: p.regime, BalanceMicros: p.balance, FloorMicros: effectiveFloor(p, burn.total()),
+		BurnMicrosPerMinute: burn.total(), HoldRemainingMicros: hold, ChargedMicros: charged}
 }
 
 // creditTx runs fn in one transaction holding the organization's credit account row lock.
@@ -483,11 +547,14 @@ func (s *Store) GrantSignupCredit(ctx context.Context, org, userID string) (bool
 			return ErrNotFound
 		}
 		ref := signupRefPrefix + userID
-		// No conflict target: the per-org ref index and the global signup index both apply.
-		tag, err := tx.Exec(ctx, `
-INSERT INTO app_org_credit_entries (org_id, kind, status, ref, amount_micros)
-VALUES ($1,'credit','credit_added',$2,$3) ON CONFLICT DO NOTHING`, org, ref, SignupCreditMicros)
+		// Once per user, across organizations and surviving their deletion.
+		tag, err := tx.Exec(ctx, `INSERT INTO app_signup_credits (user_id, org_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, userID, org)
 		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO app_org_credit_entries (org_id, kind, status, ref, amount_micros) VALUES ($1,'credit','credit_added',$2,$3)`,
+			org, ref, SignupCreditMicros); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `

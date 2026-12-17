@@ -65,10 +65,9 @@ ALTER TABLE app_org_credit_accounts ADD CONSTRAINT app_org_credit_accounts_held_
 
 -- The ledger learns compute charges; ref compute:<allocation>:<billed_until unix ms> makes a
 -- repeated or concurrent meter tick a no-op through the existing (org_id, ref) unique index.
-ALTER TABLE app_org_credit_entries DROP CONSTRAINT IF EXISTS app_org_credit_entries_kind_check;
--- 'session' is migration 0113's realtime session charge: listed here too, because every boot
--- re-applies this file after rows of that kind exist.
-ALTER TABLE app_org_credit_entries ADD CONSTRAINT app_org_credit_entries_kind_check CHECK (kind IN ('credit','charge','compute','session'));
+-- Replaced only when it lacks a kind, so a boot neither rescans the ledger under an exclusive lock
+-- nor races another booting host. 'session' is migration 0113's realtime session charge.
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'app_org_credit_entries'::regclass AND conname = 'app_org_credit_entries_kind_check' AND pg_get_constraintdef(oid) LIKE '%session%') THEN ALTER TABLE app_org_credit_entries DROP CONSTRAINT IF EXISTS app_org_credit_entries_kind_check; ALTER TABLE app_org_credit_entries ADD CONSTRAINT app_org_credit_entries_kind_check CHECK (kind IN ('credit','charge','compute','session')); END IF; END $$;
 ALTER TABLE app_org_credit_entries ADD COLUMN IF NOT EXISTS app TEXT NOT NULL DEFAULT '';
 ALTER TABLE app_org_credit_entries ADD COLUMN IF NOT EXISTS allocation_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE app_org_credit_entries ADD COLUMN IF NOT EXISTS gpu_ms BIGINT NOT NULL DEFAULT 0 CHECK (gpu_ms >= 0);
