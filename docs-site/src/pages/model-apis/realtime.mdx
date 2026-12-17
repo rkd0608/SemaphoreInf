@@ -29,12 +29,14 @@ wss://api.semafore.app/v1/realtime?model=MODEL
 
 Your API key never goes to a browser. Your server mints a short-lived client secret for each browser session (see [Browser credentials](#browser-credentials)). A WebSocket subprotocol that carries an API key instead of a client secret is refused.
 
+A backend that only mints client secrets can use a key with the `realtime:mint` scope instead: it can mint and revoke client secrets but can't open sessions itself. A `models:invoke` key can do both.
+
 ## Model names
 
 | You send | It means |
 | --- | --- |
 | `qwen/qwen3-omni` | A catalog model. Follows the model's current recommended revision. |
-| `qwen/qwen3-omni@2026-12-17` | A pinned revision. It does not change until its published retirement date. |
+| `qwen/qwen3-omni@2026-12-17` | A pinned revision. It does not change until its retirement date, announced at least 90 days ahead. |
 | `support-voice` | Your own deployment, by its app name. Works only with keys and client secrets of the organization that owns it. |
 
 A revision names the model weights and the engine build together. When Semafore replaces a preview engine with a tuned one, the unpinned name moves to the new revision; pinned names keep the old one until it retires, and the model page lists every revision with its retirement date.
@@ -66,7 +68,7 @@ async with client.realtime.connect(model="qwen/qwen3-omni") as conn:
 
 ## Browser credentials
 
-Your server calls:
+Your server calls, with a `models:invoke` or `realtime:mint` key:
 
 ```bash
 curl https://api.semafore.app/v1/realtime/client_secrets \
@@ -79,7 +81,9 @@ curl https://api.semafore.app/v1/realtime/client_secrets \
   }'
 ```
 
-The answer has OpenAI's shape: `value` (the client secret), `expires_at` (Unix seconds) and `session`, plus `x_semafore` with the resolved revision and the limits it locks.
+The answer has OpenAI's shape: `value` (the client secret), `expires_at` (Unix seconds) and `session`, plus `x_semafore` with the resolved revision, the limits it locks, and `ice_servers`: short-lived TURN credentials to pass to `RTCPeerConnection`.
+
+The Semafore JS SDK uses `ice_servers` for you. Stock OpenAI browser code ignores them and connects with direct ICE only, which can fail on strict networks such as corporate firewalls; use the Semafore SDK there.
 
 | Rule | Value |
 | --- | --- |
@@ -87,7 +91,7 @@ The answer has OpenAI's shape: `value` (the client secret), `expires_at` (Unix s
 | Uses | One session. To open another, mint another. |
 | Always locked | The model, `max_session_seconds`, `max_spend_micros` |
 | Locked on request | Paths in `x_semafore.locked`: `instructions`, `audio.output.voice`, `audio.input.turn_detection`, `output_modalities`, `tools`, `tool_choice`. Tools set in the preset are always locked. |
-| Spend cap | `max_spend_micros`, in micro-USD (1,000,000 = $1). Catalog models only. |
+| Spend cap | `max_spend_micros`, in micro-USD (1,000,000 = $1). The session ends when its own charge reaches it. Catalog models only. |
 | Revoke | `POST /v1/realtime/client_secrets/revoke` with `{"value": "…"}` before it is used |
 
 Unlike OpenAI's client secrets, a browser can't change a locked field: a `session.update` that tries gets an `error` event with code `locked_by_credential`, and the rest of the update still applies.
@@ -139,7 +143,7 @@ Some models listen and speak at the same time. They use the same endpoint; `capa
 | Idle | 120 seconds with nothing from the client. Audio frames count, silence included. | `idle_timeout` |
 | First event | 10 seconds from connecting to the client's first event | `unjoined` |
 
-Before a planned end (the time limit, a platform drain, credit running out) you get `semafore.session.going_away` with `time_left_ms`. Your own deployments use the limits in their `app.json`.
+Routine platform work never cuts a live call: when a model moves to a new revision, a replica is replaced or capacity scales in, the old replica takes no new sessions and lets yours run to its own end. Before an end you can't avoid (the time limit, credit running out, or urgent work such as a host failure or a security patch, which gives 120 seconds) you get `semafore.session.going_away` with `time_left_ms`. Your own deployments use the limits in their `app.json`.
 
 ### How a session ends
 
@@ -148,7 +152,7 @@ The close reason tells you why. These are added to the [close codes](/close-code
 | Code | Reason | Meaning |
 | --- | --- | --- |
 | 1008 | `insufficient_credit` | The credit held for the session ran out. |
-| 1001 | `drain` | The platform moved capacity; reconnect. |
+| 1001 | `drain` | Urgent platform work (for example a host failure or a security patch) after a 120-second warning; reconnect. |
 | 1011 | `model_error` | The model failed. |
 | 1008 | `unjoined` | No client event within 10 seconds. Not charged. |
 
@@ -162,13 +166,14 @@ Refusals use OpenAI's error body, `{"error": {"type", "code", "message", "param"
 | 401 | `invalid_api_key` | No valid key, or the key lacks `models:invoke`. |
 | 401 | `invalid_grant` | The client secret is unknown, expired, revoked or used. |
 | 401 | `api_key_in_browser` | An API key was sent in a subprotocol. |
-| 402 | `insufficient_credit` | Your credit doesn't cover a minute at the model's price. |
-| 402 | `spend_limit_reached` | The session would pass your monthly limit. |
+| 402 | `insufficient_credit` | Your balance doesn't cover a minute at the model's price. |
+| 402 | `spend_limit_reached` | You have reached your monthly limit. |
 | 403 | `model_not_licensed_for_api` | The model's licence allows only the playground and benchmarks. |
+| 403 | `model_playground_only` | This preview is available only in the playground and on its benchmark page for now. |
 | 404 | `model_not_found` | No such model, or an app your organization doesn't own. |
 | 409 | `model_not_realtime` | Your app doesn't speak this API. |
 | 410 | `model_retired` | The pinned revision has retired; the message names its replacement. |
-| 429 | `concurrency_limit_reached` | Your organization is at its session limit. Retry after `Retry-After`. |
+| 429 | `concurrency_limit_reached` | Your organization is at its session limit (20 live sessions by default; ask us to raise it), or you already have a playground session open. Retry after `Retry-After`. |
 | 503 | `capacity_busy` / `capacity_starting` | No capacity right now. Retry after `Retry-After`. |
 
 429 means you are at a limit of yours; 503 means we are out of capacity for the moment.
@@ -179,11 +184,24 @@ Catalog models are priced per connected minute and billed per second.
 
 - The clock starts at `session.created`, when a replica is attached and ready. Waiting in line, cold starts and failed setups are free.
 - Seconds are rounded down, with no minimum. Silence is billed at the full rate.
-- When the session is admitted, its cost up to its limits is held against your credit. You get `semafore.credits.low` at 80% of the hold, and the session ends with `insufficient_credit` when it runs out. At the end you are charged only for the seconds used.
+- A session starts only if your balance covers at least one minute. While it runs, it is charged every minute from your balance.
 - Your own deployments called by app name are not charged per minute: you pay for their GPU time instead.
 
-Prices are set from our own measured sessions per GPU, and every model page shows the benchmark behind them. See [Pricing per use](/model-apis/pricing) for credit and limits.
+**After your first paid top-up**, a call is never cut because your balance dips. Sessions already running continue to their natural end, even if your balance goes below zero, and what you owe is taken from your next top-up. New sessions are refused once the balance is at zero. There is a floor of −$25 per organization: if the balance would go below it, your live sessions get `semafore.session.going_away` and then end with `insufficient_credit`. You get `semafore.credits.low` when your balance falls below about five minutes of your current spending. Automatic top-up (a threshold and an amount, charged to your saved card) is planned.
+
+**On free credit only**, a session never runs past your remaining credit. You get `semafore.credits.low` when about five minutes remain, then `going_away`, and the session ends with `insufficient_credit` at zero. Each new verified account gets $5 of free credit, once.
+
+Prices are set from our own measured sessions per GPU, and every model page shows the benchmark behind them. A price increase is announced at least 30 days ahead. See [Pricing per use](/model-apis/pricing) for credit and limits.
+
+## Preview models
+
+Models marked **Preview** run on a stock open engine or the lab's own code, not yet on an engine we have tuned.
+
+- There is no SLA. Latency is best-effort; we publish what we measure.
+- Each model page shows a conformance table: what works and what doesn't.
+- A preview can be withdrawn with 30 days' notice. A pinned revision is retired with at least 90 days' notice.
+- A preview that isn't kept warm may say "starts on request": your first session waits while it starts.
 
 ## Licences
 
-Models under non-commercial or research licences, and models whose licence is still under review, are available only in the console playground and on the benchmark pages. API keys get `model_not_licensed_for_api`, and they can't be deployed as your own copy.
+Models under Apache-2.0, MIT, BSD-2-Clause or BSD-3-Clause can be called with an API key and deployed as your own copy. Models under any other licence (for example non-commercial, research, CC-BY or custom model licences) are available only in the console playground and on the benchmark pages until we have reviewed the licence. API keys get `model_not_licensed_for_api`, and they can't be deployed as your own copy.

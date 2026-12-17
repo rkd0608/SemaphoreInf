@@ -1,8 +1,9 @@
 # ADR-151 — Realtime speech API: `/v1/realtime` as a payload-blind front door
 
-Status — **proposed 2026-12-17** for the user's review (Plan 39 R1). Nothing here is built. The
-decisions marked *(user, 2026-12-17)* were made by the user in [Plan 39 §1](../plan/39-open-model-releases.md);
-everything else is this ADR's proposal and can be changed on review. Open questions are in §14.
+Status — **accepted (user, 2026-12-17)** (Plan 39 R1). Nothing here is built. Decisions marked
+*(user, 2026-12-17)* were made by the user in [Plan 39 §1](../plan/39-open-model-releases.md) or in
+answer to this ADR's review questions (§14); the user accepted the rest as written. R2, R3 and R4 build
+from this text.
 
 Keeps [ADR-056](0056-black-box-realtime-app-contract.md) (the gateway never reads payloads) and
 [ADR-090](0090-capacity-aware-admission.md) (capacity refusals are 503 with `Retry-After`). Extends the
@@ -39,15 +40,16 @@ This ADR is the contract between three pieces built in parallel:
 
 ## 2. Endpoints and credentials
 
-The public host is `api.semafore.app`. The routes are served by the gateway that serves
-`/v1/apps/*` today; R3 adds the routing at the public load balancer (§14 Q1).
+The public host is `api.semafore.app` *(user, 2026-12-17)*. The routes are served by the gateway
+that serves `/v1/apps/*` today; R3 adds a public load-balancer rule sending `/v1/realtime*` to the
+gateway.
 
 | Purpose | Method and path | Credential | Status |
 |---|---|---|---|
 | Server WebSocket | `GET wss://api.semafore.app/v1/realtime?model=<ref>` (upgrade) | `Authorization: Bearer <api key>` | R3 |
 | Browser WebSocket | same URL | subprotocol `sema-grant.<grant>` or `openai-insecure-api-key.<grant>` | R3 |
 | WebRTC call | `POST https://api.semafore.app/v1/realtime/calls?model=<ref>`, body `application/sdp` offer, `201` with `application/sdp` answer | `Authorization: Bearer <grant>` | R3 |
-| Mint a browser credential | `POST https://api.semafore.app/v1/realtime/client_secrets` | `Authorization: Bearer <api key>` | R3 |
+| Mint a browser credential | `POST https://api.semafore.app/v1/realtime/client_secrets` | `Authorization: Bearer <api key or realtime:mint key>` | R3 |
 | Model list | `GET /v1/models` (exists, `pkg/appapi/model_apis.go`; extended by ADR-152) | none | R4 |
 | Model detail | `GET /v1/models/{owner}/{name}` and `…/{name}@{YYYY-MM-DD}` | none | R4 |
 | WebRTC sideband | `wss://…/v1/realtime?call_id=<id>` | API key | **phase 2**, not in this ADR |
@@ -55,7 +57,13 @@ The public host is `api.semafore.app`. The routes are served by the gateway that
 
 **API key.** An organization service key with the `models:invoke` scope (`OrgInvokeModels`,
 `pkg/directory/appdir/model_credit.go`), the same key that calls `POST /v1/audio/speech` today. It
-both connects and mints client secrets, as an OpenAI key does. *Correction to Plan 39 §3.1, which
+both connects and mints client secrets, as an OpenAI key does.
+
+**Mint-only key** *(user, 2026-12-17)*. A new org service-key scope, `realtime:mint`, may call
+`client_secrets` (and its revoke route) and nothing else: it cannot open a session itself. It is not
+bound to an app; it mints for any ref its org may use (catalog models and the org's own realtime
+apps). It joins the key-scope check constraint (last changed by migration 0096) as a scope that must
+stand alone, like `sessions:mint`. *Correction to Plan 39 §3.1, which
 named `sessions:mint` for minting:* today a `sessions:mint` key is bound to exactly one app of its own
 org (`app_org_session_issuers`, migration 0017; enforced in `issueOrgKey`,
 `pkg/appapi/organizations.go`) and cannot name a catalog model. An existing app-bound `sessions:mint`
@@ -137,7 +145,7 @@ GA body, plus `x_semafore`. Unknown top-level fields are refused (`unsupported_p
 | `session.model` | Required. A model ref (§3), resolved now. |
 | `session.*` other fields | Stored as the **preset**; the adapter applies it as the first effective `session.update`. Validated only for size here (§9.1); the adapter validates content. |
 | `x_semafore.max_session_seconds` | 1 to the model's maximum (catalog 3600). Default: the model's maximum. |
-| `x_semafore.max_spend_micros` | Integer micro-USD, ≥ the price of 60 s. Catalog refs only; with an app ref it is refused (`unsupported_parameter`), since app sessions are not charged per second (§11.5). Default: the price of `max_session_seconds`. *Correction to Plan 39 §3.3's `max_spend_credits`: the ledger counts micro-USD (migration 0096), so the field does too.* |
+| `x_semafore.max_spend_micros` | Integer micro-USD, ≥ the price of 60 s. A per-session spend cap: the gateway ends the session when its own charge reaches it (§11.4), whatever the org balance. Catalog refs only; with an app ref it is refused (`unsupported_parameter`), since app sessions are not charged per second (§11.9). Default: no cap beyond `max_session_seconds`. *Correction to Plan 39 §3.3's `max_spend_credits`: the ledger counts micro-USD (migration 0096), so the field does too.* |
 | `x_semafore.end_user_id` | Optional, 1–128 printable ASCII. Recorded on the session and passed to the container. Not validated as a person. |
 | `x_semafore.locked` | Session paths the client may not change. Allowed: `instructions`, `audio.output.voice`, `audio.input.turn_detection`, `output_modalities`, `tools`, `tool_choice`. A path in `locked` that the preset does not set locks it to the model's default. |
 
@@ -159,13 +167,24 @@ no allowlist).
     "max_session_seconds": 600,
     "max_spend_micros": 500000,
     "locked": ["model", "max_session_seconds", "max_spend_micros", "instructions", "audio.output.voice"],
-    "end_user_id": "user-1234"
+    "end_user_id": "user-1234",
+    "ice_servers": [
+      { "urls": ["turn:turn.semafore.app:3478?transport=udp", "turns:turn.semafore.app:443?transport=tcp"],
+        "username": "1797533400:sg-9f2c…", "credential": "…" }
+    ]
   }
 }
 ```
 
-`expires_at` is Unix seconds, as OpenAI's. No hold is placed at mint; the hold is placed at
-admission (§11.2). The mint itself is free.
+`expires_at` is Unix seconds, as OpenAI's. Nothing is charged or reserved at mint; the mint itself is
+free.
+
+`x_semafore.ice_servers` *(user, 2026-12-17)* holds short-lived credentials for the managed TURN relay
+the WebRTC create route already uses (ADR-078), in the `RTCIceServer` shape a browser passes to
+`RTCPeerConnection`. They expire with the grant's connect window plus `max_session_seconds`, and are
+tied to this grant. The Semafore SDK and playground use them; stock OpenAI browser code ignores the
+field and connects with direct ICE (§10). The host names above are illustrative; R3 uses the
+deployment's configured TURN relay.
 
 ### 4.3 What the grant row must carry
 
@@ -176,8 +195,8 @@ in a migration numbered at build time (0107 is taken by the R0 billing work in p
 
 | New field | Why |
 |---|---|
-| `payer_org_id` | The caller's org. Differs from `org_id` (the owner) for catalog models (§11.4). |
-| `issuer_key_id` | The minting key when it is a `models:invoke` key with no `app_org_session_issuers` row. `issuer_id` stays for app-bound minting keys; exactly one of the two is set. |
+| `payer_org_id` | The caller's org. Differs from `org_id` (the owner) for catalog models (§11.5). |
+| `issuer_key_id` | The minting key when it is a `models:invoke` or `realtime:mint` key, which has no `app_org_session_issuers` row. `issuer_id` stays for app-bound minting keys; exactly one of the two is set. |
 | `purpose` | `api` or `playground` (§4.5). |
 | `model_ref`, `catalog_revision` | The ref as given and the resolved revision (NULL for app refs). |
 | `max_spend_micros` | Spend cap; NULL for app refs. |
@@ -284,7 +303,7 @@ clients ignore unknown ones.
 | Event | Payload | When |
 |---|---|---|
 | `semafore.session.going_away` | `reason` (`drain`, `max_duration`, `insufficient_credit`, `gateway_shutdown`), `time_left_ms` | On a control message (§9.2). |
-| `semafore.credits.low` | `time_left_ms` (connected time the hold still covers) | On a control message (§11.3). |
+| `semafore.credits.low` | `time_left_ms`: estimated time until this session would be cut for credit, at the org's current burn | On a control message (§11.4). |
 | `semafore.latency` | `response_id`, `first_audio_ms` (from the end of user speech, or `response.create`, to the first `response.output_audio.delta`), `turn_ms` | After each `response.done`, measured in the adapter. Informational; never billed. |
 | `semafore.warning` | `code`, `message` | Non-fatal notices, e.g. a no-op `input_audio_buffer.commit` on a duplex model. |
 
@@ -333,13 +352,14 @@ The `/v1/realtime*` routes answer with OpenAI's error shape so the SDKs surface 
 | 401 | `invalid_api_key` | No valid key, or a key without `models:invoke`. |
 | 401 | `invalid_grant` | Grant unknown, expired, revoked or already used. |
 | 401 | `api_key_in_browser` | An API key in a subprotocol element. |
-| 402 | `insufficient_credit` | Available credit doesn't cover 60 s at the model's price. Same code as Model APIs (`/errors#insufficient_credit`). |
-| 402 | `spend_limit_reached` | The hold would pass the org's monthly limit. Same code as Model APIs. |
+| 402 | `insufficient_credit` | The payer's balance doesn't cover 60 s at the model's price (§11.3). Same code as Model APIs (`/errors#insufficient_credit`). |
+| 402 | `spend_limit_reached` | The org's month-to-date spend has reached its monthly limit. Same code as Model APIs. |
 | 403 | `model_not_licensed_for_api` | A non-commercial (or not yet reviewed) model with an API key or API grant (ADR-152 §5). |
+| 403 | `model_playground_only` | A preview moved to playground and benchmarks only by its 30-day cost review (ADR-152 §6.4). |
 | 404 | `model_not_found` | §3. Also a pinned revision that never existed. |
 | 409 | `model_not_realtime` | Own-org app that does not declare the realtime adapter (§9.4). |
 | 410 | `model_retired` | A pinned revision past its retirement date; `message` names the replacement. |
-| 429 | `concurrency_limit_reached` | The **payer** org is at its realtime session cap. `Retry-After` set. |
+| 429 | `concurrency_limit_reached` | The **payer** org is at its realtime session cap (default 20 live sessions, raised on request), or a playground user already has a live session (limit 1) *(user, 2026-12-17)*. `Retry-After` set. |
 | 429 | `queue_full` | Existing per-app waiter limit (`ErrQueueFull`). `Retry-After` set. |
 | 503 | `capacity_busy`, `capacity_starting` | No replica slot (ADR-090). `Retry-After` from the refusal. |
 | 503 | `overloaded` | Gateway overload (`appcontrol.ErrOverloaded`). |
@@ -382,6 +402,14 @@ plus the 10 s first-event rule.
 
 ### 8.2 Drain and going-away
 
+*(User, 2026-12-17.)* **Routine events never cut a live call.** For an alias moving to a new
+revision, a revision rollout, scale-in and recycle, the replica stops admitting new sessions and its
+existing sessions run to their own end, bounded by their `max_duration` (60 min for catalog
+sessions). This is today's replica drain (`draining` slots in `pkg/appcontrol/control.go` admit
+nothing new and recycle when `held == 0`); R3 must make sure no routine path adds a deadline to it.
+Cost: an old replica can stay up for up to 60 minutes after a rollout or scale-in, and that GPU time is
+ours (it shows in cost attribution as the catalog app's cost).
+
 Only the adapter can insert an event into the stream. Before the gateway ends a session for a reason
 it can predict, it sends a control message (§9.2) and the adapter emits
 `semafore.session.going_away`:
@@ -389,9 +417,12 @@ it can predict, it sends a control message (§9.2) and the adapter emits
 | Reason | Sent | Then |
 |---|---|---|
 | `max_duration` | 60 s before the limit (or at half the session length if that is under 2 min) | gateway closes at the limit |
-| `drain` | when the replica is marked draining (revision rollout, alias retirement, scale-in, recycle) | gateway closes at `now + drain grace`, default **120 s**, never later than `max_duration` |
+| `drain` | **urgent events only**: host failure in progress, a security patch, an operator force-drain | gateway closes **120 s** later (never later than `max_duration`) |
 | `gateway_shutdown` | when the gateway starts its shutdown drain (ADR-094) | as ADR-094 |
-| `insufficient_credit` | at hold exhaustion − 10 s (§11.3) | gateway closes at exhaustion |
+| `insufficient_credit` | when the payer's balance is about to cross its floor, or the session's spend cap is about to be reached (§11.4) | gateway closes at that point |
+
+Operator force-drain is a new operator action (R3) on a replica or a revision; it is the only way an
+operator ends live catalog calls early, apart from ending one session (ADR-075).
 
 ### 8.3 Typed end reasons
 
@@ -410,7 +441,7 @@ plan's `client_closed` is today's `closed` / `client_disconnected`, and its plur
 | `ended_by_org` | 1000 | exists (ADR-075) | yes |
 | `gateway_shutdown` | 1001 | exists | yes, to the last vouched moment |
 | `upstream_disconnected`, `replica_lost`, `gateway_lost`, `authority_lost` | 1014 / 1011 | exist | yes, to the last vouched moment |
-| `insufficient_credit` | 1008 | **new** | yes (exactly the hold) |
+| `insufficient_credit` | 1008 | **new** | yes, up to the close |
 | `drain` | 1001 | **new** | yes |
 | `model_error` | 1011 | **new** | yes, unless before `session.created` |
 | `unjoined` | 1008 | **new** | **no** |
@@ -494,7 +525,7 @@ and ignored.
 | `type` | Fields | Adapter does |
 |---|---|---|
 | `going_away` | `reason` (§8.2), `deadline`, `time_left_ms` | emits `semafore.session.going_away` |
-| `credits_low` | `time_left_ms` | emits `semafore.credits.low` |
+| `credits_low` | `time_left_ms` (§5.4) | emits `semafore.credits.low` |
 | `ending` | `reason` | optional courtesy, sent just before the gateway closes; the adapter may flush and log |
 
 Delivery: at most 3 attempts within `min(2 s, time left)`, same `message_id` (the adapter
@@ -532,9 +563,10 @@ The adapter's signaling protocol for `/calls` is: first frame in = SDP offer, fi
 SDP answer, then app-defined (ICE trickle is not used; the answer carries gathered candidates).
 JSON events travel on a data channel named `oai-events`, as OpenAI's.
 
-ICE servers: stock OpenAI browser code does not ask for TURN servers, so it connects only where
-direct ICE works. The Semafore JS SDK and playground use the native create route, which returns the
-managed TURN credentials. See §14 Q3.
+ICE servers *(user, 2026-12-17)*: `client_secrets` returns short-lived TURN credentials in
+`x_semafore.ice_servers` (§4.2), and the Semafore JS SDK and playground pass them to
+`RTCPeerConnection`. Stock OpenAI browser code ignores the field and connects with direct ICE only;
+the docs recommend the Semafore SDK for strict networks (corporate firewalls, symmetric NAT).
 
 Billing for `/calls` starts when the `201` answer is returned (the gateway cannot see the data
 channel). A session the adapter ends as `unjoined` (no data channel within 10 s) is not charged.
@@ -560,63 +592,127 @@ This is a separate number from today's usage metering (`app_usage`), which Plan 
 dispatch to the replica and which feeds cost attribution. Billing starts later (at
 `session.created`) so the customer never pays for our setup.
 
-### 11.2 The hold
+### 11.2 Two credit regimes
 
-At admission, after resolution and before dialing the replica, the payer org's ledger
-(`app_org_credit_accounts`, migration 0096) takes a hold under the account row lock:
+*(User, 2026-12-17: the Twilio and OpenAI pattern; no credit holds for paying orgs.)*
+
+| | **Paying org** | **Strict org** |
+|---|---|---|
+| Who | At least one successful paid top-up (a `credit` entry from a confirmed Stripe payment) | Never paid: free credits only (e.g. playground users) |
+| Hold at admission | **None** | Yes: `min(available, max_session price, max_spend_micros)` |
+| Balance may go negative | Yes, to the **floor of −$25** per org | Never |
+| A negative balance | Is taken from the next top-up (a top-up simply adds to the balance) | — |
+| Session cut for credit | When the balance would cross the floor | When the session's hold is used up |
+
+R4 records the regime on the account: `first_paid_at` on `app_org_credit_accounts`, set in the same
+transaction as the first Stripe credit (the `GrantCredit` path for `stripe:` refs). An org becomes
+paying at that moment, including for sessions already running.
+
+### 11.3 Admission
+
+At admission, after resolution and before dialing the replica, one read under the payer's account row
+lock:
 
 ```
-wanted = min(max_spend_micros (grant, if any), price_per_minute × max_session_seconds / 60)
-hold   = min(wanted, available credit)          ; available = balance − held
-refuse 402 insufficient_credit if hold < price of 60 s
-refuse 402 spend_limit_reached  if the month's spend + holds + hold > monthly_limit_micros
+available = balance − held                       ; held = Model API holds, plus strict session holds
+refuse 402 insufficient_credit if available < price of 60 s   (so always at zero or below)
+refuse 402 spend_limit_reached  if month_spent (+ holds) ≥ monthly_limit_micros
+strict org only: place hold = min(available, price × max_session_seconds / 60, max_spend_micros)
 ```
 
-The connected time the hold covers is `hold_seconds = floor(hold × 60 / price_per_minute)`. The
-hold row carries the session id. Its `expires_at` is the session's `ends_at` + 10 minutes, so the
-existing expired-hold release cannot fire while the session can still run; R4 must make expired
-session holds settle from the session record instead of being released as `not_charged`
-(`releaseExpiredHolds`, `pkg/directory/appdir/model_credit.go` releases them free today).
+The session freezes its price (`price_micros_per_minute`) and records `payer_org_id` and the regime.
 
-### 11.3 Low credit and cut-off
+### 11.4 Accrual: the gateway's balance view
 
-The gateway knows `billable_from`, `hold_seconds` and the price, so it needs no database read
-mid-session:
+The gateway needs a balance view mid-session without reading payloads or polling hard. It gets one
+from **periodic accrual**: every **60 s** of connected time, the gateway holding a metered session
+runs one short transaction under the payer's account row lock that:
 
-| When (connected time) | Gateway does |
-|---|---|
-| 80% of `hold_seconds` | control `credits_low` → adapter emits `semafore.credits.low` |
-| `hold_seconds` − 10 s | control `going_away` with `reason: insufficient_credit` |
-| `hold_seconds` | closes with 1008 `insufficient_credit` |
+1. computes `due = floor(cum_seconds × price_per_minute / 60) − session.charged_micros`, where
+   `cum_seconds` is connected seconds since `billable_from` on the gateway's clock;
+2. inserts one `app_org_credit_entries` charge row of `due` with
+   `ref = 'session:<session_id>:<cum_seconds>'` (the existing `(org_id, ref) WHERE ref <> ''` unique
+   index makes a retried accrual a no-op), and only if the insert happened, subtracts `due` from the
+   balance (and from the strict hold) and adds it to `app_sessions.charged_micros`;
+3. returns the new **balance** and the org's **burn** = the sum of `price_micros_per_minute` over the
+   payer's live metered sessions (an indexed read on `payer_org_id` of live sessions).
 
-When the hold was capped by the grant's spend cap or the session cap rather than by the balance, the
-same flow ends at `max_duration` or at the spend cap; the reason is `insufficient_credit` only when
-the balance was the binding limit, `max_duration` otherwise. Extending a hold mid-session after a
-top-up is not in this ADR (§14 Q5).
+Cost: one small write per live session per minute; at the default 20 sessions per org, 20 a minute.
+The bill is still the gateway's clock: accrual only moves money earlier, and the per-session total
+is exact because every step charges the difference of a cumulative floor.
 
-### 11.4 Settlement and "caller pays, owner runs"
+After each accrual the gateway decides locally, with no further read:
 
-At session end, in one transaction under the payer's account row lock: compute the amount (§11.1),
-charge it from the hold (never more than the hold), release the rest, and write one
-`app_org_credit_entries` row with `ref = 'session:<session_id>'` (the existing
-`(org_id, ref) WHERE ref <> ''` unique index makes settlement idempotent). Today's `settleHold`
-charges the **whole** hold or nothing; R4 adds a partial commit.
+| Regime | Condition | Gateway does |
+|---|---|---|
+| Paying | `balance < 5 × burn` (under about 5 minutes of the org's current realtime burn) | control `credits_low` once (re-armed if the balance recovers) |
+| Paying | the balance would reach the floor before the next accrual + 10 s, at the current burn | control `going_away` (`insufficient_credit`, `time_left_ms` = time to the floor, at least 10 s), then close at that time with 1008 `insufficient_credit` |
+| Strict | the hold covers less than 5 minutes more (or at admission, if it never covered 5 min) | control `credits_low` |
+| Strict | hold exhausted − 10 s (exact: hold, price and clock are known) | control `going_away` (`insufficient_credit`), then close when the hold is used up |
+| Any | the session's own charge would reach `max_spend_micros` | same `going_away` then close, reason `insufficient_credit` |
+
+Every gateway holding sessions of one org reaches the same decision from the same balance. A
+paying org at or below zero admits no new sessions, so its burn can only fall once negative; the
+floor can be overshot only by the seconds between a session's last accrual and its close (R4 bounds
+it in a test). Model API requests keep requiring available credit (`ReserveCredit`), so a negative
+balance also stops them.
+
+### 11.5 Settlement and "caller pays, owner runs"
+
+At session end the remaining difference is charged in one more accrual with
+`ref = 'session:<session_id>:end'`, and a strict hold's remainder is released. If the gateway is lost,
+the directory's session-end path runs the same final accrual from the session record (`ended_at`,
+"last moment the platform could vouch for it"), with the same ref, so the bill is identical and
+charged once. Today's `releaseExpiredHolds` releases expired holds as `not_charged`; R4 must make
+strict session holds settle through this path instead, and `settleHold`'s all-or-nothing charge is
+not used for sessions.
 
 A catalog session is **admitted against the Semafore org's app** (the owner: capacity, replica
 caps, the app's own session limits) and **charged to the caller's org** (the payer). GPU cost stays
 attributed to the Semafore org by cost attribution (migration 0065, ADR-108), so revenue (session
 charges) minus cost per catalog model is readable. Sessions gain `payer_org_id`; payer-org caps
-(`concurrency_limit_reached`) count live sessions by payer across all owners.
+(`concurrency_limit_reached`, default **20** live sessions per paying org, raised on request; the
+playground allows **1** per user) count live sessions by payer across all owners *(user, 2026-12-17)*.
 
-### 11.5 Dedicated and own apps
+### 11.6 Auto-recharge (design only)
 
-Sessions on app refs are **not** charged per second and take no hold: the owner pays per GPU-second
-of replica time (B8, `docs/plan/39-b8-dedicated-billing.md` §9: every customer GPU app, ready to
-release). Their sessions are still metered.
+*(User, 2026-12-17: offer it; build after Stripe test mode, Plan 39 B7 / gate Q05.)* An owner or
+admin sets `auto_recharge_threshold_micros` and `auto_recharge_amount_micros` on the account. When
+an accrual (or any charge) leaves a paying org's balance below the threshold, the ledger writes one
+outbox event `billing.auto_recharge` (at most one in flight per org, idempotency key
+`autorecharge:<org>:<n>`), and a worker creates an off-session Stripe payment for the amount with
+the payment method saved at a previous Checkout (`setup_future_usage: off_session`). The credit is
+added only when Stripe confirms, through the existing `stripe:` credit path. A failed charge disables
+auto-recharge and notifies owners. Nothing in sessions waits on it.
 
-### 11.6 Playground
+### 11.7 Shared ledger mechanism with dedicated billing (for R4)
 
-Same rules, charged to the user's org credit (which receives the free credits, ADR-152 §8).
+B8 (`docs/plan/39-b8-dedicated-billing.md` §9, owned by another session; not edited here) charges
+GPU-seconds with 10-minute holds, a low-credit warning at 30 minutes of burn and a 15-minute grace at
+zero balance; its in-progress migration (0107) already lets the balance go negative and meters in
+60 s ticks with `compute:` refs. Proposal for R4, to be agreed with B8's owner: **one accrual
+mechanism and one overdraft policy per org.** Compute ticks and session accruals are the same kind of
+operation (a cumulative-difference charge with an idempotent ref, every 60 s, under the account row
+lock); paying orgs drop compute holds as sessions do; one floor per org, `−max($25, 15 minutes of the
+org's total burn)`, replaces the separate grace; one low-credit rule on total burn; strict orgs keep
+holds for both. Until agreed, each path keeps its own rule.
+
+### 11.8 Free credits
+
+Each new **verified account** receives **$5** of free credit, once *(user, 2026-12-17)*, granted to the
+org the account creates or joins first, with `GrantCredit` and `ref = 'promo:signup:<user_id>'`.
+Since the existing ref index is unique per org only, R4 adds a check that a user's signup grant
+exists at most once across all orgs. Such an org is strict until its first paid top-up.
+
+### 11.9 Dedicated and own apps
+
+Sessions on app refs are **not** charged per second, take no hold and write no accruals: the owner
+pays per GPU-second of replica time (B8 §9: every customer GPU app, ready to release). Their sessions
+are still metered.
+
+### 11.10 Playground
+
+Same rules, charged to the user's org credit; an org that only has the free $5 is strict.
 
 ## 12. Legacy `/v1/realtime/{session}`
 
@@ -637,6 +733,9 @@ the same change that adds `/v1/realtime`, and the public docs list only the new 
   a locked instruction. It cannot change the model, the session length or the spend, which the
   gateway enforces.
 - Usage (`app_usage`) and billing (`billable_from`) are different clocks by design.
+- Paying orgs can owe up to $25 (plus a bounded overshoot) that a card may never pay; that is the
+  price of never cutting a call on a routine balance dip.
+- Routine drains keep old replicas up to 60 minutes after a rollout or scale-in, at our GPU cost.
 - `sema_admit_v2` is required (ADR-139).
 
 ### What R2, R3 and R4 test
@@ -645,21 +744,19 @@ the same change that adds `/v1/realtime`, and the public docs list only the new 
 |---|---|
 | R2 | Stock OpenAI Python and JS SDKs connect to the CPU fake unchanged; `session.created` is always the first frame; every §5.2 rule; locked-field refusal; duplex rules §6; control messages produce the right events; claims applied before `session.created`. |
 | R3 | Wrong-org app name → `model_not_found` (same body as an unknown name); `api_key_in_browser`; first-event, client-direction idle and max timers; 429 vs 503 bodies; claims header stripped from client input; payload-blind check (no frame parsed: the relay path imports no JSON decoder); `/calls` one-shot; legacy route renamed. |
-| R4 | Hold sizing; low-credit and cut-off times; partial settle; idempotent `session:` ref; no charge before `billable_from` or for `unjoined`; expired session hold settles, not released free; payer ≠ owner. |
+| R4 | Paying vs strict regime from `first_paid_at`; admission refusal at ≤ 60 s of credit; accrual every 60 s with exact cumulative totals and idempotent `session:<id>:<cum_seconds>` refs; low-credit at 5 min of burn; cut-off before the −$25 floor (bounded overshoot) for paying orgs and exactly at hold exhaustion for strict ones; spend cap; final accrual identical from the gateway or the directory after a gateway loss; no charge before `billable_from` or for `unjoined`; strict holds never released free; payer ≠ owner; 20-session payer cap; one $5 signup grant per user. |
 
-## 14. Open questions for the user
+## 14. Review decisions (user, 2026-12-17)
 
-1. **Host.** Is `/v1/realtime` served on `api.semafore.app` (needs the load balancer to route these
-   paths to the gateway), or on the gateway's own host? The plan and this ADR assume
-   `api.semafore.app`.
-2. **Mint scope.** This ADR lets any `models:invoke` key mint client secrets (OpenAI parity). Do you
-   also want a mint-only scope so a backend that only mints can't connect itself?
-3. **TURN for stock WebRTC clients.** Stock OpenAI browser code passes no ICE servers. Accept
-   direct-ICE-only for stock clients (our SDK gets TURN), or return `ice_servers` in
-   `client_secrets.x_semafore` for clients that read it?
-4. **Drain grace.** 120 s before a draining replica closes its sessions — or let sessions run to
-   `max_duration` (up to 60 min) on the old replica?
-5. **Hold extension.** When a session is cut off because the balance ran out and the org tops up
-   mid-session, should the gateway try to extend the hold before cutting off?
-6. **Per-org realtime concurrency default** for payer orgs (the value behind
-   `concurrency_limit_reached`), and for the playground per user.
+The questions this ADR raised were answered by the user and are applied above:
+
+1. **Host**: `api.semafore.app`, with the load balancer routing `/v1/realtime*` to the gateway (§2).
+2. **Mint scope**: new `realtime:mint` scope; `models:invoke` keys can still mint (§2).
+3. **TURN**: short-lived TURN credentials in `client_secrets.x_semafore.ice_servers`; stock clients
+   use direct ICE; docs recommend the Semafore SDK for strict networks (§4.2, §10).
+4. **Drain**: routine events never cut a live call; only urgent events use a 120 s `going_away`
+   (§8.2).
+5. **Holds and credit**: no holds for paying orgs; −$25 floor; low-credit at ~5 minutes of burn;
+   auto-recharge designed; strict free-credit orgs; accrual every 60 s as the balance view (§11.2–11.7).
+6. **Limits and free credit**: 20 live sessions per paying org by default, 1 per playground user, $5
+   free credit per verified account (§7.1, §11.5, §11.8).

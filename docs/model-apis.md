@@ -6,8 +6,7 @@ readers. The console hides their navigation and explains the disabled state on
 bookmarked routes. A capability read failure offers retry; it does not imply activation.
 No upstream address, catalog secret or payment credential appears in this response.
 
-**Proposed amendment (2026-12-17, [ADR-152](adr/0152-model-catalog-revisions-licences.md) §9,
-awaiting review):** a realtime catalog entry may name a pinned *stock* open engine or reference code
+**Amendment (accepted by the user 2026-12-17, [ADR-152](adr/0152-model-catalog-revisions-licences.md) §9):** a realtime catalog entry may name a pinned *stock* open engine or reference code
 instead of a Semafore engine when it is marked `serving_tier: preview` and carries its conformance
 table and benchmark. Every other requirement below still applies. The catalog moves to PostgreSQL
 with this file as a seed; `/v1/realtime` is specified in [ADR-151](adr/0151-realtime-speech-api.md).
