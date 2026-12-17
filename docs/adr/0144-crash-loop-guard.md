@@ -16,8 +16,8 @@ replica. A worker whose replicas crash-loop has replicas, so it never counted.
 ## Decision
 
 - A revision's start-up **fails** when one (phase, reason) pair repeats N times within a window
-  (default 3 in 30 minutes; `SEMA_START_GUARD_FAILURES`, `SEMA_START_GUARD_WINDOW`; 0 turns it
-  off) across any of its replicas and machines, and the revision has never had a ready replica.
+  (default 3 in 30 minutes; `SEMA_START_GUARD_FAILURES`, `SEMA_START_GUARD_WINDOW`; 0 stops
+  new marks) across any of its replicas and machines, and the revision has never had a ready replica.
 - Only the app's own deterministic failures count: `process_exited` or `startup_timeout` in
   `application_startup` or `application_warmup`. Image pull, worker configuration, weight checks,
   secret delivery, mounts, image verification, cancelled starts and lost workers depend on the
@@ -27,7 +27,8 @@ replica. A worker whose replicas crash-loop has replicas, so it never counted.
   savepoint, so a guard error never loses the report), by the worker's next claim and by the
   controller's scaling pass.
 - While the mark is open: the worker's claim returns nothing, the controller allocates nothing
-  for the revision (`start_failed_halted`), and releases the revision's workers through the
+  for the revision on any placement (`start_failed_halted`; both the single-cluster scaler and
+  the fleet controller that prod runs), and releases the revision's workers through the
   normal drain path with reason `start_failed` (sessions, if any, drain first). Every other
   revision, including the active one when a staged candidate failed, is untouched.
 - Status: app runtime revisions get `readiness: start_failed` and `start_failed` with a message
@@ -39,7 +40,12 @@ replica. A worker whose replicas crash-loop has replicas, so it never counted.
 - Clearing: a stage or rollback makes a new revision, which starts with no failures. Deploying
   the identical release again lifts the active revision's mark (audited as
   `deployment.start_retry`) and gives it N more attempts. A mark is also lifted the moment any
-  of its replicas becomes ready. Cleared rows stay, so failures before a clear never count again.
+  of its replicas becomes ready; status reads hide a mark from that moment. Cleared rows stay, so
+  failures before a clear never count again.
+- An open mark holds in every process whatever its own policy says: the policy only decides
+  whether new marks are made. An API and a controller with different settings, or a guard
+  turned off after a trip, therefore never disagree about a revision (one refusing claims while
+  the other keeps allocating would churn paid GPUs). Redeploying the same release clears it.
 
 ## Safety
 
@@ -54,5 +60,7 @@ replica. A worker whose replicas crash-loop has replicas, so it never counted.
 
 - Local rollout agents (`LocalRolloutDirectory`) and legacy non-organization apps are unchanged.
 - A healthy revision whose new replicas crash on one bad host is left to GPU health (Plan 38 M4)
-  and the dead-start bound.
+  and the dead-start bound. Failures count per revision, not per host, so a never-served
+  revision with one bad host among several can trip, and its other still-starting workers are
+  released after the stale grace; redeploying the same release retries it.
 - The thresholds are not yet tuned against prod data.

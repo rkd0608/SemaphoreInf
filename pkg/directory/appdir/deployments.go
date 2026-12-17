@@ -155,14 +155,19 @@ func (s *Store) StageOrgDeploymentWithImageProof(ctx context.Context, token, org
 	if err != nil {
 		return OrgDeployment{}, err
 	}
-	if err := s.checkImageCUDA(app, spec, proof); err != nil {
-		return OrgDeployment{}, err
-	}
 	request := app + "\x00" + digest + "\x00" + strings.Join(refs, "\x00")
 	if image != nil {
 		request += "\x00" + image.Reference + "\x00" + image.ConfigDigest
 	}
-	return s.stageOrgRevision(ctx, token, org, app, key, hashKey(request), "", spec, digest, refs, image)
+	var op OrgDeployment
+	err = s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
+		// After authorisation, so only the org's deployers learn the fleet's driver facts.
+		if err := s.checkImageCUDA(app, spec, proof); err != nil {
+			return err
+		}
+		return stageOrgRevisionTx(ctx, tx, actor, org, app, key, hashKey(request), "", spec, digest, refs, image, &op)
+	})
+	return op, err
 }
 
 // StageOrgRollback copies a previously served revision into a new rollout candidate.

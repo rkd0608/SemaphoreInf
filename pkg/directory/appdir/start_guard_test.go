@@ -359,3 +359,35 @@ WHERE g.org_id<>v.org_id OR g.app<>v.app`); n != 0 {
 		t.Fatalf("%d guard rows disagree with their revision", n)
 	}
 }
+
+// The fleet controller is the production path (RunFleet): a marked revision gets no worker on
+// any placement and its workers are released, pass after pass, even with the guard's policy
+// turned off in this process. Lifting the mark lets it start again.
+func TestPgCrashLoopGuardHoldsOnTheFleetPath(t *testing.T) {
+	f := newFleetFixture(t, 8, 8)
+	f.scaling(2, 4)
+	revision := f.active()
+	report, err := f.fleet.ScaleOnce(f.ctx, f.cfg)
+	if err != nil || report.Allocated != 2 {
+		t.Fatalf("first pass: %+v %v", report, err)
+	}
+	f.exec(`INSERT INTO app_revision_start_guards (revision_id,org_id,app,phase,reason,failures,window_s,replica_id)
+SELECT revision_id,org_id,app,'application_startup','process_exited',3,1800,'crash-3' FROM app_org_revisions WHERE revision_id=$1`, revision)
+	f.s.SetStartGuardPolicy(StartGuardPolicy{}) // off: only new marks stop
+	launched := f.cheap.launched() + f.dear.launched()
+	released := 0
+	for pass := 0; pass < 3; pass++ {
+		report, err := f.fleet.ScaleOnce(f.ctx, f.cfg)
+		if err != nil || report.Allocated != 0 || report.StartFailedHalted == 0 {
+			t.Fatalf("pass %d with the revision marked: %+v %v", pass, report, err)
+		}
+		released += report.ReleasedStartFailed
+	}
+	if got := f.cheap.launched() + f.dear.launched(); got != launched || released != 2 {
+		t.Fatalf("a marked revision churned workers: launched %d->%d, released %d", launched, got, released)
+	}
+	f.exec(`UPDATE app_revision_start_guards SET cleared_at=clock_timestamp(),clear_cause='redeploy' WHERE revision_id=$1`, revision)
+	if report, err := f.fleet.ScaleOnce(f.ctx, f.cfg); err != nil || report.Allocated == 0 {
+		t.Fatalf("a cleared revision did not start again: %+v %v", report, err)
+	}
+}

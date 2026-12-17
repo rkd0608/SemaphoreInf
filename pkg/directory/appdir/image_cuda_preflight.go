@@ -107,6 +107,15 @@ func CheckImageCUDA(spec appspec.Spec, proof *appspec.ImageProof, fleet []Placem
 	if err != nil || image == nil {
 		return nil // an unreadable version is unknown, not incompatible
 	}
+	compat := image.ForwardCompatible
+	for _, e := range spec.Env { // the app's env overrides the image's
+		if k, v, ok := strings.Cut(e, "="); ok && k == appspec.ForwardCompatibilityEnv {
+			compat = appspec.EnvEnabled(v)
+		}
+	}
+	if compat {
+		return nil // the image brings its own forward-compatibility libraries; ADR-144 catches a failure
+	}
 	var candidates []PlacementCUDA
 	for _, p := range fleet {
 		if !p.AnyRevision && (!spec.AllowsProvider(p.Provider) || !spec.AllowsGPU(p.GPU)) {

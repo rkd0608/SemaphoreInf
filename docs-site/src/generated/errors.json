@@ -150,6 +150,13 @@
       "meaning": "The request would pass the monthly spending limit.",
       "fix": "Raise the limit in the console.",
       "anchor": "spend_limit_reached"
+    },
+    {
+      "code": "image_cuda_incompatible",
+      "status": 422,
+      "meaning": "The image is built for a newer CUDA major version than the drivers of every GPU worker that could run it.",
+      "fix": "Use an image built for the CUDA version the message names, such as a vLLM -cu129 build.",
+      "anchor": "image_cuda_incompatible"
     }
   ],
   "exit_codes": [

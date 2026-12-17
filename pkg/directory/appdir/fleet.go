@@ -194,6 +194,10 @@ func (p *fleetPass) start(ctx context.Context, start preparedStart, report *Scal
 	if start.surge {
 		revision = d.candidate
 	}
+	// A revision whose start-up keeps failing gets no worker on any placement (ADR-144).
+	if failed, err := f.placements[0].Allocator.deferFailedStart(ctx, revision, report); failed {
+		return false, err
+	}
 	var tried, unavailable, ineligible int
 	var lastBlock error
 	var deferred ScaleReport

@@ -59,6 +59,10 @@ func TestImageCUDAFallbacksAndCPUImages(t *testing.T) {
 	if _, err := config([]string{"CUDA_VERSION=thirteen"}, nil).CUDA(); err == nil {
 		t.Fatal("malformed CUDA_VERSION accepted")
 	}
+	got, err = config([]string{"CUDA_VERSION=13.0", "VLLM_ENABLE_CUDA_COMPATIBILITY=true"}, nil).CUDA()
+	if err != nil || got == nil || !got.ForwardCompatible {
+		t.Fatalf("image forward compatibility: %+v %v", got, err)
+	}
 	got, err = config([]string{"CUDA_VERSION=13.0"}, map[string]string{"org.opencontainers.image.version": "evil\x1b[2J: tag"}).CUDA()
 	if err != nil || got == nil || got.Tag != "" {
 		t.Fatalf("an unsafe label reached the tag: %+v %v", got, err)

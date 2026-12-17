@@ -84,6 +84,8 @@ func TestImageCUDAPreflightAllowsWhatCouldRun(t *testing.T) {
 		"no placement could run it":            {appspec.Spec{GPU: appspec.GPU{Type: "B200", Count: 8}}, cu132, h100Fleet()},
 		"no facts":                             {h100Spec(), cu132, nil},
 		"no proof":                             {h100Spec(), nil, h100Fleet()},
+		"the image's own forward compatibility": {appspec.Spec{GPU: appspec.GPU{Type: "H100", Count: 1},
+			Env: []string{"VLLM_ENABLE_CUDA_COMPATIBILITY=1"}}, cu132, h100Fleet()},
 	} {
 		if err := CheckImageCUDA(tc.spec, tc.proof, tc.fleet); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -128,6 +130,10 @@ func TestPgImageCUDAPreflightRefusesStageAndDeploy(t *testing.T) {
 		return spec, proof
 	}
 	spec, proof := gpu("cu132")
+	// A caller who may not deploy learns nothing about the fleet's drivers.
+	if _, err := f.s.StageOrgDeploymentWithImageProof(f.ctx, "not-a-token", f.org, fleetApp, "vision", f.specJSON(spec), f.digest(spec), nil, proof); err == nil || errors.Is(err, ErrImageCUDA) {
+		t.Fatalf("an unauthenticated stage reached the preflight: %v", err)
+	}
 	if _, err := f.s.StageOrgDeploymentWithImageProof(f.ctx, f.key, f.org, fleetApp, "vision", f.specJSON(spec), f.digest(spec), nil, proof); !errors.Is(err, ErrImageCUDA) {
 		t.Fatalf("stage of the CUDA 13 image: %v", err)
 	}

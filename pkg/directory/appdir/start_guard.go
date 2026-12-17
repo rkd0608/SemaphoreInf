@@ -120,9 +120,12 @@ func startGuardInstalled(ctx context.Context, tx pgx.Tx) (bool, error) {
 
 // checkStartGuard returns the revision's open start-up failure, first recording one when the
 // policy's bound has been reached, and lifting an open one once the revision has served. Nil
-// means the revision may start.
+// means the revision may start. An open mark holds whatever this process's policy says, so an
+// API and a controller with different settings (or the guard turned off after a trip) never
+// disagree about one revision: the policy only decides whether new marks are made, and a
+// redeploy of the same release clears an old one.
 func checkStartGuard(ctx context.Context, tx pgx.Tx, revision string, p StartGuardPolicy) (*RevisionStartFailure, error) {
-	if p.Failures <= 0 || p.Window <= 0 || revision == "" {
+	if revision == "" {
 		return nil, nil
 	}
 	if ok, err := startGuardInstalled(ctx, tx); err != nil || !ok {
@@ -139,6 +142,9 @@ WHERE revision_id=$1 AND cleared_at IS NULL`, revision)
 	}
 	if open, err := openStartGuard(ctx, tx, revision); err != nil || open != nil {
 		return open, err
+	}
+	if p.Failures <= 0 || p.Window <= 0 {
+		return nil, nil
 	}
 	var f RevisionStartFailure
 	err := tx.QueryRow(ctx, `
@@ -190,14 +196,16 @@ WHERE revision_id=$1 AND cleared_at IS NULL`, revision).
 }
 
 // readStartGuard is the tenant-scoped read for status views: the open mark of the org's own
-// revision, or nil.
+// revision, or nil. A revision that has served since shows no failure, even before the next
+// claim or scale pass lifts the mark.
 func readStartGuard(ctx context.Context, tx pgx.Tx, org, app, revision string) (*RevisionStartFailure, error) {
 	if ok, err := startGuardInstalled(ctx, tx); err != nil || !ok {
 		return nil, err
 	}
 	var owned bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app_revision_start_guards
-WHERE revision_id=$1 AND org_id=$2 AND app=$3 AND cleared_at IS NULL)`, revision, org, app).Scan(&owned); err != nil || !owned {
+WHERE revision_id=$1 AND org_id=$2 AND app=$3 AND cleared_at IS NULL)
+  AND NOT `+startGuardServed, revision, org, app).Scan(&owned); err != nil || !owned {
 		return nil, err
 	}
 	return openStartGuard(ctx, tx, revision)

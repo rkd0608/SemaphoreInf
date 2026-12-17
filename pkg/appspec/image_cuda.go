@@ -45,6 +45,22 @@ type ImageCUDA struct {
 	Source string `json:"source"`
 	// Tag is the image's own name for itself from its labels, when it gives one.
 	Tag string `json:"tag,omitempty"`
+	// ForwardCompatible is set when the image turns on CUDA forward-compatibility libraries it
+	// ships itself, so it may run on an older driver.
+	ForwardCompatible bool `json:"forward_compatible,omitempty"`
+}
+
+// ForwardCompatibilityEnv turns on the CUDA forward-compatibility libraries vLLM images ship
+// (VLLM_CUDA_COMPATIBILITY_PATH); the image or the app's own env may set it.
+const ForwardCompatibilityEnv = "VLLM_ENABLE_CUDA_COMPATIBILITY"
+
+// EnvEnabled reads a boolean environment value the way vLLM does.
+func EnvEnabled(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 var requireCUDA = regexp.MustCompile(`(?:^|\s)cuda>=([0-9]{1,3}(?:\.[0-9]{1,3})?)(?:\s|$)`)
@@ -86,6 +102,7 @@ func (p ImageProof) CUDA() (*ImageCUDA, error) {
 	if out == nil {
 		return nil, nil
 	}
+	out.ForwardCompatible = EnvEnabled(env[ForwardCompatibilityEnv])
 	for _, label := range []string{"ai.vllm.image.tag", "org.opencontainers.image.version"} {
 		if tag := doc.Config.Labels[label]; imageTagLabel.MatchString(tag) {
 			out.Tag = tag

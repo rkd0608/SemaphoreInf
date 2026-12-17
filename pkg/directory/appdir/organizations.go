@@ -469,11 +469,12 @@ func (s *Store) DeployOrgAppWithImageProof(ctx context.Context, token, org, app 
 	if err != nil {
 		return OrgApp{}, err
 	}
-	if err := s.checkImageCUDA(app, spec, proof); err != nil {
-		return OrgApp{}, err
-	}
 	var result OrgApp
 	err = s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
+		// After authorisation, so only the org's deployers learn the fleet's driver facts.
+		if err := s.checkImageCUDA(app, spec, proof); err != nil {
+			return err
+		}
 		return deployOrgAppTx(ctx, tx, actor, org, app, spec, digest, refs, image, &result)
 	})
 	return result, err

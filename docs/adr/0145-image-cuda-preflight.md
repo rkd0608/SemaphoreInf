@@ -31,6 +31,10 @@ placement's driver from the provider catalog.
   every candidate is known to be too old: image major > `driver_max` major and > any declared
   forward-compatible major. Majors only, because CUDA minor-version compatibility lets a 12.x
   driver run any 12.y toolkit build.
+- **The image's own forward compatibility.** vLLM images ship NVIDIA's forward-compatibility
+  libraries (`VLLM_CUDA_COMPATIBILITY_PATH`) behind `VLLM_ENABLE_CUDA_COMPATIBILITY`. When the
+  image config or the app's env turns it on, the image is not refused; ADR-144 catches it at
+  start-up if it still fails. v0.35.0 ships it off (`=0`), which is what crashed on 2026-12-16.
 - **Unknown never refuses.** A candidate with no `cuda` fact, a profile whose catalog entry does
   not say its provider and GPU (host pools, local placements: counted as a candidate for every
   revision), a catalog with no fact at all, an unreadable version, or a revision no placement
@@ -41,9 +45,10 @@ placement's driver from the provider catalog.
 
 ## Safety
 
-The check runs before any revision row is written and only on stage and deploy with an image
-proof. It cannot touch a serving revision, a worker or another organization: it reads only the
-caller's request and process-wide catalog facts. Rollback re-uses a revision that already ran
+The check runs after the caller is authorised to deploy for the org, before any revision row
+is written, and only on stage and deploy with an image proof; a caller who may not deploy
+never learns the fleet's driver facts. It cannot touch a serving revision, a worker or another
+organization: it reads only the caller's request and process-wide catalog facts. Rollback re-uses a revision that already ran
 and is not checked.
 
 ## Rollout
@@ -58,5 +63,8 @@ to emit it. That step is not part of this change.
 
 - Images that ship CUDA without NVIDIA's env (some PyTorch wheels bundle it); ADR-144 catches
   those at run time.
+- The API reads the whole `SEMA_ARTIFACT_PLACEMENT_CATALOG`; the controller runs the profiles
+  `--provider-profile` selects from its catalog. If those files ever diverge, the API's set of
+  candidates is wrong; operators should point both at the same file (not verified on prod).
 - The driver fact is declared, not measured. A worker reporting its driver at enrolment would
   make it exact; the worker preflight already refuses a driver other than the pinned one.
