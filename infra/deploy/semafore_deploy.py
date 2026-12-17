@@ -73,7 +73,12 @@ NEBIUS = {
     "worker_service_account": "serviceaccount-e00cr8zx214mm31x8b",
     "platform": "gpu-h100-sxm",
     "preset": "1gpu-16vcpu-200gb",
-    "disk_gib": 120,
+    # ADR-150: weights and the image land on the boot disk, so its write bandwidth bounds a cold
+    # start. Network SSD at 120 GiB wrote 60 MiB/s; five 93 GiB non-replicated units write
+    # 410 MiB/s and read 550 MiB/s. Eight workers (the eu-north1 instance quota) fit the 4 TiB
+    # non-replicated disk quota.
+    "disk_gib": 465,
+    "disk_type": "network_ssd_non_replicated",
     "registry": "registry-e00pte19fe1b9448k3",
     "price_micros": 4500000,
     "cap": 1,
@@ -467,15 +472,32 @@ def wait_targets(env: Environment) -> None:
         raise TimeoutError(f"targets not healthy: {sorted(pending)}")
 
 
+# Optional provider catalog fields this checkout's binary reads. Older binaries refuse unknown
+# catalog fields, so the release record names them and a rollback to a release that does not
+# list one sets that field aside (ADR-150).
+CATALOG_FEATURES = ("disk_type",)
+
+
 def record(env: Environment, release: Release, **extra) -> None:
     """Remember which release the environment runs, beside its bootstrap files."""
     body = {"version": release.version, "agent_sha256": release.agent_sha256,
-            "deployed_at": datetime.now(UTC).isoformat(timespec="seconds"), **extra}
+            "deployed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "catalog_features": list(CATALOG_FEATURES), **extra}
     release_gate.write_json(env, release_gate.RELEASE_KEY, body)
 
 
-def update_fleet_catalog(env: Environment, release: Release) -> None:
-    """Point the GPU fleet at the new agent and re-pin the catalog digests the roles verify."""
+def worker_disk(config: dict, features) -> None:
+    """Set the GPU worker's boot disk (ADR-150) in a Nebius profile, or, for a binary that does
+    not read `disk_type`, take that field out. The size stays: every binary reads `disk_gib`."""
+    if "disk_type" in features:
+        config.update(disk_gib=NEBIUS["disk_gib"], disk_type=NEBIUS["disk_type"])
+    else:
+        config.pop("disk_type", None)
+
+
+def update_fleet_catalog(env: Environment, release: Release, *, features=CATALOG_FEATURES) -> None:
+    """Point the GPU fleet at the new agent and re-pin the catalog digests the roles verify.
+    `features` are the optional catalog fields the target release's binary reads."""
     bucket = env.outputs["artifact_bucket"]
     with tempfile.TemporaryDirectory(prefix="sema-fleet-") as directory:
         local = Path(directory)
@@ -488,6 +510,9 @@ def update_fleet_catalog(env: Environment, release: Release) -> None:
             if "agent_sha256" in config:
                 config.update(agent_sha256=release.agent_sha256, agent_url=release.agent_url)
                 updated += 1
+            if profile.get("provider") == "nebius" and config.get("preset") == NEBIUS["preset"]:
+                # The GPU worker's boot disk (ADR-150) follows this code, like its agent.
+                worker_disk(config, features)
             if profile.get("provider") == "nebius" and "cuda" not in profile:
                 # Image CUDA preflight (ADR-145): the worker image's driver fact. An operator
                 # who changes the worker image sets its own fact, which is kept.
@@ -496,6 +521,8 @@ def update_fleet_catalog(env: Environment, release: Release) -> None:
             raise RuntimeError("no GPU worker profile with an agent hash in the fleet catalog")
         nebius = json.loads((local / "nebius-profile.json").read_text())
         nebius.update(agent_sha256=release.agent_sha256, agent_url=release.agent_url)
+        if nebius.get("preset") == NEBIUS["preset"]:
+            worker_disk(nebius, features)
         files = {
             "providers.json": (json.dumps(catalog, indent=2) + "\n").encode(),
             "nebius-profile.json": (json.dumps(nebius, indent=2) + "\n").encode(),
@@ -671,7 +698,9 @@ def rollback(env: Environment, previous: dict, updated: list[str], *, failed: Re
             target = Release(agent.parent, previous.get("version", "previous"), sha, "")
             env.aws("s3", "cp", "--only-show-errors", str(agent),
                     f"s3://{env.outputs['artifact_bucket']}/bootstrap/sema-app")
-            update_fleet_catalog(env, target)
+            # A release recorded before the field existed reads none of the optional fields.
+            features = tuple(previous.get("catalog_features", ()))
+            update_fleet_catalog(env, target, features=features)
             if not release_gate.restore_migrations(env, sha):
                 log("the previous release's migration files were not saved; the failed release's files stay")
             names = sorted({role_script_name(name) for name in ROLL_ORDER})
@@ -686,7 +715,7 @@ def rollback(env: Environment, previous: dict, updated: list[str], *, failed: Re
             f"Release the previous version by hand: semafore_deploy.py release --env {env.config.name} "
             "--release <its directory> --canary off") from error
     record(env, target, rolled_back_from=failed.version, rollback_reason=reason[:500],
-           rolled_back_at=release_gate.now_iso())
+           rolled_back_at=release_gate.now_iso(), catalog_features=list(features))
     log(f"{env.config.name} is back on {previous.get('version')}")
 
 

@@ -671,3 +671,21 @@ def test_private_policy_resolves_only_run_dependencies_before_any_create():
     with pytest.raises(ValueError):
         sn.create_run_worker_group(cli, nebius=frozen, run_id="s5-test", gateway_ips=[])
     assert cli.calls == []
+
+
+def test_boot_disk_type_is_optional_validated_and_reaches_the_worker_profile():
+    """ADR-150: absent keeps Network SSD; an NVMe-backed type is sized in 93 GiB units."""
+    ports = {
+        "control_url": "https://w.example.test",
+        "agent_sha256": "a" * 64,
+        "app_port": 18080,
+        "ingress_port": 18443,
+    }
+    assert "disk_type" not in sn.nebius_worker_profile(NEBIUS, **ports)
+    for kind, size in (("network_ssd", 120), ("network_ssd_non_replicated", 465), ("network_ssd_io_m3", 930)):
+        sn.validate_inputs({**frozen_inputs(), "disk_type": kind, "disk_gib": size})
+        profile = sn.nebius_worker_profile({**NEBIUS, "disk_type": kind, "disk_gib": size}, **ports)
+        assert (profile["disk_type"], profile["disk_gib"]) == (kind, size)
+    for kind, size in (("network_hdd", 120), ("network_ssd_non_replicated", 120), ("", 93), (None, 93)):
+        with pytest.raises(ValueError):
+            sn.validate_inputs({**frozen_inputs(), "disk_type": kind, "disk_gib": size})

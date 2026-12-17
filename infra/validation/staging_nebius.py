@@ -241,6 +241,8 @@ def nebius_worker_profile(nebius, *, control_url, agent_sha256, app_port, ingres
         "preset": nebius["preset"],
         "image_id": nebius["image_id"],
         "disk_gib": nebius["disk_gib"],
+        # ADR-150: the boot disk type bounds a cold start; absent keeps Network SSD.
+        **({"disk_type": nebius["disk_type"]} if "disk_type" in nebius else {}),
         "service_account_id": nebius["worker_service_account"],
         "gpu": nebius.get("gpu", {"type": "", "count": 0}),
         **runtime,
@@ -877,6 +879,10 @@ INPUT_PATTERNS = {
 }
 # The prepared worker's --serving-check modes (ADR-117); pkg/directory/appdir/serving_set.go.
 SERVING_CHECKS = {"directory", "local"}
+# Boot disk types (pkg/provider/nebiusprov/boot_disk.go, ADR-150). The NVMe-backed types are
+# sized in 93 GiB allocation units.
+DISK_TYPES = {"network_ssd", "network_ssd_non_replicated", "network_ssd_io_m3"}
+NVME_DISK_UNIT_GIB = 93
 INPUT_INTEGERS = {"disk_gib": (10, 1024), "price_micros": (1, 100_000_000), "cap": (1, 8)}
 
 
@@ -909,6 +915,7 @@ def validate_inputs(nebius):
             "gpu_profile_path",
             "gpu_profile_sha256",
             "serving_check",
+            "disk_type",
             "private",
             "worker_path",
             "egress_allowlist",
@@ -929,6 +936,7 @@ def validate_inputs(nebius):
         isinstance(nebius["serving_check"], str) and nebius["serving_check"] in SERVING_CHECKS
     ):
         raise ValueError(f"Nebius serving_check must be one of {sorted(SERVING_CHECKS)}")
+    validate_disk(nebius)
     store = nebius.get("store")
     if store is not None:
         if not isinstance(store, dict) or set(store) != set(STORE_PATTERNS):
@@ -954,6 +962,18 @@ def validate_inputs(nebius):
             raise ValueError(f"Nebius {key} must be an integer from {low} to {high}")
     if nebius["controller_service_account"] == nebius["worker_service_account"]:
         raise ValueError("the controller and the workers must use different service accounts")
+
+
+def validate_disk(nebius):
+    """Refuse an unknown boot disk type, or an NVMe-backed one off its 93 GiB unit."""
+    if "disk_type" not in nebius:
+        return
+    kind = nebius["disk_type"]
+    if not isinstance(kind, str) or kind not in DISK_TYPES:
+        raise ValueError(f"Nebius disk_type must be one of {sorted(DISK_TYPES)}")
+    size = nebius.get("disk_gib")
+    if kind != "network_ssd" and (type(size) is not int or size % NVME_DISK_UNIT_GIB):
+        raise ValueError(f"a {kind} boot disk must be a multiple of {NVME_DISK_UNIT_GIB} GiB")
 
 
 def preset_vcpus(preset):
