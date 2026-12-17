@@ -232,6 +232,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("PUT /v1/operator/orgs/{org}/apps/{app}/fleet-limits", s.withOrgRequestID(http.HandlerFunc(s.setOrgFleetLimits)))
 		mux.Handle("GET /v1/operator/orgs/{org}/apps/{app}/fleet-limits", s.withOrgRequestID(http.HandlerFunc(s.orgFleet)))
 		mux.Handle("PUT /v1/operator/orgs/{org}/registry-limit", s.withOrgRequestID(http.HandlerFunc(s.setOrgRegistryLimit)))
+		s.computeBillingRoutes(mux)
 		if s.hosted == nil {
 			mux.HandleFunc("POST /v1/operator/local-identities", s.issueLocalIdentity)
 		} else {

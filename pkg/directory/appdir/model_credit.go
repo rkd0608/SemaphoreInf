@@ -43,6 +43,10 @@ type CreditAccount struct {
 	MonthRequests      int64  `json:"month_requests"`
 	MonthCharacters    int64  `json:"month_characters"`
 	MonthlyLimitMicros *int64 `json:"monthly_limit_micros"`
+	// OwedMicros is GPU time run during the grace period past a zero balance (Plan 39 B8); the
+	// next top-up pays it first. ComputeGraceEndsAt is when billed GPU apps are suspended.
+	OwedMicros         int64      `json:"owed_micros,omitempty"`
+	ComputeGraceEndsAt *time.Time `json:"compute_grace_ends_at,omitempty"`
 }
 
 // CreditEntry is one row of the charges table.
@@ -56,6 +60,10 @@ type CreditEntry struct {
 	AudioSeconds *float64  `json:"audio_seconds,omitempty"`
 	AmountMicros int64     `json:"amount_micros"`
 	Status       string    `json:"status"`
+	// Compute entries (Plan 39 B8): GPU time of one allocation of an app.
+	App          string   `json:"app,omitempty"`
+	AllocationID string   `json:"allocation_id,omitempty"`
+	GPUSeconds   *float64 `json:"gpu_seconds,omitempty"`
 }
 
 // CreditHold reserves the cost of one request. Settle it with CommitCreditHold or
@@ -114,8 +122,9 @@ func (s *Store) CreditEntriesPage(ctx context.Context, token, org, cursor string
 			}
 		}
 		rows, err := tx.Query(ctx, `
-SELECT entry_id, created_at, kind, status, model, actor_label, characters, audio_ms, amount_micros
-FROM app_org_credit_entries WHERE org_id=$1 AND ($2::bigint=0 OR (created_at,entry_id)<($3,$2)) ORDER BY created_at DESC, entry_id DESC LIMIT $4`, org, afterID, c.At, creditEntriesPage+1)
+SELECT entry_id, created_at, kind, status, model, actor_label, characters, audio_ms, amount_micros,
+       COALESCE(to_jsonb(e)->>'app',''), COALESCE(to_jsonb(e)->>'allocation_id',''), COALESCE((to_jsonb(e)->>'gpu_ms')::bigint,0)
+FROM app_org_credit_entries e WHERE org_id=$1 AND ($2::bigint=0 OR (created_at,entry_id)<($3,$2)) ORDER BY created_at DESC, entry_id DESC LIMIT $4`, org, afterID, c.At, creditEntriesPage+1)
 		if err != nil {
 			return err
 		}
@@ -126,14 +135,20 @@ FROM app_org_credit_entries WHERE org_id=$1 AND ($2::bigint=0 OR (created_at,ent
 				id         int64
 				characters int64
 				audioMS    int64
+				gpuMS      int64
 			)
-			if err := rows.Scan(&id, &e.At, &e.Kind, &e.Status, &e.Model, &e.KeyName, &characters, &audioMS, &e.AmountMicros); err != nil {
+			if err := rows.Scan(&id, &e.At, &e.Kind, &e.Status, &e.Model, &e.KeyName, &characters, &audioMS, &e.AmountMicros,
+				&e.App, &e.AllocationID, &gpuMS); err != nil {
 				return err
 			}
 			e.ID = fmt.Sprintf("cre_%d", id)
 			if e.Kind == "charge" {
 				seconds := float64(audioMS) / 1000
 				e.Characters, e.AudioSeconds = &characters, &seconds
+			}
+			if e.Kind == "compute" {
+				gpuSeconds := float64(gpuMS) / 1000
+				e.GPUSeconds = &gpuSeconds
 			}
 			out.Charges = append(out.Charges, e)
 		}
@@ -255,7 +270,7 @@ func (s *Store) ReserveCredit(ctx context.Context, token, org string, req Credit
 		if err != nil {
 			return err
 		}
-		if account.BalanceMicros-account.HeldMicros < req.AmountMicros {
+		if account.OwedMicros > 0 || account.BalanceMicros-account.HeldMicros < req.AmountMicros {
 			return ErrInsufficientCredit
 		}
 		if lim := account.MonthlyLimitMicros; lim != nil && account.MonthSpentMicros+account.HeldMicros+req.AmountMicros > *lim {
@@ -372,15 +387,23 @@ func lockCreditAccount(ctx context.Context, tx pgx.Tx, org string) error {
 func readCreditAccount(ctx context.Context, tx pgx.Tx, org string) (CreditAccount, error) {
 	var out CreditAccount
 	err := tx.QueryRow(ctx, `
-SELECT balance_micros, held_micros, monthly_limit_micros FROM app_org_credit_accounts WHERE org_id=$1`, org).
-		Scan(&out.BalanceMicros, &out.HeldMicros, &out.MonthlyLimitMicros)
+SELECT balance_micros, held_micros, monthly_limit_micros, (to_jsonb(a)->>'compute_grace_started_at')::timestamptz
+FROM app_org_credit_accounts a WHERE org_id=$1`, org).
+		Scan(&out.BalanceMicros, &out.HeldMicros, &out.MonthlyLimitMicros, &out.ComputeGraceEndsAt)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return CreditAccount{}, err
 	}
+	if out.BalanceMicros < 0 {
+		out.OwedMicros, out.BalanceMicros = -out.BalanceMicros, 0
+	}
+	if out.ComputeGraceEndsAt != nil {
+		end := out.ComputeGraceEndsAt.Add(ComputeGrace)
+		out.ComputeGraceEndsAt = &end
+	}
 	err = tx.QueryRow(ctx, `
-SELECT COALESCE(sum(amount_micros),0)::bigint, count(*) FILTER (WHERE status='charged'), COALESCE(sum(characters) FILTER (WHERE status='charged'),0)::bigint
+SELECT COALESCE(sum(amount_micros),0)::bigint, count(*) FILTER (WHERE kind='charge' AND status='charged'), COALESCE(sum(characters) FILTER (WHERE kind='charge' AND status='charged'),0)::bigint
 FROM app_org_credit_entries
-WHERE org_id=$1 AND kind='charge' AND created_at>=date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, org).
+WHERE org_id=$1 AND kind IN ('charge','compute') AND created_at>=date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, org).
 		Scan(&out.MonthSpentMicros, &out.MonthRequests, &out.MonthCharacters)
 	return out, err
 }

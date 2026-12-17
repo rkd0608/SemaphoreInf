@@ -60,6 +60,9 @@ type CostTotals struct {
 	SessionMicros  int64   `json:"session_micros"`
 	IdleMicros     int64   `json:"idle_micros"`
 	SessionMinutes float64 `json:"session_minutes"`
+	// RevenueMicros is GPU time charged to the customer in the window (Plan 39 B8), so
+	// revenue minus billed cost is the margin per app and revision.
+	RevenueMicros int64 `json:"revenue_micros,omitempty"`
 	// MicrosPerSessionMinute is all-in cost (idle included) per settled session minute.
 	MicrosPerSessionMinute *float64 `json:"micros_per_session_minute,omitempty"`
 	// SessionMicrosPerMinute is the serving cost alone per settled session minute.
@@ -203,6 +206,9 @@ WHERE s.tenant_id=$1 AND s.allocation_id IS NOT NULL AND ($2='' OR s.app=$2)
 		}
 		addTotals(&g.CostTotals, day)
 	}
+	if err := addRevenue(ctx, q, org, app, from, to, groups, &totals); err != nil {
+		return CostTotals{}, nil, err
+	}
 	out := make([]CostGroup, 0, len(groups))
 	for _, g := range groups {
 		rate(&g.CostTotals)
@@ -222,6 +228,40 @@ WHERE s.tenant_id=$1 AND s.allocation_id IS NOT NULL AND ($2='' OR s.app=$2)
 	}
 	rate(&totals)
 	return totals, out, nil
+}
+
+// addRevenue adds compute charges written in [from, to) to their app and revision groups. A
+// schema without compute billing (migration 0107) has no revenue.
+func addRevenue(ctx context.Context, q costQuerier, org, app string, from, to time.Time, groups map[string]*CostGroup, totals *CostTotals) error {
+	var ready bool
+	if err := q.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema=current_schema() AND table_name='app_org_credit_entries' AND column_name='allocation_id')`).Scan(&ready); err != nil || !ready {
+		return err
+	}
+	rows, err := q.Query(ctx, `
+SELECT e.app, COALESCE(a.org_revision_id,''), sum(e.amount_micros)::bigint
+FROM app_org_credit_entries e LEFT JOIN app_allocations a ON a.allocation_id=e.allocation_id
+WHERE e.org_id=$1 AND e.kind='compute' AND ($2='' OR e.app=$2) AND e.created_at>=$3 AND e.created_at<$4
+GROUP BY 1, 2`, org, app, from, to)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g CostGroup
+		if err := rows.Scan(&g.App, &g.Revision, &g.RevenueMicros); err != nil {
+			return err
+		}
+		key := g.App + "\x00" + g.Revision
+		if have := groups[key]; have != nil {
+			have.RevenueMicros += g.RevenueMicros
+		} else {
+			groups[key] = &g
+		}
+		totals.RevenueMicros += g.RevenueMicros
+	}
+	return rows.Err()
 }
 
 // attributeAllocation prices one worker's clipped interval and splits it minute by minute.

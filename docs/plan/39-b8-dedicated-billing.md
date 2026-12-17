@@ -140,3 +140,91 @@ Table-driven Go tests on local Postgres, `go test -race`:
    go negative by at most 15 minutes of the org's GPU burn.
 5. **Prepaid only at launch; invoicing later** for approved companies when one asks. The ledger
    design leaves room for a per-org credit limit.
+
+## 10. Built locally (2026-12-17)
+
+Built to §2–§7 as amended by §9, on local Postgres only. Nothing deployed; no organization is
+charged until an operator turns charging on for it.
+
+**What exists**
+
+- Migration `0107_compute_billing.sql`:
+  - `app_gpu_prices`: versioned, immutable; each row carries the reviewed cost it was set against,
+    and the schema enforces the 40% margin floor (`3 × price ≥ 5 × cost`). No prices are seeded:
+    exact prices wait for a reviewed provider quote (§9 Q3).
+  - `app_organizations.compute_billing_from`: NULL by default, so **every current customer,
+    and the Semafore org, is free until an operator sets it** after giving notice.
+  - `app_allocations.billable_from`: set by a trigger the first time one of the allocation's
+    replicas reaches `ready`. Readiness checks that refuse a row never fire it.
+  - `billed_until` and `billing_price_id` on allocations, and `released_at`: set once, by a
+    trigger, when the allocation first reaches a terminal state. Billing ends there, never at
+    `updated_at`, which epoch bumps and other writers move on terminal rows.
+  - The ledger gains `kind='compute'` with `app`, `allocation_id`, `gpu_ms` and `price_id`.
+  - Accounts gain `credit_limit_micros` (0 = prepaid; room for postpaid, §9 Q5) and the warning,
+    grace and suspension timestamps. The balance may now go negative, by at most the grace
+    period's GPU time.
+- `appdir.MeterCompute` (`pkg/directory/appdir/compute_billing.go`), run once a minute by every
+  controller (`cmd/sema-app/compute_meter.go`):
+  - Per organization it charges each allocation's whole seconds since its last charge, from
+    max(ready, org start) to release or now.
+  - It writes one `compute` entry per interval, ref `compute:<allocation>:<end ms>`, so repeated
+    or concurrent passes never double-charge.
+  - The price is frozen when the allocation's billing starts.
+  - A live allocation is charged up to 10 seconds before now, so a release whose transaction
+    commits a few seconds late is never charged past its release.
+  - Each organization is metered in its own transaction with its own 10-second timeout. One
+    that fails is reported (`failed` in the meter report) and retried the next minute; the rest
+    are still charged.
+- Out of credit (§9 Q4):
+  - `billing.credit_low` once, when available credit covers less than 30 minutes of current burn.
+  - At or below zero: `billing.credit_exhausted` and a 15-minute grace period.
+  - Then the billed apps are set to `admission_mode='suspended'` (audited, reason
+    `insufficient_credits`, `billing.apps_suspended`), and the controller releases their GPUs.
+  - A top-up pays what is owed first and clears the warning and grace state.
+  - While credit is owed, Model API requests are refused.
+- Reads:
+  - `CreditAccount` shows `owed_micros` and `compute_grace_ends_at`.
+  - Ledger entries show compute rows with `app`, `allocation_id` and `gpu_seconds`.
+  - Month spend counts compute charges, so the monthly limit covers GPU time too.
+  - Cost attribution shows `revenue_micros` beside billed cost, per app and revision.
+- Operator API (admin token): `GET`/`POST /v1/operator/gpu-prices` and
+  `PUT /v1/operator/orgs/{org}/compute-billing` with `{"from": RFC 3339 | null}`. Neither a price
+  nor a charging start may be in the past.
+
+**Where the build differs from §4–§5, and why**
+
+- **No forward 10-minute hold.** Each minute is charged directly after it runs. §9 Q4 lets the
+  balance go negative during grace, so a forward hold would protect nothing. It would only block
+  Model API requests on credit that compute might never use.
+- **Price at billing start, not at ready.** An allocation that became ready before its org was
+  switched on, or before a price existed for its GPU type, is priced when its billing actually
+  starts. Time before that is never charged backwards.
+- **GPU time before a price exists is free.** A running GPU allocation with no price is held, and
+  charged from the moment a price for its type takes effect, never before. A CPU allocation, or a
+  GPU allocation released before any price took effect, is never charged. Both are counted as
+  `unpriced` in the meter report.
+- **A grace period ends when nothing billed runs.** An app started later while credit is still
+  short gets its own full 15 minutes.
+- **Suspended apps stay suspended after a top-up.** The customer, or an operator, resumes them;
+  nothing resumes automatically.
+
+**Tests** (local PG, `-race`):
+
+- `pkg/directory/appdir/compute_billing_test.go`:
+  - exact arithmetic, with the §7 design example;
+  - ready → release, charged once across repeated and four concurrent passes;
+  - a failed start costs us but not the customer;
+  - off until the operator starts it, with no backdating;
+  - unpriced and CPU time free;
+  - grace → suspend → top-up pays the shortfall;
+  - one low-credit warning;
+  - the ready trigger;
+  - price and charging-start validation.
+- `pkg/appapi/compute_billing_test.go`: the operator routes, including that members are refused.
+
+**Still to do before charging anyone**
+
+- A reviewed provider quote, then one price per GPU type through the operator API.
+- Notice to current customers, then `compute-billing` per org.
+- Console display of owed credit and grace, and of the suspension reason.
+- The prod metering check (B1), which waits for the user's approval.
