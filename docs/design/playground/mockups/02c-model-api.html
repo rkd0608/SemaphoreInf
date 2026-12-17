@@ -79,12 +79,6 @@ client = AsyncOpenAI(
       </section>
     </div>
   </div>
-
-  <section class="mk-notes"><h2>Design notes · API tab</h2><ul>
-    <li>The access checklist is the funnel in miniature; a strict org sees "Add credit to use the API" as the current step (adopted design: API use needs a paid top-up).</li>
-    <li>Code defaults to the <b>pinned</b> revision with a comment explaining the alias, to protect developers from the alias swap to a tuned engine.</li>
-    <li><span class="gap">Gap:</span> "Your access" needs the org's regime (<code>strict</code>/<code>paying</code>) and "first API session seen" on a console read (R4); today <code>first_paid_at</code> is internal.</li>
-  </ul></section>
 </div>
 <script type="module" src="assets/pg.js"></script>
 <script type="module" src="assets/shell.js"></script>

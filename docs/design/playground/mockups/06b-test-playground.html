@@ -34,13 +34,6 @@
   </section>
 
   <div data-session="live" data-target="test" data-regime="strict" data-model="fake-turn"></div>
-
-  <section class="mk-notes"><h2>Design notes · test mode</h2><ol>
-    <li>Test mode is a credential mode, not a separate console: the striped banner says which key is active and that nothing is billed. Only <code>semafore/*</code> fakes resolve; real models are not in the model picker.</li>
-    <li>The simulate picker lists exactly the outcomes in the adopted design; "Expect" spells out the events and close code production would send, so the test doubles as documentation.</li>
-    <li>The fake replies with tones and canned transcripts; the event log and meter behave as in production, including <code>semafore.latency</code>.</li>
-    <li><span class="gaps gap">Gaps:</span> test-key prefix (proposed <code>svc_test_</code>), a <code>Semafore-Mode: test</code> response header, the fake ledger's read/advance/reset routes, and how the console enters test mode for a signed-in user (a console-minted test grant, R3/R4).</li>
-  </ol></section>
 </div>
 <script type="module" src="assets/pg.js"></script>
 <script type="module" src="assets/shell.js"></script>

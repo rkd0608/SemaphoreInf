@@ -55,13 +55,6 @@
       </div>
     </div>
   </div>
-  <section class="mk-notes" style="margin:24px">
-    <h2>Design notes · signup</h2>
-    <ul>
-      <li>Reuses the console's Auth layout (<code>auth.css</code>). Coming from a model page carries the model through sign-up (<code>?next=/models/qwen/qwen3-omni/playground</code>) so the first screen after verification is the playground in its "ready" state.</li>
-      <li>Credit is granted at verification (ADR-151 §11.8, <code>promo:signup:&lt;user_id&gt;</code>); the bot check runs on submit. <span class="gap">Gap:</span> the console needs a "credit granted / not eligible (already claimed, disposable domain)" result to show the right message (R4).</li>
-    </ul>
-  </section>
 </div>
 <script type="module" src="assets/shell.js"></script>
 </body>

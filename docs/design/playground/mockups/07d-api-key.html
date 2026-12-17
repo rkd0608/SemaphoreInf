@@ -46,10 +46,6 @@
       <div class="modal-foot"><button class="btn btn-primary" type="button">I've copied it</button></div>
     </dialog>
   </div>
-  <section class="mk-notes"><h2>Design notes · key → first call</h2><ul>
-    <li>The modal reuses the console's <code>OneTimeSecret</code> pattern. Behind it, the checklist waits for the first API session and turns it into a confirmation, the "time to first call" moment the funnel measures.</li>
-    <li><span class="gap">Gap:</span> the console needs a way to see "first API session for this org/key" (an org event or a filter on sessions by <code>purpose = api</code> and key), R3/R4.</li>
-  </ul></section>
 </div>
 <script type="module" src="assets/pg.js"></script>
 <script type="module" src="assets/shell.js"></script>

@@ -27,13 +27,6 @@
     <section class="card"><header class="card-head"><h2 class="card-title">Similar, and commercial</h2></header>
       <div class="card-body pg-spread"><div><b>Qwen3-Omni</b><div class="pg-mini">Apache-2.0 · turn-based · API and dedicated available</div></div><a class="btn" href="02-model-page.html">Open</a></div></section>
   </div>
-
-  <section class="mk-notes"><h2>Design notes · non-commercial / needs-review model</h2><ol>
-    <li>Licence class <code>needs_review</code> with <code>playground_allowed = true</code> (ADR-152 §5). The badge in the title, the lock on the API tab, greyed "Get code" and "Deploy dedicated" all carry the same reason; nothing is silently hidden.</li>
-    <li>A paying org is shown on purpose: payment does not unlock it. A <code>non_commercial</code> model reads the same with "Research / non-commercial licence".</li>
-    <li>Full-duplex controls: no turn detection (the model decides), push-to-talk disabled, a headphones hint. The duplex events <code>response.listen</code> and <code>overlap.decision</code> appear as markers in the transcript and the event log when live.</li>
-    <li><span class="gap">Gap:</span> the reason text and licence URL for <code>needs_review</code> should come from the catalog (<code>licence.note</code>), not be hard-coded in the console (R4).</li>
-  </ol></section>
 </div>
 <script type="module" src="assets/pg.js"></script>
 <script type="module" src="assets/shell.js"></script>

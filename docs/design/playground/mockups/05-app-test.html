@@ -32,13 +32,7 @@ if (mode === "adapter") {
     <div class="notice" style="flex:1"><i data-icon="info"></i><div>This app speaks the realtime protocol (<span class="mono">session.realtime_adapter: 2026-12-17</span>), so you get the full playground, called the way your clients will: <span class="mono">model=support-voice</span>. Sessions on your own app aren't charged per minute; you pay for replica time.</div></div>
     <div class="segmented" role="group" aria-label="Test mode"><button aria-pressed="true">Realtime playground</button><button>Raw console</button></div>
   </div>
-  <div data-session="live" data-target="app" data-regime="paying" data-model="qwen3-omni"></div>
-  <section class="mk-notes"><h2>Design notes · app Test tab (adapter)</h2><ol>
-    <li>Same playground component as the catalog page; the meter swaps "cost so far" for <b>replica cost per hour</b> and replica state, because app-ref sessions carry no per-second charge (ADR-151 §11.9).</li>
-    <li>Session limits come from the app spec (<code>session.max_duration_s</code>, <code>idle_timeout_s</code>), not the 5-minute playground rule.</li>
-    <li>Get code uses <code>model=support-voice</code>. <span class="gap">Gap:</span> a console-minted grant for an app ref with <code>purpose = playground</code>, so the tab no longer needs today's 5-minute try key (R3).</li>
-    <li>During a cold start the waiting panel shows worker and deployment state with a link to Logs (reusing <code>startup-progress</code>).</li>
-  </ol></section>`;
+  <div data-session="live" data-target="app" data-regime="paying" data-model="qwen3-omni"></div>`;
 } else {
   document.getElementById("appname").textContent = "voice-concierge";
   document.getElementById("apptitle").textContent = "voice-concierge";
@@ -64,12 +58,7 @@ if (mode === "adapter") {
         <li data-dir="in"><span class="t">00:00.390</span><span class="dir">←</span><span class="name">binary <span class="meta">4,800 B</span></span></li>
         <li data-dir="in"><span class="t">00:01.904</span><span class="dir">←</span><span class="name">close 1000 <span class="meta">closed</span></span></li>
       </ul></div></section>
-  </div>
-  <section class="mk-notes"><h2>Design notes · raw console fallback</h2><ul>
-    <li>Today's Test tab (Plan 26 J5), kept for any app without the adapter, so the platform stays modality-agnostic. Upgrade: frames are listed with direction, size and timing, like the event log.</li>
-    <li>The mode switch is shown on both so people discover the playground; on apps without the adapter the playground option explains how to add it.</li>
-    <li>Signal used: <code>session.realtime_adapter</code> in the app spec (R3), or a 409 <code>model_not_realtime</code> on connect.</li>
-  </ul></section>`;
+  </div>`;
 }
 </script>
 <script type="module" src="assets/pg.js"></script>

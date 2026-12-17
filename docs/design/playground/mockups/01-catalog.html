@@ -110,17 +110,6 @@
       </div>
     </div>
   </div>
-
-  <section class="mk-notes">
-    <h2>Design notes</h2>
-    <ol>
-      <li>Same grid of <code>.model-card</code>s as today's Models page; the speech-to-speech filter is selected. Each card adds three lines the catalog does not have today: <b>warm state</b> (top left of the art), <b>licence badge</b> and the <b>status line</b> (ADR-152 §6.1 wording, shortened).</li>
-      <li>Warm state values: <code>Warm · instant</code> (a warm pilot), <code>Asleep · starts in ~N min</code> (<code>start_on_request</code> or scaled to zero), <code>Starting · ~N min</code>, <code>Starts on request</code> (past the loss cap). <span class="gap">Needs an API field:</span> a live warm/cold/starting state and a start ETA on <code>GET /v1/models</code> (R4).</li>
-      <li>Licence badge colour: green <code>commercial</code>, amber <code>needs_review</code> or <code>non_commercial</code> with "playground only", grey before review.</li>
-      <li>Every price and latency is a dashed-underline <span class="ph">placeholder</span> until R7 measures it; the console should render the same mark when the catalog's price record says <code>illustrative</code> (<span class="gap">gap:</span> no such flag exists).</li>
-      <li>Free-credit banner shows only to strict orgs with untouched credit; it disappears after the first session.</li>
-    </ol>
-  </section>
 </div>
 <script type="module" src="assets/shell.js"></script>
 </body>

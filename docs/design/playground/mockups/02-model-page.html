@@ -131,18 +131,6 @@
       </section>
     </div>
   </div>
-
-  <section class="mk-notes">
-    <h2>Design notes · model page</h2>
-    <ol>
-      <li>Public page: anonymous visitors see the sidebar's "Explore" variant and a sign-up card instead of an org. Everything here is readable without signing in; only live talk needs an account (adopted design, access tiers).</li>
-      <li><b>Samples</b> are recorded by R6/R7 qualification runs and served from the catalog. <span class="gap">Gap:</span> <code>GET /v1/models/{ref}</code> needs <code>samples[]</code> (audio URL, title, duration, median first audio, transcript + events URL) (R4).</li>
-      <li><b>Conformance</b> renders the table ADR-152 §7 returns; "Verify" rows stay amber until R7 settles them.</li>
-      <li><b>Status line</b> under the title is the same everywhere: preview · engine · no SLA · revision · 30 days' notice.</li>
-      <li><b>Break-even calculator</b>: per-minute price × minutes vs replica $/h × 730 h; capacity per replica from the R7 benchmark. <span class="gap">Gaps:</span> the dedicated replica price and sessions-per-replica at SLO must be on the model record (R4/R7). All numbers are placeholders.</li>
-      <li>Price card wording follows ADR-151 §11.1 (per connected second, free queueing and warm-up, silence at full rate).</li>
-    </ol>
-  </section>
 </div>
 <script type="module" src="assets/pg.js"></script>
 <script type="module" src="assets/shell.js"></script>

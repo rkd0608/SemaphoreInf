@@ -8,6 +8,7 @@ stylesheets and fonts, so they render with its real tokens and components.
   playground adds
 - **[customer-journey.md](customer-journey.md)**: the annotated journey from first visit to a dedicated
   deploy, with the 7 funnel events
+- **[design-notes.md](design-notes.md)**: why each screen looks the way it does
 - **[api-gaps.md](api-gaps.md)**: fields and behaviours the screens need that R3 and R4 haven't specified
 - `mockups/`: the pages. `screenshots/`: every screen at desktop (1440) and mobile (390).
   `screenshots/reference/`: the real console, for comparison
@@ -39,9 +40,8 @@ Qwen2.5-Omni 7B (asleep), PersonaPlex 7B (playground only) and `semafore/fake-tu
 | Kill switch: free playground paused | `07h-playground-paused.html` | — | `07h-playground-paused` |
 | Playground-only (licence under review) model | `08-non-commercial.html` | — | `08-playground-only-model` |
 
-Each screenshot exists as `<name>-desktop.png` and `<name>-mobile.png`. Every page carries a dashed
-"Design notes" box explaining the decisions; **Gap** entries in those boxes are collected in
-`api-gaps.md`.
+Each screenshot exists as `<name>-desktop.png` and `<name>-mobile.png`. The reasoning behind each screen
+is in [design-notes.md](design-notes.md); its **Gap** items are collected in `api-gaps.md`.
 
 ## How to view and re-shoot
 

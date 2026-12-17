@@ -29,11 +29,6 @@
       </div>
     </div>
   </section>
-  <section class="mk-notes"><h2>Design notes · kill switch</h2><ul>
-    <li>Shown to strict orgs when the daily free-credit burn ceiling trips (adopted design; placeholder 5% of the $2,000 monthly loss cap per day). Live free sessions already running finish; only new ones are refused.</li>
-    <li>Tone: plain and not alarming; says what still works and that the user's credit is safe.</li>
-    <li><span class="gap">Gap:</span> R4-billing refuses with <code>429 free_playground_closed</code> and <code>Retry-After</code> to 00:00 UTC, so a click gets the right message; a status read is still needed so the page can show this <em>before</em> the user presses Start (R4).</li>
-  </ul></section>
 </div>
 <script type="module" src="assets/pg.js"></script>
 <script type="module" src="assets/shell.js"></script>

@@ -20,12 +20,6 @@
     <section class="card"><header class="card-head"><h2 class="card-title">While you wait</h2></header>
       <div class="card-body pg-row"><a class="btn btn-sm" href="02-model-page.html"><i data-icon="play" data-size="13"></i>Play recorded samples</a><a class="btn btn-sm" href="02b-model-benchmarks.html"><i data-icon="chart" data-size="13"></i>Benchmarks</a><a class="btn btn-sm" href="02c-model-api.html"><i data-icon="code" data-size="13"></i>Read the API</a></div></section>
   </div>
-  <section class="mk-notes"><h2>Design notes · cold model</h2><ol>
-    <li>States (<code>?s=</code>): <b>request</b> (asleep, start offered), <b>starting</b> (warm-up with honest phases and ETA), <b>limit</b> (today's start request used), <b>capped</b> (loss cap reached: start-on-request paused this month).</li>
-    <li>Starting a model is free to the user and charged to the model's loss cap (ADR-152 §6.4). Free-credit users get one start request a day; paying users are limited only by the cap.</li>
-    <li>The model stays warm 15 minutes after the last session; anyone can use it while warm, so the starter is told others may join.</li>
-    <li><span class="gap">Gaps:</span> a start-request route (<code>POST …/start</code>), its per-user daily counter, start ETA and phase progress, "notify me when ready" (email or browser notification), and a distinct refusal code for the loss cap (today only <code>capacity_starting</code> 503 exists) — R3/R4.</li>
-  </ol></section>
 </div>
 <script type="module">
 const s = new URLSearchParams(location.search).get("s") ?? "request";
