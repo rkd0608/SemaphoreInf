@@ -1,0 +1,12 @@
+-- Plan 39 R4 (ADR-151 §11.7, decided): one accrual mechanism and one overdraft policy per
+-- organization for realtime sessions and GPU compute. A paying organization may go to its floor,
+-- −max($25, 15 minutes of its total burn across sessions and compute); a strict one never below
+-- zero. This replaces B8's separate 15-minute grace (migration 0107).
+--
+-- 0107's compute_low_warned_at, compute_grace_started_at and compute_suspended_at are no longer
+-- read or written. They are not dropped here: every boot re-applies 0107, which would add them
+-- back, so dropping them belongs in an edit of 0107 itself.
+--
+-- credit_low_warned_at: the one low-credit warning (balance under 5 minutes of total burn),
+-- re-armed when the balance recovers or credit is added.
+ALTER TABLE app_org_credit_accounts ADD COLUMN IF NOT EXISTS credit_low_warned_at TIMESTAMPTZ;

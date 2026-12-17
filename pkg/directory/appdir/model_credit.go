@@ -43,10 +43,14 @@ type CreditAccount struct {
 	MonthRequests      int64  `json:"month_requests"`
 	MonthCharacters    int64  `json:"month_characters"`
 	MonthlyLimitMicros *int64 `json:"monthly_limit_micros"`
-	// OwedMicros is GPU time run during the grace period past a zero balance (Plan 39 B8); the
-	// next top-up pays it first. ComputeGraceEndsAt is when billed GPU apps are suspended.
-	OwedMicros         int64      `json:"owed_micros,omitempty"`
-	ComputeGraceEndsAt *time.Time `json:"compute_grace_ends_at,omitempty"`
+	// OwedMicros is what a paying organization spent below zero (ADR-151 §11.2); the next
+	// top-up pays it first.
+	OwedMicros int64 `json:"owed_micros,omitempty"`
+	// Regime is paying (at least one paid top-up) or strict (free credit only).
+	Regime string `json:"regime"`
+	// FloorMicros is the lowest balance the organization may reach: 0 for strict
+	// organizations, −max($25, 15 minutes of total burn) for paying ones.
+	FloorMicros int64 `json:"floor_micros"`
 }
 
 // CreditEntry is one row of the charges table.
@@ -64,6 +68,9 @@ type CreditEntry struct {
 	App          string   `json:"app,omitempty"`
 	AllocationID string   `json:"allocation_id,omitempty"`
 	GPUSeconds   *float64 `json:"gpu_seconds,omitempty"`
+	// Session entries (ADR-151 §11): connected seconds of one realtime session.
+	SessionID string `json:"session_id,omitempty"`
+	Seconds   *int64 `json:"seconds,omitempty"`
 }
 
 // CreditHold reserves the cost of one request. Settle it with CommitCreditHold or
@@ -123,7 +130,7 @@ func (s *Store) CreditEntriesPage(ctx context.Context, token, org, cursor string
 		}
 		rows, err := tx.Query(ctx, `
 SELECT entry_id, created_at, kind, status, model, actor_label, characters, audio_ms, amount_micros,
-       COALESCE(to_jsonb(e)->>'app',''), COALESCE(to_jsonb(e)->>'allocation_id',''), COALESCE((to_jsonb(e)->>'gpu_ms')::bigint,0)
+       e.app, e.allocation_id, e.gpu_ms, e.session_id, e.seconds
 FROM app_org_credit_entries e WHERE org_id=$1 AND ($2::bigint=0 OR (created_at,entry_id)<($3,$2)) ORDER BY created_at DESC, entry_id DESC LIMIT $4`, org, afterID, c.At, creditEntriesPage+1)
 		if err != nil {
 			return err
@@ -136,9 +143,10 @@ FROM app_org_credit_entries e WHERE org_id=$1 AND ($2::bigint=0 OR (created_at,e
 				characters int64
 				audioMS    int64
 				gpuMS      int64
+				seconds    int64
 			)
 			if err := rows.Scan(&id, &e.At, &e.Kind, &e.Status, &e.Model, &e.KeyName, &characters, &audioMS, &e.AmountMicros,
-				&e.App, &e.AllocationID, &gpuMS); err != nil {
+				&e.App, &e.AllocationID, &gpuMS, &e.SessionID, &seconds); err != nil {
 				return err
 			}
 			e.ID = fmt.Sprintf("cre_%d", id)
@@ -149,6 +157,9 @@ FROM app_org_credit_entries e WHERE org_id=$1 AND ($2::bigint=0 OR (created_at,e
 			if e.Kind == "compute" {
 				gpuSeconds := float64(gpuMS) / 1000
 				e.GPUSeconds = &gpuSeconds
+			}
+			if e.Kind == "session" {
+				e.Seconds = &seconds
 			}
 			out.Charges = append(out.Charges, e)
 		}
@@ -205,9 +216,11 @@ func (s *Store) AuthorizeCreditPurchase(ctx context.Context, token, org string, 
 }
 
 // GrantCredit adds paid credit once per ref (for example stripe:<checkout session id>). It is
-// called by the payment webhook, not by a member, and reports whether this call added it.
+// called by the payment webhook, not by a member, and reports whether this call added it. The
+// first stripe: credit makes the organization paying (ADR-151 §11.2), in this transaction, so
+// sessions already running move to the paying regime with it. Signup credit has its own path.
 func (s *Store) GrantCredit(ctx context.Context, org string, amount int64, ref string) (bool, error) {
-	if amount <= 0 || amount > MaxCreditMicros || ref == "" || len(ref) > 200 {
+	if amount <= 0 || amount > MaxCreditMicros || ref == "" || len(ref) > 200 || strings.HasPrefix(ref, signupRefPrefix) {
 		return false, ErrCreditInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, creditTimeout)
@@ -230,7 +243,9 @@ VALUES ($1,'credit','credit_added',$2,$3) ON CONFLICT (org_id, ref) WHERE ref <>
 		return false, tx.Commit(ctx)
 	}
 	if _, err := tx.Exec(ctx, `
-UPDATE app_org_credit_accounts SET balance_micros=balance_micros+$2, updated_at=clock_timestamp() WHERE org_id=$1`, org, amount); err != nil {
+UPDATE app_org_credit_accounts SET balance_micros=balance_micros+$2, credit_low_warned_at=NULL,
+  first_paid_at=CASE WHEN $3 THEN COALESCE(first_paid_at, clock_timestamp()) ELSE first_paid_at END,
+  updated_at=clock_timestamp() WHERE org_id=$1`, org, amount, strings.HasPrefix(ref, "stripe:")); err != nil {
 		return false, err
 	}
 	payments := orgActor{kind: "system", id: "payments"}
@@ -266,15 +281,8 @@ func (s *Store) ReserveCredit(ctx context.Context, token, org string, req Credit
 		if err := releaseExpiredHolds(ctx, tx, org); err != nil {
 			return err
 		}
-		account, err := readCreditAccount(ctx, tx, org)
-		if err != nil {
+		if err := checkReserveRoom(ctx, tx, org, req.AmountMicros); err != nil {
 			return err
-		}
-		if account.OwedMicros > 0 || account.BalanceMicros-account.HeldMicros < req.AmountMicros {
-			return ErrInsufficientCredit
-		}
-		if lim := account.MonthlyLimitMicros; lim != nil && account.MonthSpentMicros+account.HeldMicros+req.AmountMicros > *lim {
-			return ErrSpendLimitReached
 		}
 		label, err := actorLabel(ctx, tx, actor)
 		if err != nil {
@@ -355,6 +363,33 @@ VALUES ($1,'charge',$2,$3,$4,$5,$6,$7)`, org, status, model, label, characters, 
 	return err
 }
 
+// checkReserveRoom refuses a Model API hold that would take the organization past its floor
+// (ADR-151 §11.7): a strict organization needs the whole amount available; a paying one may
+// spend into what it owes, down to −max($25, 15 minutes of total burn).
+func checkReserveRoom(ctx context.Context, tx pgx.Tx, org string, amount int64) error {
+	p, err := readCreditPolicy(ctx, tx, org)
+	if err != nil {
+		return err
+	}
+	after := p.balance - p.held - amount
+	floor := CreditFloor(p.regime, 0, p.creditLimit)
+	if after < floor && p.regime == RegimePaying {
+		// Only a burn-widened floor can still admit it; read the burn only then.
+		burn, err := readOrgBurn(ctx, tx, org)
+		if err != nil {
+			return err
+		}
+		floor = CreditFloor(p.regime, burn.total(), p.creditLimit)
+	}
+	if after < floor {
+		return ErrInsufficientCredit
+	}
+	if p.monthlyLimit != nil && p.monthSpent+p.held+amount > *p.monthlyLimit {
+		return ErrSpendLimitReached
+	}
+	return nil
+}
+
 func releaseExpiredHolds(ctx context.Context, tx pgx.Tx, org string) error {
 	rows, err := tx.Query(ctx, `SELECT hold_id FROM app_org_credit_holds WHERE org_id=$1 AND expires_at<=clock_timestamp()`, org)
 	if err != nil {
@@ -385,25 +420,31 @@ func lockCreditAccount(ctx context.Context, tx pgx.Tx, org string) error {
 }
 
 func readCreditAccount(ctx context.Context, tx pgx.Tx, org string) (CreditAccount, error) {
-	var out CreditAccount
+	out := CreditAccount{Regime: RegimeStrict}
+	var firstPaid *time.Time
+	var creditLimit int64
 	err := tx.QueryRow(ctx, `
-SELECT balance_micros, held_micros, monthly_limit_micros, (to_jsonb(a)->>'compute_grace_started_at')::timestamptz
-FROM app_org_credit_accounts a WHERE org_id=$1`, org).
-		Scan(&out.BalanceMicros, &out.HeldMicros, &out.MonthlyLimitMicros, &out.ComputeGraceEndsAt)
+SELECT balance_micros, held_micros, monthly_limit_micros, first_paid_at, credit_limit_micros
+FROM app_org_credit_accounts WHERE org_id=$1`, org).
+		Scan(&out.BalanceMicros, &out.HeldMicros, &out.MonthlyLimitMicros, &firstPaid, &creditLimit)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return CreditAccount{}, err
+	}
+	if firstPaid != nil {
+		out.Regime = RegimePaying
 	}
 	if out.BalanceMicros < 0 {
 		out.OwedMicros, out.BalanceMicros = -out.BalanceMicros, 0
 	}
-	if out.ComputeGraceEndsAt != nil {
-		end := out.ComputeGraceEndsAt.Add(ComputeGrace)
-		out.ComputeGraceEndsAt = &end
+	burn, err := readOrgBurn(ctx, tx, org)
+	if err != nil {
+		return CreditAccount{}, err
 	}
+	out.FloorMicros = CreditFloor(out.Regime, burn.total(), creditLimit)
 	err = tx.QueryRow(ctx, `
 SELECT COALESCE(sum(amount_micros),0)::bigint, count(*) FILTER (WHERE kind='charge' AND status='charged'), COALESCE(sum(characters) FILTER (WHERE kind='charge' AND status='charged'),0)::bigint
 FROM app_org_credit_entries
-WHERE org_id=$1 AND kind IN ('charge','compute') AND created_at>=date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, org).
+WHERE org_id=$1 AND kind IN ('charge','compute','session') AND created_at>=date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, org).
 		Scan(&out.MonthSpentMicros, &out.MonthRequests, &out.MonthCharacters)
 	return out, err
 }

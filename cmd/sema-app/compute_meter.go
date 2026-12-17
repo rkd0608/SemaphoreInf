@@ -8,20 +8,24 @@ import (
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
-// runComputeMeter charges customer GPU time once a minute (Plan 39 B8). Every controller runs
-// it: the credit account lock serializes organizations and each interval's ledger ref is
-// idempotent, so two controllers never charge one interval twice. Organizations are charged
-// only once an operator sets their compute_billing_from.
+// runComputeMeter charges customer GPU time once a minute (Plan 39 B8) and settles realtime
+// sessions whose gateway was lost (ADR-151 §11.5). Every controller runs it: the credit account
+// lock serializes organizations and every ledger ref is idempotent, so two controllers never
+// charge one interval or one session twice. GPU time is charged only once an operator sets the
+// organization's compute_billing_from.
 func runComputeMeter(ctx context.Context, store *appdir.Store) {
 	meter := func() {
 		report, err := store.MeterCompute(ctx)
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("compute meter failed", "error", err)
-			return
 		}
-		if report.Charges > 0 || report.Suspended > 0 || report.GraceStarted > 0 {
+		settled, err := store.SettleEndedSessions(ctx)
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("session settlement failed", "error", err)
+		}
+		if report.Charges > 0 || report.Suspended > 0 || report.Warned > 0 || settled > 0 {
 			slog.Info("compute meter", "charges", report.Charges, "charged_micros", report.ChargedMicros,
-				"grace_started", report.GraceStarted, "suspended", report.Suspended)
+				"warned", report.Warned, "suspended", report.Suspended, "sessions_settled", settled)
 		}
 	}
 	meter()
