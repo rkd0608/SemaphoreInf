@@ -40,7 +40,12 @@ func (s *Store) admitFunction(ctx context.Context, m Member, tenant, app, spec s
 	if !claim.presentedAt.IsZero() {
 		presented = &claim.presentedAt
 	}
-	batch.Queue(`SELECT * FROM sema_admit_v1($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, m.ID, m.Epoch, tenant, app, spec, claim.hash, claim.requestID, a.SessionID, presented, time.Until(claim.queueUntil).Seconds(), claim.resident, resume)
+	if claim.realtime {
+		// Only v2 knows realtime client secrets (migration 0109); ordinary grants keep v1.
+		batch.Queue(`SELECT * FROM sema_admit_v2($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true)`, m.ID, m.Epoch, tenant, app, spec, claim.hash, claim.requestID, a.SessionID, presented, time.Until(claim.queueUntil).Seconds(), claim.resident, resume)
+	} else {
+		batch.Queue(`SELECT * FROM sema_admit_v1($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, m.ID, m.Epoch, tenant, app, spec, claim.hash, claim.requestID, a.SessionID, presented, time.Until(claim.queueUntil).Seconds(), claim.resident, resume)
+	}
 	results := s.pool.SendBatch(ctx, batch)
 	_, err := results.Exec()
 	var outcome string

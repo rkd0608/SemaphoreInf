@@ -199,6 +199,9 @@ func normalSessionEnd(reason string) bool {
 	switch reason {
 	case "closed", "client_disconnected", "idle_timeout", "max_duration", "gateway_shutdown", appcontrol.EndedByOrg:
 		return true
+	// /v1/realtime ends (ADR-151 §8): the platform ended a healthy session. model_error is not one.
+	case "drain", "insufficient_credit", "unjoined":
+		return true
 	}
 	return false
 }

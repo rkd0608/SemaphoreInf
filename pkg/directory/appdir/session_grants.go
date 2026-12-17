@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/realtime"
 )
 
 const (
@@ -150,6 +151,9 @@ type grantClaim struct {
 	resumeGrant string
 	// attach is set for a WebRTC admission: the ticket is stored in the same transaction.
 	attach *attachTerms
+	// realtime: a /v1/realtime admission, which redeems only realtime client secrets (a payer
+	// set) and every other admission only ordinary grants (ADR-151 §4.3).
+	realtime bool
 }
 
 func validSessionGrantToken(token string) bool {
@@ -169,9 +173,9 @@ func (s *Store) resolveGrant(ctx context.Context, token, app string) (tenant, ha
 
 	hash = hashKey(token)
 	err = s.pool.QueryRow(ctx, `
-SELECT g.org_id, clock_timestamp() FROM app_session_grants g JOIN app_org_service_keys k ON k.key_id=g.issuer_id
+SELECT g.org_id, clock_timestamp() FROM app_session_grants g JOIN app_org_service_keys k ON `+grantIssuerJoin(3)+`
 WHERE g.token_hash=$1 AND g.app=$2 AND g.audience='app-websocket' AND g.session_id IS NULL
-  AND g.expires_at>clock_timestamp() AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()`, hash, app).Scan(&tenant, &presented)
+  AND g.expires_at>clock_timestamp() AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()`, hash, app, realtime.GrantRedemption(ctx)).Scan(&tenant, &presented)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = appcontrol.ErrSessionGrant
 	}

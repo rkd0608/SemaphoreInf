@@ -34,7 +34,7 @@ SELECT active_revision_id,admission_mode FROM app_org_revision_state WHERE org_i
 	// The issuer share lock serializes redemption with revocation.
 	sqlLockGrant = `
 SELECT g.max_duration_s
-FROM app_session_grants g JOIN app_org_service_keys k ON k.key_id=g.issuer_id
+FROM app_session_grants g JOIN app_org_service_keys k ON ` + grantIssuerJoinSQL5 + `
 WHERE g.token_hash=$1 AND g.org_id=$2 AND g.app=$3 AND g.audience='app-websocket'
   AND g.session_id IS NULL AND g.expires_at>$4
   AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp()
@@ -74,7 +74,7 @@ WHERE gateway.member_id=$1 AND gateway.epoch=$2 AND r.replica_id=$3`
 UPDATE app_session_grants g SET session_id=$2
 FROM app_org_service_keys k
 WHERE g.token_hash=$1 AND g.session_id IS NULL AND g.expires_at>$3
-  AND k.key_id=g.issuer_id AND k.expires_at>clock_timestamp() AND k.revoked_at IS NULL`
+  AND k.key_id=` + grantIssuerKey4 + ` AND k.expires_at>clock_timestamp() AND k.revoked_at IS NULL`
 	sqlSessionRevision = `
 UPDATE app_sessions s SET org_revision_id=$2, allocation_id=(
     SELECT al.allocation_id FROM app_allocations al JOIN app_replicas r ON r.agent_id=al.allocation_id
@@ -127,7 +127,7 @@ func runAdmitPrefix(ctx context.Context, tx pgx.Tx, m Member, tenant, app, specS
 		}
 	}
 	if claim != nil {
-		b.Queue(sqlLockGrant, claim.hash, tenant, app, claim.presentedAt)
+		b.Queue(sqlLockGrant, claim.hash, tenant, app, claim.presentedAt, claim.realtime)
 		b.Queue(sqlGrantLimits, tenant, app)
 		b.Queue(sqlGrantHeld, tenant, app)
 		b.Queue(sqlOlderWaiters, app, claim.hash)
@@ -312,7 +312,7 @@ func runAdmitWrites(ctx context.Context, tx pgx.Tx, m Member, claim *grantClaim,
 	b.Queue(sqlInsertSession, a.SessionID, tenant, app, a.ReplicaID, a.Generation, m.ID, m.Epoch, resumeHash)
 	if claim != nil {
 		b.Queue(sqlGrantMembersLive, m.ID, m.Epoch, a.ReplicaID)
-		b.Queue(sqlConsumeGrant, claim.hash, a.SessionID, claim.presentedAt)
+		b.Queue(sqlConsumeGrant, claim.hash, a.SessionID, claim.presentedAt, claim.realtime)
 		b.Queue(sqlSessionRevision, a.SessionID, revision)
 		b.Queue(sqlDeleteGrantWaiter, claim.hash)
 	}

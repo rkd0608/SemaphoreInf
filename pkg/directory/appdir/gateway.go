@@ -15,6 +15,7 @@ import (
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/realtime"
 )
 
 // GatewayConfig configures the durable admission authority for one gateway process. It
@@ -193,7 +194,7 @@ func (g *Gateway) AcquireGrant(ctx context.Context, token, app string) (appcontr
 			if _, err := rand.Read(raw[:]); err != nil {
 				return appcontrol.Lease{}, err
 			}
-			claim := &grantClaim{tenant: rec.TenantID, hash: hashKey(token), requestID: "w_" + hex.EncodeToString(raw[:])}
+			claim := &grantClaim{tenant: rec.TenantID, hash: hashKey(token), requestID: "w_" + hex.EncodeToString(raw[:]), realtime: realtime.GrantRedemption(ctx)}
 			return g.acquire(ctx, claim.tenant, app, claim)
 		}
 	}
@@ -214,7 +215,7 @@ func (g *Gateway) grantClaim(ctx context.Context, token, app string) (*grantClai
 	if _, err := rand.Read(raw[:]); err != nil {
 		return nil, err
 	}
-	return &grantClaim{tenant: tenant, hash: hash, presentedAt: presented, requestID: "w_" + hex.EncodeToString(raw[:])}, nil
+	return &grantClaim{tenant: tenant, hash: hash, presentedAt: presented, requestID: "w_" + hex.EncodeToString(raw[:]), realtime: realtime.GrantRedemption(ctx)}, nil
 }
 
 func (g *Gateway) acquire(ctx context.Context, tenant, app string, claim *grantClaim) (appcontrol.Lease, error) {

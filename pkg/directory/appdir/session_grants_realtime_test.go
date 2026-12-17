@@ -1,0 +1,277 @@
+package appdir
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/semaphoreinf/platform/pkg/appcontrol"
+	"github.com/semaphoreinf/platform/pkg/gateway"
+	"github.com/semaphoreinf/platform/pkg/realtime"
+)
+
+const realtimeMigrations = "../../../infra/migrations/"
+
+// realtimeGrantFixture is a websocket app with a models:invoke key, a realtime:mint key and the
+// fixture's own app-bound sessions:mint key, in one org, with realtime grants migrated.
+type realtimeGrantFixture struct {
+	*webrtcFixture
+	invoke, mint string
+}
+
+func newRealtimeGrantFixture(t *testing.T, function bool) *realtimeGrantFixture {
+	t.Helper()
+	ctx := t.Context()
+	f := newWebRTCFixture(t, ctx, "websocket", nil)
+	if err := f.s.Migrate(ctx, realtimeMigrations+"0108_realtime_grants.sql"); err != nil {
+		t.Fatal(err)
+	}
+	if function {
+		if err := f.s.Migrate(ctx, realtimeMigrations+"0097_function_admission.sql", realtimeMigrations+"0109_admit_v2_realtime_grants.sql"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.SetAdmissionMode("function"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.s.pool.Exec(ctx, `UPDATE app_replicas SET capacity=8 WHERE replica_id=$1`, f.replica); err != nil {
+		t.Fatal(err)
+	}
+	invoke, err := f.s.IssueOrgServiceKey(ctx, f.owner, f.org, "invoke", []string{OrgInvokeModels}, 600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mint, err := f.s.IssueOrgServiceKey(ctx, f.owner, f.org, "mint", []string{OrgRealtimeMint}, 600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &realtimeGrantFixture{webrtcFixture: f, invoke: invoke.Token, mint: mint.Token}
+}
+
+func (f *realtimeGrantFixture) request() RealtimeGrantRequest {
+	return RealtimeGrantRequest{
+		OwnerOrgID: f.org, App: f.app, ModelRef: f.app, Purpose: realtime.PurposeAPI,
+		ConnectSeconds: 60, MaxSessionSeconds: 300, EndUserID: "user-1",
+		Preset: json.RawMessage(`{"instructions":"hi"}`), Locked: []string{"instructions"},
+	}
+}
+
+func TestPgRealtimeGrantMintScopes(t *testing.T) {
+	f := newRealtimeGrantFixture(t, false)
+	ctx := t.Context()
+	read, err := f.s.IssueOrgServiceKey(ctx, f.owner, f.org, "read", []string{OrgReadApps}, 600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, token string
+		want        error
+	}{
+		{"models:invoke", f.invoke, nil},
+		{"realtime:mint", f.mint, nil},
+		{"app-bound sessions:mint", f.issuer, nil},
+		{"apps:read", read.Token, ErrForbidden},
+		{"human", f.owner, ErrUnauthorized},
+		{"unknown", "svc_" + "00", ErrUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grant, err := f.s.IssueRealtimeGrant(ctx, tc.token, f.request())
+			if tc.want != nil {
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("err = %v, want %v", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			terms, err := f.s.RealtimeGrantTerms(ctx, grant.Token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if terms.PayerOrgID != f.org || terms.OwnerOrgID != f.org || terms.App != f.app || terms.ModelRef != f.app ||
+				terms.MaxSessionSeconds != 300 || terms.EndUserID != "user-1" || string(terms.Preset) != `{"instructions": "hi"}` ||
+				len(terms.Locked) != 1 || terms.Purpose != realtime.PurposeAPI {
+				t.Fatalf("terms = %+v", terms)
+			}
+			if left := time.Until(terms.ExpiresAt); left <= 50*time.Second || left > 61*time.Second {
+				t.Fatalf("expires in %v, want about 60s", left)
+			}
+		})
+	}
+}
+
+func TestPgRealtimeGrantRefusesOtherAppForBoundKey(t *testing.T) {
+	f := newRealtimeGrantFixture(t, false)
+	req := f.request()
+	req.App = "other"
+	if _, err := f.s.IssueRealtimeGrant(t.Context(), f.issuer, req); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	// An org-wide key names an app that does not exist: not found, nothing minted.
+	if _, err := f.s.IssueRealtimeGrant(t.Context(), f.invoke, req); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	req = f.request()
+	req.ConnectSeconds = 5
+	if _, err := f.s.IssueRealtimeGrant(t.Context(), f.invoke, req); !errors.Is(err, ErrOrgConflict) {
+		t.Fatalf("err = %v, want ErrOrgConflict", err)
+	}
+}
+
+// A realtime client secret redeems only on /v1/realtime admissions, and an ordinary grant
+// never does, under both admission paths.
+func TestPgRealtimeGrantRedemptionIsolated(t *testing.T) {
+	for _, function := range []bool{false, true} {
+		name := "batch"
+		if function {
+			name = "function"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newRealtimeGrantFixture(t, function)
+			ctx := t.Context()
+			rt := realtime.WithGrantRedemption(ctx)
+
+			secret, err := f.s.IssueRealtimeGrant(ctx, f.mint, f.request())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.a.AcquireGrant(ctx, secret.Token, f.app); !errors.Is(err, appcontrol.ErrSessionGrant) {
+				t.Fatalf("native redemption of a client secret: err = %v", err)
+			}
+			native := f.grant(t, ctx)
+			if _, err := f.a.AcquireGrant(rt, native, f.app); !errors.Is(err, appcontrol.ErrSessionGrant) {
+				t.Fatalf("realtime redemption of an ordinary grant: err = %v", err)
+			}
+			lease, err := f.a.AcquireGrant(rt, secret.Token, f.app)
+			if err != nil {
+				t.Fatalf("realtime redemption: %v", err)
+			}
+			if lease.SessionID == "" {
+				t.Fatal("no session")
+			}
+			if _, err := f.a.AcquireGrant(rt, secret.Token, f.app); !errors.Is(err, appcontrol.ErrSessionGrant) {
+				t.Fatalf("second redemption: err = %v", err)
+			}
+			if _, err := f.s.RealtimeGrantTerms(ctx, secret.Token); !errors.Is(err, appcontrol.ErrSessionGrant) {
+				t.Fatalf("terms after use: err = %v", err)
+			}
+			if _, err := f.a.AcquireGrant(ctx, native, f.app); err != nil {
+				t.Fatalf("ordinary grant natively: %v", err)
+			}
+		})
+	}
+}
+
+func TestPgRealtimeGrantRevoke(t *testing.T) {
+	f := newRealtimeGrantFixture(t, false)
+	ctx := t.Context()
+	rt := realtime.WithGrantRedemption(ctx)
+	secret, err := f.s.IssueRealtimeGrant(ctx, f.mint, f.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another key cannot revoke it, and is not told so.
+	if err := f.s.RevokeRealtimeGrant(ctx, f.invoke, secret.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RealtimeGrantTerms(ctx, secret.Token); err != nil {
+		t.Fatalf("revoked by another key: %v", err)
+	}
+	if err := f.s.RevokeRealtimeGrant(ctx, f.mint, secret.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RealtimeGrantTerms(ctx, secret.Token); !errors.Is(err, appcontrol.ErrSessionGrant) {
+		t.Fatalf("terms after revoke: err = %v", err)
+	}
+	if _, err := f.a.AcquireGrant(rt, secret.Token, f.app); !errors.Is(err, appcontrol.ErrSessionGrant) {
+		t.Fatalf("redeem after revoke: err = %v", err)
+	}
+	// Unknown and malformed grants answer the same.
+	for _, g := range []string{"sg_nope", newOrgID(appcontrol.SessionGrantPrefix)} {
+		if err := f.s.RevokeRealtimeGrant(ctx, f.mint, g); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPgRealtimeGrantDiesWithItsKey(t *testing.T) {
+	f := newRealtimeGrantFixture(t, false)
+	ctx := t.Context()
+	secret, err := f.s.IssueRealtimeGrant(ctx, f.mint, f.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.pool.Exec(ctx, `UPDATE app_org_service_keys SET revoked_at=now() WHERE key_id=(
+		SELECT issuer_key_id FROM app_session_grants WHERE token_hash=$1)`, hashKey(secret.Token)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RealtimeGrantTerms(ctx, secret.Token); !errors.Is(err, appcontrol.ErrSessionGrant) {
+		t.Fatalf("terms after key revoke: err = %v", err)
+	}
+	if _, err := f.a.AcquireGrant(realtime.WithGrantRedemption(ctx), secret.Token, f.app); !errors.Is(err, appcontrol.ErrSessionGrant) {
+		t.Fatalf("redeem after key revoke: err = %v", err)
+	}
+}
+
+func TestPgRealtimeInvokeKey(t *testing.T) {
+	f := newRealtimeGrantFixture(t, false)
+	ctx := t.Context()
+	creds := RealtimeCredentials{Store: f.s}
+	if org, err := creds.InvokeKey(ctx, f.invoke); err != nil || org != f.org {
+		t.Fatalf("invoke key: %q %v", org, err)
+	}
+	for _, token := range []string{f.mint, f.issuer, f.owner, "svc_x"} {
+		if _, err := creds.InvokeKey(ctx, token); !errors.Is(err, realtime.ErrInvalidAPIKey) {
+			t.Fatalf("InvokeKey(%.8s): err = %v", token, err)
+		}
+	}
+	if _, err := creds.GrantTerms(ctx, "sg_x"); !errors.Is(err, realtime.ErrInvalidGrant) {
+		t.Fatalf("GrantTerms: err = %v", err)
+	}
+}
+
+var (
+	_ gateway.RealtimeCredentials = RealtimeCredentials{}
+	_ gateway.RealtimeGrants      = RealtimeCredentials{}
+)
+
+func TestPgRealtimeCredentialsAdapter(t *testing.T) {
+	f := newRealtimeGrantFixture(t, false)
+	ctx := t.Context()
+	creds := RealtimeCredentials{Store: f.s}
+	if m, err := creds.Minter(ctx, f.issuer); err != nil || m.OrgID != f.org || m.App != f.app {
+		t.Fatalf("bound minter %+v %v", m, err)
+	}
+	if m, err := creds.Minter(ctx, f.mint); err != nil || m.OrgID != f.org || m.App != "" {
+		t.Fatalf("org minter %+v %v", m, err)
+	}
+	if _, err := creds.Minter(ctx, f.owner); !errors.Is(err, realtime.ErrInvalidAPIKey) {
+		t.Fatalf("human minter: %v", err)
+	}
+	req := f.request()
+	terms := realtime.GrantTerms{OwnerOrgID: req.OwnerOrgID, App: req.App, ModelRef: req.ModelRef, Purpose: req.Purpose,
+		MaxSessionSeconds: 120, Preset: req.Preset, Locked: realtime.AlwaysLocked}
+	value, expires, err := creds.Issue(ctx, f.invoke, terms, 30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := time.Until(expires); left < 20*time.Second || left > 31*time.Second {
+		t.Fatalf("expires in %v", left)
+	}
+	got, err := creds.GrantTerms(ctx, value)
+	if err != nil || got.PayerOrgID != f.org || got.MaxSessionSeconds != 120 {
+		t.Fatalf("terms %+v %v", got, err)
+	}
+	terms.App = "gone"
+	if _, _, err := creds.Issue(ctx, f.invoke, terms, 30*time.Second); !errors.Is(err, realtime.ErrModelNotFound) {
+		t.Fatalf("missing app: %v", err)
+	}
+	if err := creds.Revoke(ctx, f.invoke, value); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.GrantTerms(ctx, value); !errors.Is(err, realtime.ErrInvalidGrant) {
+		t.Fatalf("after revoke: %v", err)
+	}
+}

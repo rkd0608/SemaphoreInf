@@ -3,14 +3,11 @@ package gateway
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,9 +36,11 @@ type RealtimeConfig struct {
 	Resolver    realtime.Resolver
 	// Billing is required to serve metered (catalog) sessions; without it they answer 503.
 	Billing realtime.SessionBilling
-	// ClientSecrets, when set, serves POST /v1/realtime/client_secrets and …/revoke.
-	ClientSecrets http.Handler
-	Logger        *slog.Logger
+	// Grants, when set, serves POST /v1/realtime/client_secrets and …/revoke.
+	Grants RealtimeGrants
+	// ICE, when set, adds TURN ice_servers to minted client secrets (ADR-151 §4.2).
+	ICE    RealtimeICE
+	Logger *slog.Logger
 
 	// Timing; zero values take ADR-151's.
 	FirstEventTimeout time.Duration // 10 s
@@ -104,11 +103,11 @@ func (rp *RealtimeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/realtime/calls":
 		rp.serveCalls(w, r)
 	case "/v1/realtime/client_secrets", "/v1/realtime/client_secrets/revoke":
-		if rp.cfg.ClientSecrets == nil {
+		if rp.cfg.Grants == nil {
 			writeRealtimeError(w, errRealtimeNotFound)
 			return
 		}
-		rp.cfg.ClientSecrets.ServeHTTP(w, r)
+		rp.serveClientSecrets(w, r)
 	default:
 		writeRealtimeError(w, errRealtimeNotFound)
 	}
@@ -153,28 +152,11 @@ func (rp *RealtimeProxy) untrack(s *realtimeSession) {
 
 var (
 	errRealtimeNotFound    = &realtime.Error{Status: http.StatusNotFound, Code: "not_found", Message: "no such route"}
-	errRealtimeUnavailable = &realtime.Error{Status: http.StatusServiceUnavailable, Code: "server_error", Message: "the service is temporarily unavailable", RetryAfter: time.Second}
+	errRealtimeUnavailable = realtime.ErrUnavailable
 )
 
-// writeRealtimeError answers with OpenAI's error shape (ADR-151 §7.1). An error that is not a
-// *realtime.Error is internal and its text is never sent.
-func writeRealtimeError(w http.ResponseWriter, err error) {
-	var e *realtime.Error
-	if !errors.As(err, &e) {
-		e = errRealtimeUnavailable
-	}
-	if e.RetryAfter > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(e.RetryAfter.Seconds())))))
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(e.Status)
-	body := map[string]any{"type": e.Type(), "code": e.Code, "message": e.Message, "param": nil}
-	if e.Param != "" {
-		body["param"] = e.Param
-	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": body})
-}
+// writeRealtimeError answers with OpenAI's error shape (ADR-151 §7.1).
+func writeRealtimeError(w http.ResponseWriter, err error) { realtime.WriteHTTPError(w, err) }
 
 // realtimeAdmissionError maps an app admission refusal to ADR-151's codes. Owner-side held
 // caps (app_org_session_limits) are the payer's concurrency limit only when the payer is the
@@ -448,9 +430,10 @@ func (rp *RealtimeProxy) releaseRefused(lease appcontrol.Lease) {
 	}
 }
 
-// admissionContext bounds the capacity wait as the app routes do (ADR-090).
+// admissionContext bounds the capacity wait as the app routes do (ADR-090), and marks the
+// admission as /v1/realtime: only realtime client secrets redeem there, and only there.
 func (rp *RealtimeProxy) admissionContext(ctx context.Context, maxWait time.Duration) (context.Context, context.CancelFunc) {
-	waiting := ctx
+	waiting := realtime.WithGrantRedemption(ctx)
 	if maxWait > 0 {
 		waiting = appcontrol.WithMaxWait(ctx, maxWait)
 	}

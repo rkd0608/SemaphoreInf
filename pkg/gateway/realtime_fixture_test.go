@@ -23,6 +23,7 @@ import (
 const (
 	rtKey        = "sk_test_payer_key_0123456789abcdef"
 	rtStrictKey  = "sk_test_strict_key_0123456789abcd"
+	rtBoundKey   = "sk_test_bound_key_0123456789abcde"
 	rtPayer      = "org-payer"
 	rtStrict     = "org-strict"
 	rtSemafore   = "org-semafore"
@@ -69,16 +70,22 @@ func (a *rtAuthority) Acquire(_ context.Context, tenant, app string) (appcontrol
 	return a.lease(app)
 }
 
-func (a *rtAuthority) AcquireGrant(_ context.Context, grant, app string) (appcontrol.Lease, error) {
+func (a *rtAuthority) AcquireGrant(ctx context.Context, grant, app string) (appcontrol.Lease, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if !realtime.GrantRedemption(ctx) {
+		return appcontrol.Lease{}, appcontrol.ErrSessionGrant
+	}
 	a.grants = append(a.grants, grant+"|"+app)
 	return a.lease(app)
 }
 
-func (a *rtAuthority) CreateWebRTCSession(_ context.Context, grant, app string) (appcontrol.WebRTCSession, error) {
+func (a *rtAuthority) CreateWebRTCSession(ctx context.Context, grant, app string) (appcontrol.WebRTCSession, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if !realtime.GrantRedemption(ctx) {
+		return appcontrol.WebRTCSession{}, appcontrol.ErrSessionGrant
+	}
 	a.grants = append(a.grants, grant+"|"+app)
 	if a.fail != nil {
 		return appcontrol.WebRTCSession{}, a.fail
@@ -130,6 +137,8 @@ type rtCredentials struct {
 	mu     sync.Mutex
 	keys   map[string]string
 	grants map[string]realtime.GrantTerms
+	minted map[string]string // grant → minting key
+	issued int
 }
 
 func (c *rtCredentials) InvokeKey(_ context.Context, key string) (string, error) {
@@ -148,6 +157,47 @@ func (c *rtCredentials) GrantTerms(_ context.Context, grant string) (realtime.Gr
 		return terms, nil
 	}
 	return realtime.GrantTerms{}, realtime.ErrInvalidGrant
+}
+
+// Minter, Issue and Revoke make rtCredentials the in-memory client secret store: every
+// org-wide key mints, rtBoundKey mints for rtOwnApp only.
+func (c *rtCredentials) Minter(_ context.Context, key string) (realtime.Minter, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if key == rtBoundKey {
+		return realtime.Minter{OrgID: rtPayer, App: rtOwnApp}, nil
+	}
+	if org, ok := c.keys[key]; ok {
+		return realtime.Minter{OrgID: org}, nil
+	}
+	return realtime.Minter{}, realtime.ErrInvalidAPIKey
+}
+
+func (c *rtCredentials) Issue(ctx context.Context, key string, terms realtime.GrantTerms, connect time.Duration) (string, time.Time, error) {
+	minter, err := c.Minter(ctx, key)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.issued++
+	grant := rtGrant(1000 + c.issued)
+	terms.PayerOrgID, terms.ExpiresAt = minter.OrgID, time.Now().Add(connect).Truncate(time.Second)
+	c.grants[grant] = terms
+	if c.minted == nil {
+		c.minted = map[string]string{}
+	}
+	c.minted[grant] = key
+	return grant, terms.ExpiresAt, nil
+}
+
+func (c *rtCredentials) Revoke(_ context.Context, key, grant string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.minted[grant] == key {
+		delete(c.grants, grant)
+	}
+	return nil
 }
 
 // rtAdapter is a local Go stand-in for the in-container adapter (R2): it records what the

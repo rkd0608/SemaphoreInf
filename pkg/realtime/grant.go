@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 )
@@ -49,3 +50,26 @@ var LockablePaths = []string{
 
 // AlwaysLocked are locked whatever x_semafore.locked says.
 var AlwaysLocked = []string{"model", "max_session_seconds", "max_spend_micros"}
+
+// Minter is the key that mints a client secret (ADR-151 §2): models:invoke, realtime:mint, or
+// an app-bound sessions:mint key.
+type Minter struct {
+	OrgID string
+	// App is set for an app-bound sessions:mint key: it mints only for its own app.
+	App string
+}
+
+type grantRedemptionKey struct{}
+
+// WithGrantRedemption marks ctx as a /v1/realtime admission: only realtime client secrets
+// (grants with a payer) may be redeemed with it, and only with it. Native app routes never set
+// it, so a metered client secret cannot open a session that skips per-second billing.
+func WithGrantRedemption(ctx context.Context) context.Context {
+	return context.WithValue(ctx, grantRedemptionKey{}, true)
+}
+
+// GrantRedemption reports whether ctx is a /v1/realtime admission.
+func GrantRedemption(ctx context.Context) bool {
+	v, _ := ctx.Value(grantRedemptionKey{}).(bool)
+	return v
+}
