@@ -19,25 +19,26 @@ variable "relay_ami" {
 module "platform" {
   source = "../../staging"
 
-  environment           = "stage"
-  persistent            = true
-  run_id                = "stage"
-  account_id            = "014498623375"
-  region                = "eu-north-1"
-  availability_zones    = ["eu-north-1a", "eu-north-1b"]
-  public_zone_id        = "Z06024132R0KMFOQNJFVG"
-  api_hostname          = "api.stage.semafore.app"
-  console_hostname      = "console.stage.semafore.app"
-  turn_hostname         = "turn.semafore.app"
-  operator_cidr         = "0.0.0.0/0"
-  relay_ami             = var.relay_ami
-  relay_instance_type   = "t3.small"
-  service_instance_type = "t3.large"
-  builder_instance_type = "t3.small"
-  build_worker_ami      = false
-  gateway_count         = 1
-  nebius_worker_ingress = true
-  central_service_logs  = true
+  environment            = "stage"
+  persistent             = true
+  run_id                 = "stage"
+  account_id             = "014498623375"
+  region                 = "eu-north-1"
+  availability_zones     = ["eu-north-1a", "eu-north-1b"]
+  public_zone_id         = "Z06024132R0KMFOQNJFVG"
+  api_hostname           = "api.stage.semafore.app"
+  console_hostname       = "console.stage.semafore.app"
+  turn_hostname          = "turn.semafore.app"
+  operator_cidr          = "0.0.0.0/0"
+  relay_ami              = var.relay_ami
+  relay_instance_type    = "t3.small"
+  service_instance_type  = "t3.large"
+  builder_instance_type  = "t3.small"
+  build_worker_ami       = false
+  gateway_count          = 1
+  nebius_worker_ingress  = true
+  central_service_logs   = true
+  api_availability_check = true
 
   postgres_version         = "17.12"
   postgres_instance_class  = "db.t4g.medium"

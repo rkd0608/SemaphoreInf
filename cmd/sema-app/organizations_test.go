@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
 func TestOrganizationMembershipClient(t *testing.T) {
@@ -358,5 +360,51 @@ func TestOrganizationUsageExportClient(t *testing.T) {
 		if err := runClient("app", args); err == nil {
 			t.Fatalf("%v accepted", args)
 		}
+	}
+}
+
+// `deployment stage` binds the bundle the spec's manifest pins (uploaded or imported) without
+// --artifact, and refuses an --artifact that names another bundle.
+func TestDeploymentStageResolvesThePinnedArtifact(t *testing.T) {
+	manifest := appspec.ArtifactManifest{MountPath: appspec.ArtifactMountRoot, Files: []appspec.ArtifactFile{{
+		Path: "model.safetensors", Size: 4, SHA256: "sha256:" + strings.Repeat("a", 64),
+	}}}
+	want, err := manifest.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	spec := filepath.Join(dir, "spec.json")
+	raw, _ := json.Marshal(map[string]any{"name": "echo", "artifacts": manifest})
+	if err := os.WriteFile(spec, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ArtifactID string `json:"artifact_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		sent = append(sent, body.ArtifactID)
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"ok":true,"data":{"id":"dep_fixture","state":"staged"}}`))
+	}))
+	defer server.Close()
+	t.Setenv("SEMA_API_URL", server.URL)
+	t.Setenv("SEMA_API_KEY", "fixture-key")
+	stage := func(extra ...string) error {
+		return runClient("deployment", append([]string{"stage", "--org", "org_fixture", "--spec", spec, "--idempotency-key", "stage-002"}, extra...))
+	}
+	if err := stage(); err != nil {
+		t.Fatal(err)
+	}
+	if err := stage("--artifact", want); err != nil {
+		t.Fatal(err)
+	}
+	if err := stage("--artifact", strings.Repeat("b", 64)); cliExitCode(err) != 2 || !strings.Contains(err.Error(), "drop --artifact") {
+		t.Fatalf("a different --artifact: %v", err)
+	}
+	if len(sent) != 2 || sent[0] != want || sent[1] != want {
+		t.Fatalf("artifact IDs sent = %v, want %s twice and no third request", sent, want)
 	}
 }

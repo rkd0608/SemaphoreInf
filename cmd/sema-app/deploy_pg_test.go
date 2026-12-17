@@ -164,8 +164,10 @@ func TestPgDeployUploadsWeightsAndDeploysFromTheProject(t *testing.T) {
 	if err != nil || again.Version != app.Version {
 		t.Fatalf("redeploying the same project created version %d (was %d): %v", again.Version, app.Version, err)
 	}
-	// Deploy does not update a running app yet (Plan 29 M3): a changed app.json is refused with
-	// the stage and promote commands to run instead.
+	// A changed app.json on a deployed app is staged beside the running release (the API refuses
+	// to replace it in place) with the same weights. No worker runs, so the candidate never
+	// becomes ready: the wait ends at the timeout, names the staged deployment and leaves the
+	// running release untouched.
 	spec.Env = append(spec.Env, "DEPLOY_PROBE=2")
 	changed, err := json.MarshalIndent(spec, "", "  ")
 	if err != nil {
@@ -176,8 +178,30 @@ func TestPgDeployUploadsWeightsAndDeploysFromTheProject(t *testing.T) {
 	}
 	out.Reset()
 	err = runDeploy([]string{"--timeout", "1s"}, &out)
-	if cliExitCode(err) != 2 || !strings.Contains(fmt.Sprint(err), "sema-app deployment stage --spec app.json") {
+	if err == nil || !strings.Contains(err.Error(), "still running") || !strings.Contains(err.Error(), "sema-app deployment promote --app "+spec.Name+" --operation dep_") {
 		t.Fatalf("deploying a changed spec: %v\n%s", err, out.String())
+	}
+	ops, err := store.OrgDeployments(ctx, owner, org.ID, spec.Name)
+	if err != nil || len(ops) != 1 || ops[0].State != "staged" {
+		t.Fatalf("staged deployments = %+v, %v", ops, err)
+	}
+	staged, err := store.OrgRevision(ctx, owner, org.ID, spec.Name, ops[0].RevisionID)
+	if err != nil || staged.Artifacts == nil {
+		t.Fatalf("staged revision did not bind the weights: %+v %v", staged, err)
+	}
+	if got, _ := staged.Artifacts.Digest(); got != artifactID {
+		t.Fatalf("staged revision artifact = %q, want %q", got, artifactID)
+	}
+	if running, err := store.OrgApp(ctx, owner, org.ID, spec.Name); err != nil || running.ActiveRevision != app.ActiveRevision {
+		t.Fatalf("staging changed the running release: %+v %v", running.OrgAppStatus, err)
+	}
+	// Running the same deploy again finds the same staged deployment: no second candidate.
+	out.Reset()
+	if err := runDeploy([]string{"--timeout", "1s"}, &out); err == nil || !strings.Contains(err.Error(), ops[0].ID) {
+		t.Fatalf("repeating the staged deploy: %v\n%s", err, out.String())
+	}
+	if again, err := store.OrgDeployments(ctx, owner, org.ID, spec.Name); err != nil || len(again) != 1 || again[0].ID != ops[0].ID {
+		t.Fatalf("repeating the deploy staged again: %+v %v", again, err)
 	}
 	// Every screen draws the server's real replies for this app (the golden tests use fixtures).
 	root := server.URL + "/v1/orgs/" + org.ID
@@ -205,6 +229,17 @@ func TestPgDeployUploadsWeightsAndDeploysFromTheProject(t *testing.T) {
 		if !ok || (named && !strings.Contains(drawn, spec.Name)) {
 			t.Fatalf("%s did not draw the real reply:\n%s\n%s", screen, reply, drawn)
 		}
+	}
+	// The previous CLI release decodes the real runtime status reply (N-1 compatibility).
+	statusReply, err := requestCLIAPI(ctx, server.Client(), http.MethodGet, root+"/apps/"+spec.Name+"?view=runtime", owner, nil, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previous struct {
+		Data n1OrgApp `json:"data"`
+	}
+	if err := json.Unmarshal(statusReply, &previous); err != nil || previous.Data.App != spec.Name || previous.Data.DesiredRevision == "" {
+		t.Fatalf("the previous CLI release cannot read the runtime status: %v\n%s", err, statusReply)
 	}
 	// Plan 26 J3c: `sema-app app delete` with no flags deletes the project's app. No worker ran,
 	// so retirement is confirmed by the request itself.

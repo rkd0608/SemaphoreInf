@@ -36,8 +36,11 @@ func trustCABundle(path string) error {
 	if !pool.AppendCertsFromPEM(pem) {
 		return errors.New("SEMA_CA_BUNDLE must contain PEM certificates")
 	}
+	config := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	transport.TLSClientConfig = config
 	http.DefaultTransport = transport
+	// Hosted API calls use their own transport (HTTP/2 health checks); it trusts the same roots.
+	hostedTransport = newHostedTransport(config.Clone())
 	return nil
 }

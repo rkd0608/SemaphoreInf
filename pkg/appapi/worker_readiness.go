@@ -102,6 +102,8 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 		data, err = putLogBatch(ctx, d, req)
 	case "gpu_sample":
 		data, err = putGPUSample(ctx, d, req)
+	case "agent_log":
+		err = s.putAgentLog(ctx, d, m, req.AgentLog)
 	case "startup_phase":
 		err = d.RecordStartupPhase(ctx, m, req.ReplicaID, req.Phase)
 	case "image_identity":
@@ -171,6 +173,7 @@ type PreparedWorkerClient struct {
 	base, allocation, worker string
 	http                     *http.Client
 	afterJoin                func(context.Context, appdir.Member) error
+	beforeLeave              func(context.Context)
 	setLinkGateways          func(identity string, addresses []string) error
 	ingress                  WorkerIngress
 	mu                       sync.Mutex
@@ -197,6 +200,9 @@ type PreparedWorkerOptions struct {
 	// It is set by workers in link mode that use control-plane discovery.
 	SetLinkGateways        func(identity string, addresses []string) error
 	ExpectedHostAssignment *appdir.HostAssignment
+	// BeforeLeave runs before a clean leave ends the epoch, while its credential still writes:
+	// the worker sends its last log lines here.
+	BeforeLeave func(context.Context)
 }
 
 func NewPreparedWorkerClientWith(base, allocation, workerToken string, opts PreparedWorkerOptions) (*PreparedWorkerClient, error) {
@@ -218,7 +224,7 @@ func NewPreparedWorkerClientWith(base, allocation, workerToken string, opts Prep
 	}
 	return &PreparedWorkerClient{
 		base: strings.TrimRight(base, "/"), allocation: allocation, worker: workerToken,
-		http: client, afterJoin: opts.AfterJoin, ingress: opts.Ingress, setLinkGateways: opts.SetLinkGateways, expectedHostAssignment: assigned,
+		http: client, afterJoin: opts.AfterJoin, beforeLeave: opts.BeforeLeave, ingress: opts.Ingress, setLinkGateways: opts.SetLinkGateways, expectedHostAssignment: assigned,
 	}, nil
 }
 
@@ -470,6 +476,9 @@ func (c *PreparedWorkerClient) Leave(ctx context.Context, m appdir.Member) error
 	if err != nil {
 		return err
 	}
+	if c.beforeLeave != nil {
+		c.beforeLeave(ctx)
+	}
 	return a.Leave(ctx, m)
 }
 
@@ -504,6 +513,18 @@ func (c *PreparedWorkerClient) PutGPUSample(ctx context.Context, m appdir.Member
 		return appdir.GPUSampleResult{}, err
 	}
 	return a.PutGPUSample(ctx, m, gpus)
+}
+
+// ShipAgentLog sends the agent's own WARN and ERROR lines for the current epoch. Before the
+// first join it returns appdir.ErrFenced, and the caller keeps the lines for later.
+func (c *PreparedWorkerClient) ShipAgentLog(ctx context.Context, b appdir.AgentLogBatch) error {
+	c.mu.Lock()
+	a, m := c.agent, c.member
+	c.mu.Unlock()
+	if a == nil {
+		return appdir.ErrFenced
+	}
+	return a.do(ctx, "agent_log", agentRequest{Member: m, AgentLog: &b}, nil)
 }
 
 // PutLogBatch sends followed output through the current epoch credential.

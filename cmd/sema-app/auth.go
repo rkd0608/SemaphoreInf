@@ -314,6 +314,7 @@ func systemBrowserOpener() (string, error) {
 
 func hostedHTTPClient() *http.Client {
 	return &http.Client{
+		Transport:     hostedTransport,
 		Timeout:       30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}

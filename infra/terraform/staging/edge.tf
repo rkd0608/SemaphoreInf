@@ -197,7 +197,7 @@ locals {
     [for action in [
       "renew", "leave", "replicas", "claim", "transition", "gpu_sample", "log_batch", "logs",
       "startup_phase", "recycle_phase", "recycle_failure", "image_identity", "startup_failure",
-      "release_evidence", "retire", "stopped", "reaped", "secrets",
+      "release_evidence", "retire", "stopped", "reaped", "secrets", "agent_log",
     ] : "/v1/agent/${action}"],
   ), 3)
 }

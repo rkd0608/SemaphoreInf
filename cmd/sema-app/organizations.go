@@ -44,7 +44,7 @@ func runOrganizationClient(command string, args []string) error {
 	app := flags.String("app", "", "app name allowed to reference the secret")
 	spec := flags.String("spec", "", "spec file for deployment stage")
 	imageProof := flags.String("image-proof", "", "exact registry document proof file for deployment stage")
-	artifactID := flags.String("artifact", "", "reuse a verified artifact bundle for deployment stage")
+	artifactID := flags.String("artifact", "", "deployment stage: the verified artifact bundle to bind (default: the one the spec's manifest pins)")
 	refs := flags.String("secret-versions", "", "comma-separated secret version IDs")
 	idempotencyKey := flags.String("idempotency-key", "", "stable request key for a staged deployment or rollback")
 	operation := flags.String("operation", "", "deployment operation ID")
@@ -189,14 +189,19 @@ func runOrganizationClient(command string, args []string) error {
 			return err
 		}
 		var parsed struct {
-			Name string `json:"name"`
+			Name      string                    `json:"name"`
+			Artifacts *appspec.ArtifactManifest `json:"artifacts"`
 		}
 		if err := json.Unmarshal(data, &parsed); err != nil || parsed.Name == "" {
 			return usageError("spec must be JSON with a name")
 		}
 		payload := map[string]any{"spec": json.RawMessage(data)}
-		if *artifactID != "" {
-			payload["artifact_id"] = *artifactID
+		resolved, err := stageArtifactID(*artifactID, parsed.Artifacts)
+		if err != nil {
+			return err
+		}
+		if resolved != "" {
+			payload["artifact_id"] = resolved
 		}
 		if err := addImageProof(payload, *imageProof); err != nil {
 			return err
@@ -348,6 +353,23 @@ func waitForSessionEndPoll(ctx context.Context) error {
 	case <-ctx.Done():
 		return fmt.Errorf("waiting for session end: %w", ctx.Err())
 	}
+}
+
+// stageArtifactID is the artifact bundle a staged spec binds. A spec's pinned manifest names its
+// bundle (uploaded or imported), so --artifact is needed only to check that it is that one; the API
+// still verifies the bundle is complete before it stages the revision.
+func stageArtifactID(flag string, manifest *appspec.ArtifactManifest) (string, error) {
+	if manifest == nil {
+		return flag, nil
+	}
+	id, err := manifest.Digest()
+	if err != nil {
+		return flag, nil // the API refuses an invalid manifest with its own reason
+	}
+	if flag != "" && flag != id {
+		return "", usageError(fmt.Sprintf("--artifact %s is not the bundle the spec's artifact manifest pins (%s); drop --artifact to use the pinned one", flag, id))
+	}
+	return id, nil
 }
 
 func organizationAPIClient(ctx context.Context, base, token string, credentials cliCredentialStore) (*http.Client, string, error) {
