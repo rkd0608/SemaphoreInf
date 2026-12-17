@@ -189,13 +189,15 @@ locals {
   # These are the POST routes used by the prepared worker. Claim/redeem use allocation
   # proofs and subsequent requests use worker credentials. Operator routes are excluded.
   nebius_worker_paths = chunklist(concat(
-    [for action in ["claim", "redeem", "join", "artifacts", "artifacts/verified"] :
+    # pkg/appapi/worker_edge_routes_test.go fails when a worker route is missing here: an
+    # unlisted route gets the listener's fixed 404 (weight progress was lost this way).
+    [for action in ["claim", "redeem", "join", "artifacts", "artifacts/progress", "artifacts/verified"] :
       "/v1/worker-enrollment/*/${action}"
     ],
     [for action in [
       "renew", "leave", "replicas", "claim", "transition", "gpu_sample", "log_batch", "logs",
       "startup_phase", "recycle_phase", "recycle_failure", "image_identity", "startup_failure",
-      "retire", "stopped", "reaped", "secrets",
+      "release_evidence", "retire", "stopped", "reaped", "secrets",
     ] : "/v1/agent/${action}"],
   ), 3)
 }

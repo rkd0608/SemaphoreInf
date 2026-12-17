@@ -15,6 +15,9 @@ import (
 // has come.
 var weightProgressInterval = 5 * time.Second
 
+// weightProgressWarnEvery limits failed progress reports to one warning a minute.
+var weightProgressWarnEvery = time.Minute
+
 // weightBytes counts the weight bytes this worker has downloaded. One worker process prepares
 // one revision, so a process-wide counter is enough.
 var weightBytes atomic.Int64
@@ -30,13 +33,18 @@ func (api artifactClient) reportWeightProgress(ctx context.Context, files []apps
 	if total <= 0 {
 		return func() {}
 	}
+	var lastWarn time.Time
 	post := func(ctx context.Context) {
 		done := min(weightBytes.Load(), total)
 		body, _ := json.Marshal(map[string]int64{"downloaded_bytes": done, "total_bytes": total})
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		if err := api.request(ctx, http.MethodPost, "/artifacts/progress", body, -1, nil); err != nil {
-			slog.Debug("weight progress report failed", "error", err)
+			// Visible, but at most once a minute: a refused route would otherwise warn every tick.
+			if time.Since(lastWarn) >= weightProgressWarnEvery {
+				lastWarn = time.Now()
+				slog.Warn("weight progress report failed", "downloaded_bytes", done, "total_bytes", total, "error", err)
+			}
 		}
 	}
 	finished := make(chan struct{})
