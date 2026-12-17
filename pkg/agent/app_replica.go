@@ -275,6 +275,7 @@ func (r *AppReplica) dockerManaged() bool { return !r.opts.DevCommand && !r.cont
 // then checks its image identity and mounts. The first create also makes the replica's
 // internal network and runtime secret volume; a replacement reuses both.
 func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.StartupObserver, first bool) error {
+	r.output.Reset()
 	// An init process is PID 1, so an app without a SIGTERM handler exits on the stop signal
 	// instead of ignoring it for the whole stop grace. An app with a handler keeps its grace.
 	// A spec that must be PID 1 itself (its own init system) opts out.
@@ -436,6 +437,7 @@ func (r *AppReplica) replaceContainer(ctx context.Context) error {
 	}
 	r.container = ""
 	r.started.Store(nil)
+	r.output.Reset()
 	return r.createContainer(ctx, func(context.Context, appcontrol.StartupPhase) error { return nil }, false)
 }
 
@@ -719,9 +721,7 @@ func (r *AppReplica) Logs(ctx context.Context) (string, error) {
 	if err := cmd.Run(); err != nil {
 		return r.keptOutput(fmt.Errorf("container log operation failed: %w", err))
 	}
-	if len(output) == 0 {
-		return r.keptOutput(nil)
-	}
+	// The runtime answered for the current container: its (possibly empty) logs are the truth.
 	return string(output), nil
 }
 
