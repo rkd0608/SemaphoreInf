@@ -5,7 +5,7 @@
 -- Credit regime (§11.2). An organization becomes paying with its first confirmed Stripe top-up,
 -- set in the same transaction as that credit. Free-credit-only organizations stay strict.
 -- The backfill runs once, when the column is added, not on every boot.
-DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'app_org_credit_accounts' AND column_name = 'first_paid_at') THEN ALTER TABLE app_org_credit_accounts ADD COLUMN first_paid_at TIMESTAMPTZ; UPDATE app_org_credit_accounts a SET first_paid_at = p.first FROM (SELECT org_id, min(created_at) AS first FROM app_org_credit_entries WHERE kind = 'credit' AND ref LIKE 'stripe:%' GROUP BY org_id) p WHERE a.org_id = p.org_id; END IF; END $$;
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'app_org_credit_accounts' AND column_name = 'first_paid_at') THEN ALTER TABLE app_org_credit_accounts ADD COLUMN IF NOT EXISTS first_paid_at TIMESTAMPTZ; UPDATE app_org_credit_accounts a SET first_paid_at = p.first FROM (SELECT org_id, min(created_at) AS first FROM app_org_credit_entries WHERE kind = 'credit' AND ref LIKE 'stripe:%' GROUP BY org_id) p WHERE a.org_id = p.org_id; END IF; END $$;
 
 -- Billing state of one metered session, written at admission. The session row (app_sessions)
 -- keeps the clock's end (ended_at, end_reason); this row keeps payer, frozen price, regime, the
