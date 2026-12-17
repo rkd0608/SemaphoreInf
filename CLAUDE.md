@@ -9,6 +9,11 @@ Exception (user, 2026-12-17): Plan 39 build sessions each work in their own work
 (`plan39/<milestone>`) cut from the integration branch tip; the orchestrating session merges them
 into the integration branch after review and tests, and announces milestone merges to main (which
 deploys to stage) to the user first. Python harness runs that need `infra/validation/.venv` stay here.
+No work is lost (user, 2026-12-17): the integration branch `checkpoint/2026-11-08-black-box-platform`
+always contains everything — main is merged into it whenever main moves, and it is pushed to origin
+after every merge. Session branches are pushed to origin when they report. Merges are `--no-ff`;
+never force-push, rebase, `reset --hard` or delete a shared branch; a branch or worktree is removed
+only after `git branch --merged` shows the integration branch contains it.
 Latest hardware was H100 80GB, not L4. Its initial worker-readiness refusal remains unresolved.
 
 For a supplied handover packet, read its `CLAUDE.md` and `state.json`. There is no writer
