@@ -7,6 +7,9 @@
         "instance_micros_per_hour": 1550000
       },
       "max_allocations": 1,
+      "cuda": {
+        "driver_max": "12.9"
+      },
       "artifacts": {
         "endpoint": "https://storage.eu-north1.nebius.cloud",
         "region": "eu-north1",
@@ -31,8 +34,8 @@
           "type": "L40S",
           "count": 1
         },
-        "gpu_profile_path": "/opt/semaphore/gpu-profile.json",
         "gpu_profile_sha256": "8763f0411f5cb193838f9b05ba1e5a0b5912bf302c24309fd7fdaf74895368d7",
+        "gpu_profile_path": "/opt/semaphore/gpu-profile.json",
         "billing": {
           "increment_seconds": 1,
           "minimum_seconds": 60

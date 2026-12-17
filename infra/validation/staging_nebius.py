@@ -114,6 +114,11 @@ def registry_repository(nebius):
     return f"cr.{nebius['region']}.nebius.cloud/{registry}/apps"
 
 
+# The newest CUDA the Nebius GPU worker image's pinned driver (575.57.08) supports. The image
+# CUDA preflight (ADR-145) refuses images that need more; change it with the worker image.
+NEBIUS_DRIVER_CUDA_MAX = "12.9"
+
+
 def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_port, ice_udp_port,
                   cpu_beside_gpu=False):
     """The fleet's provider catalog: the Nebius worker, and an AWS CPU worker when aws is given.
@@ -138,6 +143,7 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
                 "provider": "nebius",
                 "pricing": {"instance_micros_per_hour": nebius["price_micros"]},
                 "max_allocations": nebius["cap"],
+                **({"cuda": {"driver_max": NEBIUS_DRIVER_CUDA_MAX}} if gpu else {}),
                 "artifacts": {
                     "endpoint": f"https://storage.{store['region']}.nebius.cloud",
                     "region": store["region"],

@@ -129,3 +129,9 @@ def test_a_gpu_fleet_can_add_stock_image_cpu_workers():
     assert gpu == base["profiles"][0]
     # Without the flag a GPU fleet stays GPU-only, as before.
     assert len(base["profiles"]) == 1
+
+
+def test_the_gpu_catalog_declares_its_driver_cuda_for_the_image_preflight():
+    # ADR-145: without this fact the stage/deploy CUDA preflight never refuses anything.
+    profile = gpu_catalog()["profiles"][0]
+    assert profile["cuda"] == {"driver_max": sn.NEBIUS_DRIVER_CUDA_MAX}

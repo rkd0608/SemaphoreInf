@@ -38,6 +38,7 @@ sys.path.insert(0, str(ROOT / "infra/validation"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import release_gate  # noqa: E402
+from staging_nebius import NEBIUS_DRIVER_CUDA_MAX  # noqa: E402
 
 ACCOUNT = "014498623375"
 REGION = "eu-north-1"
@@ -487,6 +488,10 @@ def update_fleet_catalog(env: Environment, release: Release) -> None:
             if "agent_sha256" in config:
                 config.update(agent_sha256=release.agent_sha256, agent_url=release.agent_url)
                 updated += 1
+            if profile.get("provider") == "nebius" and "cuda" not in profile:
+                # Image CUDA preflight (ADR-145): the worker image's driver fact. An operator
+                # who changes the worker image sets its own fact, which is kept.
+                profile["cuda"] = {"driver_max": NEBIUS_DRIVER_CUDA_MAX}
         if not updated:
             raise RuntimeError("no GPU worker profile with an agent hash in the fleet catalog")
         nebius = json.loads((local / "nebius-profile.json").read_text())
