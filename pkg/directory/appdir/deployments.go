@@ -29,6 +29,7 @@ type OrgRevision struct {
 	SecretVersions []string                  `json:"secret_versions"`
 	CreatedAt      time.Time                 `json:"created_at"`
 	StartupFailure *StartupFailure           `json:"startup_failure,omitempty"`
+	StartFailed    *RevisionStartFailure     `json:"start_failed,omitempty"`
 }
 
 type OrgDeployment struct {
@@ -43,6 +44,8 @@ type OrgDeployment struct {
 	Image          string          `json:"image,omitempty"`
 	CandidateReady bool            `json:"candidate_ready,omitempty"`
 	StartupFailure *StartupFailure `json:"startup_failure,omitempty"`
+	// StartFailed is set when the crash-loop guard failed the revision's start-up (ADR-144).
+	StartFailed *RevisionStartFailure `json:"start_failed,omitempty"`
 }
 
 // The image reference is the revision's resolved digest; every query reads the operations
@@ -156,7 +159,15 @@ func (s *Store) StageOrgDeploymentWithImageProof(ctx context.Context, token, org
 	if image != nil {
 		request += "\x00" + image.Reference + "\x00" + image.ConfigDigest
 	}
-	return s.stageOrgRevision(ctx, token, org, app, key, hashKey(request), "", spec, digest, refs, image)
+	var op OrgDeployment
+	err = s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
+		// After authorisation, so only the org's deployers learn the fleet's driver facts.
+		if err := s.checkImageCUDA(app, spec, proof); err != nil {
+			return err
+		}
+		return stageOrgRevisionTx(ctx, tx, actor, org, app, key, hashKey(request), "", spec, digest, refs, image, &op)
+	})
+	return op, err
 }
 
 // StageOrgRollback copies a previously served revision into a new rollout candidate.
@@ -300,7 +311,15 @@ ORDER BY created_at DESC,operation_id DESC LIMIT 50`, org, app)
 		list, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrgDeployment, error) {
 			return scanOrgDeployment(row)
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		for i := range list {
+			if list[i].StartFailed, err = readStartGuard(ctx, tx, org, app, list[i].RevisionID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	return list, err
 }
@@ -317,6 +336,9 @@ WHERE org_id=$1 AND app=$2 AND operation_id=$3 AND created_at>=`+incarnationStar
 		}
 		if err == nil {
 			op.StartupFailure, err = startupFailureMetadata(ctx, tx, org, app, op.RevisionID)
+		}
+		if err == nil {
+			op.StartFailed, err = readStartGuard(ctx, tx, org, app, op.RevisionID)
 		}
 		return err
 	})
@@ -344,7 +366,10 @@ WHERE org_id=$1 AND app=$2 AND revision_id=$3 AND created_at>=`+incarnationStart
 			}
 			row.Artifacts = fields.Artifacts
 		}
-		row.StartupFailure, err = startupFailureMetadata(ctx, tx, org, app, revision)
+		if row.StartupFailure, err = startupFailureMetadata(ctx, tx, org, app, revision); err != nil {
+			return err
+		}
+		row.StartFailed, err = readStartGuard(ctx, tx, org, app, revision)
 		return err
 	})
 	return row, err

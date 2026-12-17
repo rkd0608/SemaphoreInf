@@ -26,6 +26,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/appauth"
 	"github.com/semaphoreinf/platform/pkg/appregistry"
 	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/diagnostics"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 )
 
@@ -373,6 +374,7 @@ func waitForDeploy(ctx context.Context, plan deployPlan, steps deploySteps, stat
 			}
 			if block := deployBlock(status); block != "" {
 				task.end(errDeployBlocked, "", "")
+				printStartFailureOutput(ctx, plan, steps, status, view)
 				return status, fmt.Errorf("%s cannot start: %s", plan.name, block)
 			}
 			for _, line := range deployProgress(status) {
@@ -399,6 +401,42 @@ func waitForDeploy(ctx context.Context, plan deployPlan, steps deploySteps, stat
 	}
 }
 
+// startupLogReader reads a revision's latest start-up failure with the app's own output; it
+// needs the logs:read permission, so a caller without it just sees no output.
+type startupLogReader interface {
+	startupLog(ctx context.Context, org, app, revision string) (appdir.StartupFailureLog, error)
+}
+
+// printStartFailureOutput shows the end of the app's own output when the crash-loop guard
+// stopped the desired revision (ADR-144), marked untrusted and stripped of terminal controls.
+func printStartFailureOutput(ctx context.Context, plan deployPlan, steps deploySteps, status deployedStatus, view deployView) {
+	reader, ok := steps.(startupLogReader)
+	if !ok || status.Runtime == nil {
+		return
+	}
+	for _, revision := range status.Runtime.Revisions {
+		if revision.RevisionID != status.DesiredRevision || revision.StartFailed == nil {
+			continue
+		}
+		log, err := reader.startupLog(ctx, plan.org, plan.name, revision.RevisionID)
+		if err != nil || strings.TrimSpace(log.Tail) == "" {
+			return
+		}
+		lines := strings.Split(strings.TrimRight(diagnostics.PlainText(diagnostics.Redact(log.Tail)), "\n"), "\n")
+		if len(lines) > startFailureTailLines {
+			lines = lines[len(lines)-startFailureTailLines:]
+		}
+		view.plain("Last output of the app before it failed (untrusted app output):")
+		for _, line := range lines {
+			view.plain("  | %s", line)
+		}
+		return
+	}
+}
+
+// startFailureTailLines is how much of the app's own output a failed deploy prints.
+const startFailureTailLines = 20
+
 func deployIsLive(status deployedStatus) bool {
 	return status.DesiredRevision != "" && status.ActiveRevision == status.DesiredRevision && status.AvailableSlots > 0
 }
@@ -410,6 +448,11 @@ func deployBlock(status deployedStatus) string {
 	for _, revision := range status.Runtime.Revisions {
 		if revision.RevisionID == status.DesiredRevision && revision.Preparation == "failed" {
 			return "its weights could not be prepared (" + preparationFailureText(revision.PreparationFailure) + ")"
+		}
+		if f := revision.StartFailed; revision.RevisionID == status.DesiredRevision && f != nil {
+			return f.Message + " (" + strings.ReplaceAll(f.Phase, "_", " ") + ", " + f.Reason + "); " +
+				"no new workers start for it and its workers are released. Fix the app and deploy again, " +
+				"or deploy the same release again to retry"
 		}
 	}
 	if status.Runtime.PlacementBlocked == nil {
@@ -811,6 +854,28 @@ func (s cliDeploySteps) putApp(ctx context.Context, org, app string, spec, proof
 			"    sema-app deployment promote --operation <id>", app))
 	}
 	return status, err
+}
+
+func (s cliDeploySteps) startupLog(ctx context.Context, org, app, revision string) (appdir.StartupFailureLog, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	client, token, err := organizationAPIClient(ctx, s.base, os.Getenv("SEMA_API_KEY"), osCLICredentials{})
+	if err != nil {
+		return appdir.StartupFailureLog{}, err
+	}
+	defer client.CloseIdleConnections()
+	data, err := requestCLIAPI(ctx, client, http.MethodGet, s.base+"/v1/orgs/"+url.PathEscape(org)+"/apps/"+url.PathEscape(app)+
+		"/revisions/"+url.PathEscape(revision)+"/startup-log", token, nil, "", true)
+	if err != nil {
+		return appdir.StartupFailureLog{}, err
+	}
+	var reply struct {
+		Data appdir.StartupFailureLog `json:"data"`
+	}
+	if err := json.Unmarshal(data, &reply); err != nil {
+		return appdir.StartupFailureLog{}, errors.New("the API returned an invalid startup log")
+	}
+	return reply.Data, nil
 }
 
 func (s cliDeploySteps) appStatus(ctx context.Context, org, app string) (deployedStatus, error) {

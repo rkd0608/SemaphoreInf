@@ -110,7 +110,12 @@ export function AppDeployments() {
                   return (
                     <tr key={op.id}>
                       <td>
-                        {op.startup_failure ? (
+                        {op.start_failed ? (
+                          <span title={op.start_failed.message}>
+                            <Badge state="failed" label="Start-up failed" />
+                            <span className="cell-sub">{op.start_failed.message}</span>
+                          </span>
+                        ) : op.startup_failure ? (
                           <Badge state="failed" label="Failed to start" />
                         ) : openOp ? (
                           <Badge state={op.candidate_ready ? "ready" : "staged"} label={op.candidate_ready ? "Ready to promote" : "Warming"} />
@@ -130,7 +135,7 @@ export function AppDeployments() {
                       <td title={formatUtc(op.created_at)}>{relativeTime(op.created_at)}</td>
                       <td title={formatUtc(op.updated_at)}>{relativeTime(op.updated_at)}</td>
                       <td className="actions">
-                        {op.startup_failure && (
+                        {(op.startup_failure || op.start_failed) && (
                           <button className="btn btn-sm" type="button" onClick={() => setLogFor(op.revision_id)}>
                             View failure
                           </button>

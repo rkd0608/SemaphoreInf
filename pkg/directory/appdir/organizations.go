@@ -471,6 +471,10 @@ func (s *Store) DeployOrgAppWithImageProof(ctx context.Context, token, org, app 
 	}
 	var result OrgApp
 	err = s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
+		// After authorisation, so only the org's deployers learn the fleet's driver facts.
+		if err := s.checkImageCUDA(app, spec, proof); err != nil {
+			return err
+		}
 		return deployOrgAppTx(ctx, tx, actor, org, app, spec, digest, refs, image, &result)
 	})
 	return result, err
@@ -499,6 +503,15 @@ func deployOrgAppTx(ctx context.Context, tx pgx.Tx, actor orgActor, org, app str
 		if current.State != "active" || current.SpecSHA256 != digest || !slices.Equal(current.SecretVersions, refs) ||
 			(image != nil && (current.ResolvedImage == nil || *current.ResolvedImage != *image)) {
 			return ErrOrgStageRequired
+		}
+		// Deploying the identical release again is the owner's request for another try: it
+		// lifts a failed start-up of the active revision (ADR-144).
+		if cleared, err := clearStartGuardOnRedeploy(ctx, tx, org, app); err != nil {
+			return err
+		} else if cleared {
+			if err := auditOrg(ctx, tx, org, actor, "deployment.start_retry", current.ActiveRevision); err != nil {
+				return err
+			}
 		}
 		*result = current
 		return nil

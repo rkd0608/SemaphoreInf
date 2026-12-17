@@ -60,8 +60,30 @@ WHERE `+ownedPreparedStarting, id, m.ID, m.Epoch, report.Phase, report.Reason, b
 		if err == nil && tag.RowsAffected() != 1 {
 			return ErrStateConflict
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		judgeStartGuard(ctx, tx, id, d.startGuardPolicy())
+		return nil
 	})
+}
+
+// judgeStartGuard judges the failed replica's revision at once, so its next claim is already
+// refused (ADR-144). It runs in a savepoint: a failed judgement never loses the failure report,
+// and the next claim or scaler pass judges again.
+func judgeStartGuard(ctx context.Context, tx pgx.Tx, replica string, p StartGuardPolicy) {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return
+	}
+	var revision string
+	if err := sp.QueryRow(ctx, `SELECT COALESCE(org_revision_id,'') FROM app_replicas WHERE replica_id=$1`, replica).Scan(&revision); err == nil {
+		if _, err := checkStartGuard(ctx, sp, revision, p); err == nil {
+			_ = sp.Commit(ctx)
+			return
+		}
+	}
+	_ = sp.Rollback(ctx)
 }
 
 // Transition records an unreported startup failure instead of dropping its reason.

@@ -50,12 +50,24 @@ export type AppDetail = z.infer<typeof appDetail>;
 // What a warming app is doing right now: each machine's stage, its weight download, and each
 // replica's start-up step. Read from the app's runtime view.
 const weightProgress = z.object({ downloaded_bytes: z.number(), total_bytes: z.number(), updated_at: time });
+/** A revision the crash-loop guard stopped: it failed start-up the same way too often (ADR-144). */
+const startFailed = z.object({
+  phase: z.string(),
+  reason: z.string(),
+  failures: z.number(),
+  window_seconds: z.number(),
+  replica_id: z.string(),
+  failed_at: time,
+  message: z.string(),
+});
+export type StartFailed = z.infer<typeof startFailed>;
+
 export const appRuntime = z.object({
   runtime: z
     .looseObject({
       allocations: list(z.looseObject({ allocation_id: z.string(), revision_id: z.string(), phase: z.string(), weights: weightProgress.optional() })),
       replicas: list(z.looseObject({ replica_id: z.string(), revision_id: z.string().optional().default(""), phase: z.string(), startup_phase: z.string().optional().default("") })),
-      revisions: list(z.looseObject({ revision_id: z.string(), preparation: z.string().optional().default(""), preparation_failure: z.string().optional().default("") })),
+      revisions: list(z.looseObject({ revision_id: z.string(), preparation: z.string().optional().default(""), preparation_failure: z.string().optional().default(""), start_failed: startFailed.nullish() })),
     })
     .nullish(),
 });
@@ -75,6 +87,7 @@ export const deployment = z.object({
   updated_at: time,
   candidate_ready: z.boolean().optional(),
   startup_failure: startupFailure.nullish(),
+  start_failed: startFailed.nullish(),
 });
 export type Deployment = z.infer<typeof deployment>;
 export const deployments = list(deployment);

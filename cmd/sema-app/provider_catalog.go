@@ -78,7 +78,10 @@ type catalogProfile struct {
 	// Artifacts is the placement's own artifact store (ADR-112); omitted, its workers read the
 	// platform store.
 	Artifacts *catalogArtifactStore `json:"artifacts,omitempty"`
-	Config    json.RawMessage       `json:"config"`
+	// CUDA is the newest CUDA the placement's GPU driver supports, for the deploy preflight
+	// (ADR-145); omitted, the placement's driver is unknown and never refuses an image.
+	CUDA   *catalogCUDA    `json:"cuda,omitempty"`
+	Config json.RawMessage `json:"config"`
 }
 
 // catalogPlacement is one selected catalog profile.
@@ -158,6 +161,9 @@ func parseProviderPlacements(source io.Reader, selected []string, requestedProvi
 			if err := profile.Artifacts.validate(); err != nil {
 				return nil, fmt.Errorf("profile %q: %w", profile.Name, err)
 			}
+		}
+		if _, err := profile.CUDA.parse(); err != nil {
+			return nil, fmt.Errorf("profile %q: %w", profile.Name, err)
 		}
 		factory, err := adapter.Configure(profile.Config)
 		if err != nil {

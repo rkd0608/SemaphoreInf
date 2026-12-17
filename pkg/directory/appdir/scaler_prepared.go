@@ -239,6 +239,9 @@ func (a *Allocator) startPrepared(ctx context.Context, start preparedStart, repo
 	if start.surge {
 		revision = d.candidate
 	}
+	if failed, err := a.deferFailedStart(ctx, revision, report); failed {
+		return false, err
+	}
 	if deferred, err := a.deferDeadStart(ctx, revision, report); deferred {
 		return false, err
 	}

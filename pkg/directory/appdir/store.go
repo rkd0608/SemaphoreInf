@@ -84,6 +84,10 @@ type Store struct {
 	// admission holds the per-transaction admission time limits (plan 25 D2).
 	admission         AdmissionTimeouts
 	functionAdmission bool
+	// startGuard bounds identical start-up failures per revision (ADR-144); nil is the default.
+	startGuard *StartGuardPolicy
+	// placementCUDA holds the GPU placements' driver facts for the deploy preflight (ADR-145).
+	placementCUDA []PlacementCUDA
 }
 
 // livenessConns is the dedicated lease-renewal pool size: one renewal at a time, plus one
