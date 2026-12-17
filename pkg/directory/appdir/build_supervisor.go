@@ -186,6 +186,21 @@ func (s *Store) ClaimManagedBuildPreparation(ctx context.Context, w ManagedBuild
  RETURNING preparation_attempts,preparation_lease_until`, w.OperationID).Scan(&w.Attempt, &w.Deadline)
 	return w, err
 }
+
+// RenewManagedBuildPreparation extends a live preparation claim by twenty minutes, never past the
+// operation's deadline, for the attempt that holds it. A lapsed claim is not revived.
+func (s *Store) RenewManagedBuildPreparation(ctx context.Context, w ManagedBuildPreparation) (time.Time, error) {
+	var until time.Time
+	err := s.pool.QueryRow(ctx, `UPDATE app_managed_deployments
+ SET preparation_lease_until=LEAST(deadline,clock_timestamp()+interval '20 minutes'),updated_at=clock_timestamp()
+ WHERE operation_id=$1 AND state='running' AND preparation_attempts=$2 AND preparation_lease_until>clock_timestamp()
+ RETURNING preparation_lease_until`, w.OperationID, w.Attempt).Scan(&until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, ErrStateConflict
+	}
+	return until, err
+}
+
 func (s *Store) FinishManagedBuildPreparation(ctx context.Context, w ManagedBuildPreparation, reason string, retry bool) error {
 	switch reason {
 	case "", "preparation_authority", "preparation_input", "preparation_grants", "preparation_scratch", "preparation_space", "preparation_download", "preparation_digest", "preparation_completion", "preparation_interrupted":

@@ -2,11 +2,13 @@ package appartifact
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -180,5 +182,74 @@ func TestVerifyObjectsFetchesOneFilesPartsConcurrently(t *testing.T) {
 	failPart.Store(2)
 	if _, err := VerifyObjects(t.Context(), spec, []ObjectGrant{grant}); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("a failing part was not reported: %v", err)
+	}
+}
+
+// ADR-141 amendment 2: a revision that streams for longer than one grant lives is re-signed as it
+// goes. The fake store refuses any fetch that starts after its grant's deadline, like S3.
+func TestVerifyObjectsRenewingOutlivesOneGrant(t *testing.T) {
+	data := make([]byte, 8*ObjectChunkBytes+7)
+	for i := range data {
+		data[i] = byte(i*13 + i/ObjectChunkBytes)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var part int
+		if _, err := fmt.Sscanf(r.URL.Path, "/part/%d", &part); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		deadline, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("deadline"))
+		if err != nil || time.Now().After(deadline) {
+			http.Error(w, "Request has expired", http.StatusForbidden)
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+		body := data[part*ObjectChunkBytes : part*ObjectChunkBytes+int(objectPartSize(int64(len(data)), part))]
+		w.Header().Set("X-Amz-Version-Id", "v1")
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(server.Close)
+	spec, err := appspec.Load("../../apps/examples/echo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Artifacts = &appspec.ArtifactManifest{MountPath: appspec.ArtifactMountRoot, Files: []appspec.ArtifactFile{
+		{Path: "model.safetensors", Size: int64(len(data)), SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(data))},
+	}}
+	// Each signing lives 100 ms; nine parts at 40 ms, four at a time, take longer than that.
+	var signings atomic.Int32
+	source := func(context.Context) ([]ObjectGrant, error) {
+		signings.Add(1)
+		deadline := url.QueryEscape(time.Now().Add(100 * time.Millisecond).Format(time.RFC3339Nano))
+		grant := ObjectGrant{}
+		for i := range objectPartCount(int64(len(data))) {
+			grant.Parts = append(grant.Parts, ObjectGrant{URL: fmt.Sprintf("%s/part/%d?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=60&X-Amz-Signature=test&versionId=v1&deadline=%s", server.URL, i, deadline), Version: "v1"})
+		}
+		return []ObjectGrant{grant}, nil
+	}
+	want, _ := spec.Artifacts.Digest()
+	cases := []struct {
+		name         string
+		refreshAfter time.Duration
+		ok           bool
+	}{
+		{"one signing expires mid-stream", 0, false},
+		{"re-signed before expiry", 50 * time.Millisecond, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			signings.Store(0)
+			digest, err := VerifyObjectsRenewing(t.Context(), spec, source, c.refreshAfter)
+			if c.ok && (err != nil || digest != want) {
+				t.Fatalf("digest %q %v after %d signings", digest, err, signings.Load())
+			}
+			if !c.ok && (err == nil || !strings.Contains(err.Error(), "403")) {
+				t.Fatalf("expected an expired grant, got %v", err)
+			}
+			if c.ok && signings.Load() < 2 {
+				t.Fatalf("signed %d times, want a re-signing", signings.Load())
+			}
+		})
 	}
 }

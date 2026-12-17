@@ -79,7 +79,7 @@ func (s *Server) RunArtifactPreparations(ctx context.Context) {
 func (s *Server) prepareOneRevision(ctx context.Context, store autoPreparationStore, p appdir.PendingArtifactPreparation, key string, skipUntil map[string]time.Time) {
 	started := time.Now()
 	s.log.Info("weight preparation started", "org", p.Organization, "app", p.App, "revision", p.Revision, "attempt", p.Attempts+1)
-	reason, retry := s.prepareRevisionWeights(ctx, store, p.Organization, p.App, p.Revision, p.Attempts+1, key)
+	reason, retry := s.prepareRevisionWeights(ctx, store, p.Organization, p.App, p.Revision, p.Attempts+1, key, nil)
 	switch reason {
 	case "":
 		delete(skipUntil, key)

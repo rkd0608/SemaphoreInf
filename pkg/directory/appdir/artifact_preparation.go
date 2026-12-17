@@ -254,6 +254,28 @@ FROM app_org_artifact_preparation WHERE job_id=$1 AND token_hash=$2 AND expires_
 	return job, v.Spec, tx.Commit(ctx)
 }
 
+// ArtifactPreparationLease is how long one grant of a preparation job's authority lasts.
+const ArtifactPreparationLease = 20 * time.Minute
+
+// RenewArtifactPreparation extends the caller's live, unfinished preparation lease to
+// ArtifactPreparationLease from now (ADR-141 amendment 2). The caller renews only while its
+// download makes progress, so a stalled preparer still lapses and another may take over. A lease
+// that already expired is never revived: its job may have a new owner.
+func (s *Store) RenewArtifactPreparation(ctx context.Context, id, token string) (time.Time, error) {
+	if len(token) != 68 || !strings.HasPrefix(token, "apj_") {
+		return time.Time{}, ErrUnauthorized
+	}
+	var expires time.Time
+	err := s.pool.QueryRow(ctx, `
+UPDATE app_org_artifact_preparation SET expires_at=clock_timestamp()+make_interval(secs=>$3)
+WHERE job_id=$1 AND token_hash=$2 AND prepared_at IS NULL AND expires_at>clock_timestamp()
+RETURNING expires_at`, id, hashKey(token), ArtifactPreparationLease.Seconds()).Scan(&expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, ErrUnauthorized
+	}
+	return expires, err
+}
+
 // ReleaseArtifactPreparation revokes only the caller's unfinished preparation token.
 // No version is deleted and no other preparation's authority can be changed.
 func (s *Store) ReleaseArtifactPreparation(ctx context.Context, id, token string) error {

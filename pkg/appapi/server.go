@@ -54,7 +54,9 @@ type Server struct {
 	buildServiceInfo           map[string]string
 	managedPreparationRoot     string
 	managedPreparationMaxBytes int64
-	autoPreparation            bool
+	// Weight preparation lease timing (ADR-141 amendment 2); zero takes the defaults.
+	preparationRenewEvery, preparationGrantRefresh, preparationCeiling time.Duration
+	autoPreparation                                                    bool
 	// orgSealer seals and opens organization secret versions: the static orgKey, or KMS
 	// envelope encryption once UseOrgSecretSealer is set (CORE-02e).
 	orgSealer        appsecret.VersionSealer

@@ -108,3 +108,64 @@ again before they mount anything. Only the hashing mattered.
 - Verification: `pkg/appartifact/verify_objects_test.go` (intact, corrupt object, corrupt part,
   mismatched grants), `pkg/appspec/artifacts_test.go` (Qwen3-Omni total, 128 GiB boundary),
   `pkg/appapi/large_artifact_preparation_test.go` and `managed_preparation_outcomes_test.go`.
+
+## Amendment 2 — 2026-12-17: a preparation keeps its lease while it makes progress (Plan 39 B4)
+
+Status: proposed. Requested by the Plan 39 planning session on the user's behalf; it closes the
+"ten-minute window" left open by the first amendment.
+
+### Context
+
+Three clocks ended a weight preparation, whatever its progress:
+
+1. The preparation job lease (`app_org_artifact_preparation.expires_at`, 20 minutes, never
+   renewed), also the deadline of the preparation's context.
+2. A managed deployment's preparation claim (`app_managed_deployments.preparation_lease_until`,
+   20 minutes, never renewed); the runner cancels work whose claim has lapsed.
+3. The download grants, signed once, each valid for at most ten minutes. A signed GET is checked
+   when it starts, so every part had to start within ten minutes of signing.
+
+70.5 GB (Qwen3-Omni) at stage's ~60 MB/s needs about 18 minutes, so it failed every attempt.
+
+### Decision
+
+Fencing stays: one token per job, a lapsed lease is never revived, completion still requires the
+live token and the issued-grants mark. What changes is that a **live owner that is making
+progress renews its own authority**:
+
+- Every 5 minutes, if bytes were verified since the last check, the preparer renews the job lease
+  to 20 minutes from now (`Store.RenewArtifactPreparation`: only the live token of an unfinished,
+  unexpired job) and, for a managed deployment, its claim (`Store.RenewManagedBuildPreparation`:
+  only the claiming attempt, never past the operation's deadline).
+- No progress since the last check means no renewal: a stalled preparer's lease lapses after at
+  most 20 minutes, exactly as before, and another API host may take over.
+- A failed renewal of either is not retried into the past: the context ends at the last known
+  expiry, the attempt fails `preparation_download` and releases its token, as any failed attempt.
+- No lease runs past 4 hours from the start of the attempt (`preparationCeiling`; 128 GiB at
+  10 MB/s is about 3.6 hours): a renewal that would end later is not made.
+- The preparer tracks its lease on its own clock and never later than the database's: each lease
+  ends at most 20 minutes after this host asked for it, so a host whose clock runs behind the
+  database's cannot keep working past its lease.
+- A store that cannot renew managed claims keeps the claim's own deadline, as before.
+- Grants are re-signed (`appartifact.VerifyObjectsRenewing`) once the set in hand is 8 minutes
+  old. Each is still signed no further than the lease's current expiry and at most ten minutes, so
+  a grant never outlives the authority that issued it. A fetch already started finishes on the
+  grant it began with. The re-signed set must have the same shape (single object or parts) as the
+  first; anything else fails the attempt.
+- The issued-grants mark is now written before the first signing rather than after it; completion
+  still requires it, and writing it first only errs on the side of "grants may exist".
+
+### Consequences
+
+- A preparation is bounded by progress, the 4-hour ceiling and the operation's deadline, not by
+  one lease or one grant. Stage can prepare Qwen3-Omni; a slower host takes longer, not forever.
+- The DB load is one renewal per active preparation per 5 minutes, and one re-signing (one
+  receipt read plus local presigning) per 8 minutes.
+- Worker-side grants (workers materializing weights) are unchanged by this amendment; whether a
+  worker refreshes its grants on a long download is still unchecked (first amendment).
+- Verification: `pkg/appartifact/verify_objects_test.go`
+  (`TestVerifyObjectsRenewingOutlivesOneGrant`: a fake store that refuses fetches started after
+  the grant's deadline fails with one signing and succeeds with re-signing),
+  `pkg/appapi/preparation_lease_test.go` (renews only with progress; a lost job, a lost claim or
+  the ceiling lets it lapse), `pkg/directory/appdir/preparation_renewal_test.go` (only the live
+  owner renews; a lapsed or finished job is refused; a claim never passes its deadline).

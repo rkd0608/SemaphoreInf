@@ -82,7 +82,16 @@ func (s *Server) RunManagedBuildPreparations(ctx context.Context) {
 				if err != nil {
 					continue
 				}
-				work, cancel := context.WithDeadline(ctx, w.Deadline)
+				// The claim is renewed while the download progresses; the liveness check above
+				// and the job lease end the work when it lapses (ADR-141 amendment 2). A store
+				// that cannot renew claims keeps the claim's own deadline.
+				work, cancel := context.WithCancel(ctx)
+				if _, renews := any(store).(interface {
+					RenewManagedBuildPreparation(context.Context, appdir.ManagedBuildPreparation) (time.Time, error)
+				}); !renews {
+					cancel()
+					work, cancel = context.WithDeadline(ctx, w.Deadline)
+				}
 				active[w.OperationID] = cancel
 				workers.Add(1)
 				go func() {
@@ -102,7 +111,16 @@ func (s *Server) RunManagedBuildPreparations(ctx context.Context) {
 }
 
 func (s *Server) prepareManagedBuild(ctx context.Context, store artifactPreparationStore, w appdir.ManagedBuildPreparation) (reason string, retry bool) {
-	reason, retry = s.prepareRevisionWeights(ctx, store, w.Organization, w.App, w.Revision, w.Attempt, w.OperationID)
+	var renew func(context.Context) error
+	if renewer, ok := store.(interface {
+		RenewManagedBuildPreparation(context.Context, appdir.ManagedBuildPreparation) (time.Time, error)
+	}); ok {
+		renew = func(ctx context.Context) error {
+			_, err := renewer.RenewManagedBuildPreparation(ctx, w)
+			return err
+		}
+	}
+	reason, retry = s.prepareRevisionWeights(ctx, store, w.Organization, w.App, w.Revision, w.Attempt, w.OperationID, renew)
 	if reason == preparationBusy {
 		return "preparation_authority", true
 	}
@@ -114,7 +132,8 @@ const preparationBusy = "preparation_busy"
 
 // prepareRevisionWeights streams one revision's weights from the hosted store, checks every
 // digest without keeping a copy and records the prepared receipt. logKey names the work in logs.
-func (s *Server) prepareRevisionWeights(ctx context.Context, store artifactPreparationStore, org, app, revision string, attempt int, logKey string) (reason string, retry bool) {
+// renewOperation, when not nil, extends the claim of the operation this preparation runs for.
+func (s *Server) prepareRevisionWeights(ctx context.Context, store artifactPreparationStore, org, app, revision string, attempt int, logKey string, renewOperation func(context.Context) error) (reason string, retry bool) {
 	w := struct{ Organization, App, Revision, OperationID string }{org, app, revision, logKey}
 	job, err := store.EnsureArtifactPreparation(ctx, w.Organization, w.App, w.Revision)
 	if errors.Is(err, appdir.ErrStateConflict) {
@@ -144,8 +163,9 @@ func (s *Server) prepareRevisionWeights(ctx context.Context, store artifactPrepa
 			}
 		}
 	}()
-	ctx, cancel := context.WithDeadline(ctx, job.ExpiresAt)
-	defer cancel()
+	lease := s.holdPreparationLease(ctx, store, job, renewOperation)
+	defer lease.stop()
+	ctx = lease.ctx
 	input, raw, err := store.ArtifactPreparationInput(ctx, job.ID, job.Token)
 	if err != nil {
 		permanent := errors.Is(err, appdir.ErrArtifactUnprepared) || errors.Is(err, appdir.ErrUnauthorized) || errors.Is(err, appdir.ErrForbidden) || errors.Is(err, appdir.ErrNotFound) || errors.Is(err, appdir.ErrStateConflict) || errors.Is(err, appdir.ErrInvalid)
@@ -155,16 +175,24 @@ func (s *Server) prepareRevisionWeights(ctx context.Context, store artifactPrepa
 	if err != nil || spec.Artifacts == nil || !s.managedWeightsFit(spec) {
 		return "preparation_input", false
 	}
-	grants, err := s.objects.DownloadGrantsUntil(ctx, w.Organization, w.App, *spec.Artifacts, job.ExpiresAt)
-	if err != nil {
-		return "preparation_grants", true
-	}
 	if err := store.MarkArtifactPreparationGrantsIssued(ctx, job.ID, job.Token); err != nil {
 		return "preparation_grants", true
 	}
+	// Grants are signed no further than the live lease and re-signed before they expire, so a
+	// revision may stream for longer than one grant or one lease (ADR-141 amendment 2).
+	source := func(ctx context.Context) ([]appartifact.ObjectGrant, error) {
+		return s.objects.DownloadGrantsUntil(ctx, w.Organization, w.App, *spec.Artifacts, lease.Expires())
+	}
+	refresh := s.preparationGrantRefresh
+	if refresh <= 0 {
+		refresh = preparationGrantRefresh
+	}
 	// Hash the weights as they stream; nothing lands on this host's disk, so its root volume
 	// does not bound a model's size (ADR-141, amended 2026-12-17). Workers still materialize.
-	digest, err := appartifact.VerifyObjects(ctx, spec, grants)
+	digest, err := appartifact.VerifyObjectsRenewing(ctx, spec, source, refresh)
+	if errors.Is(err, appartifact.ErrArtifactGrants) {
+		return "preparation_grants", true
+	}
 	if errors.Is(err, appartifact.ErrArtifactIntegrity) {
 		return "preparation_digest", false
 	}
