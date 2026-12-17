@@ -45,7 +45,9 @@ replica. A worker whose replicas crash-loop has replicas, so it never counted.
 - An open mark holds in every process whatever its own policy says: the policy only decides
   whether new marks are made. An API and a controller with different settings, or a guard
   turned off after a trip, therefore never disagree about a revision (one refusing claims while
-  the other keeps allocating would churn paid GPUs). Redeploying the same release clears it.
+  the other keeps allocating would churn paid GPUs). Redeploying the same release clears an
+  active revision's mark; a marked staged candidate is retried by staging again (a new revision).
+  Setting `SEMA_START_GUARD_FAILURES=0` does not lift existing marks.
 
 ## Safety
 
