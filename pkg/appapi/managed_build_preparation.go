@@ -3,7 +3,6 @@ package appapi
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,8 +112,8 @@ func (s *Server) prepareManagedBuild(ctx context.Context, store artifactPreparat
 // preparationBusy means another preparer holds the revision's live job. It is not a failure.
 const preparationBusy = "preparation_busy"
 
-// prepareRevisionWeights downloads one revision's weights from the hosted store into private
-// scratch, checks every digest and records the prepared receipt. logKey names the work in logs.
+// prepareRevisionWeights streams one revision's weights from the hosted store, checks every
+// digest without keeping a copy and records the prepared receipt. logKey names the work in logs.
 func (s *Server) prepareRevisionWeights(ctx context.Context, store artifactPreparationStore, org, app, revision string, attempt int, logKey string) (reason string, retry bool) {
 	w := struct{ Organization, App, Revision, OperationID string }{org, app, revision, logKey}
 	job, err := store.EnsureArtifactPreparation(ctx, w.Organization, w.App, w.Revision)
@@ -163,24 +162,9 @@ func (s *Server) prepareRevisionWeights(ctx context.Context, store artifactPrepa
 	if err := store.MarkArtifactPreparationGrantsIssued(ctx, job.ID, job.Token); err != nil {
 		return "preparation_grants", true
 	}
-	scratch := filepath.Join(s.managedPreparationRoot, fmt.Sprintf("managed-weight-%s-%d", job.ID, attempt))
-	if err := os.Mkdir(scratch, 0o700); err != nil {
-		return "preparation_scratch", false
-	}
-	defer func() {
-		if err := os.RemoveAll(scratch); err != nil {
-			s.log.Warn("managed weight scratch cleanup pending", "operation", w.OperationID)
-		}
-	}()
-	local, err := appartifact.OpenLocal(scratch)
-	if err != nil {
-		return "preparation_scratch", false
-	}
-	if err := local.CheckPreparationSpace(*spec.Artifacts); err != nil {
-		s.log.Warn("managed weight preparation has insufficient scratch capacity", "operation", w.OperationID)
-		return "preparation_space", false
-	}
-	digest, err := local.PrepareFromObjects(ctx, w.Organization, spec, grants)
+	// Hash the weights as they stream; nothing lands on this host's disk, so its root volume
+	// does not bound a model's size (ADR-141, amended 2026-12-17). Workers still materialize.
+	digest, err := appartifact.VerifyObjects(ctx, spec, grants)
 	if errors.Is(err, appartifact.ErrArtifactIntegrity) {
 		return "preparation_digest", false
 	}

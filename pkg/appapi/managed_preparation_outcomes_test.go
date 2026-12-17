@@ -48,11 +48,13 @@ func (f *outcomePreparationStore) ReleaseArtifactPreparation(context.Context, st
 	return nil
 }
 func TestManagedPreparationVisibleCausesAndScratchCleanup(t *testing.T) {
-	for _, mode := range []string{"corrupt", "space", "completion", "input_read", "success"} {
+	for _, mode := range []string{"corrupt", "large", "completion", "input_read", "success"} {
 		t.Run(mode, func(t *testing.T) {
 			payload := []byte("dummy weights")
 			spec, _ := preparedEchoSpec(t, payload)
-			if mode == "space" {
+			if mode == "large" {
+				// Larger than any API host scratch disk: since ADR-141's 2026-12-17 amendment the
+				// host streams and hashes, so this fails on the short object, not on disk space.
 				spec.Artifacts.Files[0].Size = 32 << 30
 			}
 			raw, err := json.Marshal(spec)
@@ -104,8 +106,8 @@ func TestManagedPreparationVisibleCausesAndScratchCleanup(t *testing.T) {
 				store.completeErr = errors.New("private fixture path/token must not escape")
 			}
 			reason, retry := api.prepareManagedBuild(t.Context(), store, appdir.ManagedBuildPreparation{OperationID: "op_dummy", Organization: org, App: spec.Name, Revision: store.job.Revision, Attempt: 1})
-			want := map[string]string{"corrupt": "preparation_digest", "space": "preparation_space", "completion": "preparation_completion", "success": "", "input_read": "preparation_input"}[mode]
-			if reason != want || retry != (mode == "completion" || mode == "input_read") {
+			want := map[string]string{"corrupt": "preparation_digest", "large": "preparation_download", "completion": "preparation_completion", "success": "", "input_read": "preparation_input"}[mode]
+			if reason != want || retry != (mode == "completion" || mode == "input_read" || mode == "large") {
 				t.Fatalf("outcome %q retry %v want %q", reason, retry, want)
 			}
 			entries, err := os.ReadDir(root)

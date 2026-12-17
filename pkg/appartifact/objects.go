@@ -23,10 +23,11 @@ import (
 
 const (
 	objectGrantTTL = 10 * time.Minute
-	// Up to 2303 part versions, including empty files, with JSON escaping.
-	maxObjectReceipt = 16 << 20
+	// Up to 8448 part versions (128 GiB in 16 MiB parts plus 256 files), including empty
+	// files, with JSON escaping. Scaled 4x with the 128 GiB bundle ceiling (was 16 MiB).
+	maxObjectReceipt = 64 << 20
 	// ArtifactGrantJSONLimit also covers the signed URLs and headers for those parts.
-	ArtifactGrantJSONLimit = 32 << 20
+	ArtifactGrantJSONLimit = 128 << 20
 )
 
 // ObjectStore verifies uploaded files in a versioned, private S3-compatible bucket.
@@ -292,17 +293,8 @@ func (s *LocalStore) PrepareFromObjectsReport(ctx context.Context, org string, s
 	if spec.Artifacts == nil || len(grants) != len(spec.Artifacts.Files) {
 		return "", report, errors.New("artifact grants must match the spec manifest")
 	}
-	transport := &http.Transport{
-		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
-		TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second, DisableCompression: true,
-		// Keep one warm connection per download stream instead of the default two.
-		MaxIdleConnsPerHost: weightDownloadStreams,
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport:     transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client, closeIdle := newObjectClient()
+	defer closeIdle()
 	digest, err := s.prepare(ctx, org, spec, func(payload string, _ []appspec.ArtifactFile) error {
 		// The organization directory exists by now: prepare created it for the bundle.
 		store, err := s.blobs(org)

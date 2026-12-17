@@ -49,7 +49,7 @@ func TestUploadStatusRefusesBrokenPaginationCursors(t *testing.T) {
 }
 
 // Exercise the real status/receipt path at the size bound using shared fixture
-// buffers. No 32 GiB transfer or hosted storage is claimed by this metadata test.
+// buffers. No 128 GiB transfer or hosted storage is claimed by this metadata test.
 func TestMaximumBundleUploadStatusAcrossPages(t *testing.T) {
 	fixture := importVersionedFixture()
 	store := importObjectStore(t, fixture, "source")
@@ -112,11 +112,11 @@ func TestMaximumBundleCompletionReceiptAndGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := store.readReceipt(t.Context(), prefix, manifest)
-	if err != nil || len(got.Parts[0]) != 2048 {
+	if err != nil || len(got.Parts[0]) != len(versions) {
 		t.Fatal("maximum receipt readback", err)
 	}
 	grants, err := store.DownloadGrants(t.Context(), org, "echo", manifest)
-	if err != nil || len(grants[0].Parts) != 2048 {
+	if err != nil || len(grants[0].Parts) != len(versions) {
 		t.Fatal("maximum grants", err)
 	}
 	encoded, err := json.Marshal(grants)

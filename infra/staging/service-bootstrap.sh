@@ -232,9 +232,11 @@ if role == "api":
         "SEMA_WORKER_EC2_CREDENTIALS": "instance-role",
         "SEMA_SSM_CREDENTIALS": "instance-role",
         # The API prepares imported and uploaded weights itself (no operator step), one revision
-        # at a time, in a private systemd state directory on the 80 GB root volume.
+        # at a time. It streams and hashes them, keeping no copy (ADR-141 amendment 2026-12-17),
+        # so the 80 GB root volume does not bound the cap; the platform ceiling of 128 GiB does.
+        # The state directory stays for cleanup of scratch left by older binaries.
         "SEMA_ARTIFACT_PREPARATION_ROOT": "/var/lib/sema-artifact-preparation",
-        "SEMA_ARTIFACT_PREPARATION_MAX_BYTES": str(48 << 30),
+        "SEMA_ARTIFACT_PREPARATION_MAX_BYTES": str(128 << 30),
     })
     credentials = {"SEMA_WORKER_INGRESS_CA_CERT": "ca.pem", "SEMA_WORKER_INGRESS_CA_KEY": "ca-key.pem"}
 elif role == "gateway":

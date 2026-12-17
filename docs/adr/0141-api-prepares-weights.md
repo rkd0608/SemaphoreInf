@@ -38,3 +38,73 @@ no reason why.
   scratch removed after each attempt. Larger models need a bigger volume or a separate preparer.
 - A revision that used its attempts stays `failed` until it is redeployed or an operator enrolls
   a job by hand.
+
+## Amendment — 2026-12-17: weights up to 128 GiB; the API host keeps no copy (Plan 39 B4)
+
+Status — proposed 2026-12-17 for Plan 39 R0. Built and tested locally (Go unit tests, local
+Postgres); not deployed, not seen on prod. Needs the user's review.
+
+### Context
+
+Plan 39's first pilot, Qwen3-Omni, is 70.5 GB of BF16 weights (65.7 GiB). Two caps refused it:
+
+1. `appspec.MaxArtifactBytes`, **32 GiB**: every manifest over it failed validation in the CLI,
+   API and worker, before the 48 GiB limit was ever consulted.
+2. This ADR's **48 GiB** limit on the API host, set because preparation downloaded the whole
+   revision to the host's 80 GB root volume.
+
+The host's copy was never used. The prepared receipt records the manifest's digest; the host
+downloaded each file, checked its SHA-256, and deleted the scratch. Workers download and verify
+again before they mount anything. Only the hashing mattered.
+
+### Decision
+
+- **The API host verifies by streaming.** `appartifact.VerifyObjects` hashes each signed object
+  version as it arrives: four files at once, up to four 16 MiB parts of each in flight and hashed
+  in order from memory (at most 256 MiB buffered), so one large file still uses several streams
+  and writes nothing to disk. It returns the manifest digest, as before. A digest mismatch is
+  still permanent (`preparation_digest`); a download error still retries.
+  `preparation_space` no longer happens on the API host.
+- **The platform ceiling rises to 128 GiB** (`appspec.MaxArtifactBytes`). Bounds derived from it
+  scale with it: the object receipt reader 16 → 64 MiB, the grant JSON limit 32 → 128 MiB (up to
+  8,448 part versions), the per-org pending public-import reservation stays `2 ×` the ceiling.
+- **The prod bootstrap cap becomes 128 GiB** (`SEMA_ARTIFACT_PREPARATION_MAX_BYTES`), equal to
+  the ceiling. It stays a separate setting so an operator can hold it lower.
+- **The per-model bound is the worker's disk.** A Nebius H100 worker has a 465 GiB boot disk
+  (ADR-150) holding the image, extraction, logs and the weights; 128 GiB of weights leaves room.
+  A worker that runs out of disk fails its start, and the crash-loop guard (ADR-144) stops the
+  revision after three identical failures. There is no deploy-time check that a revision's
+  weights fit the placement's disk; that is a follow-up, not part of R0.
+
+### Why not the alternatives
+
+- *A bigger API host volume.* It costs every hour, ties model size to one host's disk, and with
+  several API hosts each needs it. It changes prod infrastructure, which needs approval.
+- *A per-model cap in the catalog.* A model's size is already in its manifest; what varies is the
+  machine it lands on. That bound belongs to placement, not to the model.
+- *Raising only the 48 GiB setting.* Useless while the 32 GiB validator refuses first.
+
+### Consequences
+
+- Revisions between 32 and 128 GiB validate, import, prepare and are offered to workers. Nothing
+  bigger than 17.5 GB has been prepared on prod; the first 70 GB preparation is unmeasured.
+- **Open: the ten-minute window.** The API host signs every part's grant once, valid for at most
+  ten minutes, under a 20-minute job lease that is never renewed. Every byte must therefore arrive
+  within about ten minutes: 70.5 GB needs about 120 MB/s sustained. Prod's API host (m5.xlarge,
+  about 1.25 Gbit/s baseline, about 156 MB/s) fits in roughly 7.5 minutes if S3 keeps up; stage's
+  t3.large (about 512 Mbit/s baseline) would need about 18 minutes and fail every attempt with
+  `preparation_download`. The fix is to renew the lease and re-sign grants while a preparation is
+  making progress. It changes this ADR's job fencing, so it is left for a decision, and must land
+  before Qwen3-Omni is prepared on stage or on a slower host.
+- Workers: at the 61 MB/s seen on 2026-12-17 a 70 GB revision takes about 19 minutes; at ADR-150's
+  410 MiB/s disk about 3 minutes, network permitting. Worker grants have the same ten-minute
+  signing; how workers refresh them was not checked for this amendment.
+- The API host's network still carries every byte once per preparation. Its disk does not.
+- Old binaries keep preparing into scratch. The state directory and hourly scratch cleanup stay.
+- Public import still stages one file at a time on the importing host and refuses up front when
+  free scratch is below the largest file plus 256 MiB (`pkg/appapi/artifact_imports.go`),
+  unchanged. A single file near 128 GiB needs that much scratch there. Qwen3-Omni's largest shard
+  is about 5 GB.
+- Verification: `pkg/appartifact/verify_objects_test.go` (intact, corrupt object, corrupt part,
+  mismatched grants), `pkg/appspec/artifacts_test.go` (Qwen3-Omni total, 128 GiB boundary),
+  `pkg/appapi/large_artifact_preparation_test.go` and `managed_preparation_outcomes_test.go`.

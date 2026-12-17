@@ -200,7 +200,7 @@
     {
       "path": "artifacts.files",
       "type": "object[]",
-      "doc": "Files lists 1-256 files, 32 GiB in total at most."
+      "doc": "Files lists 1-256 files, 128 GiB in total at most."
     },
     {
       "path": "artifacts.files[].path",

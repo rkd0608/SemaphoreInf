@@ -15,10 +15,12 @@ func TestArtifactManifestByteLimit(t *testing.T) {
 	}{
 		{"former-limit-plus-one", []int64{(8 << 30) + 1}, true},
 		{"reality-quest-total", []int64{17_545_914_364}, true},
-		{"single-file-boundary", []int64{32 << 30}, true},
-		{"aggregate-boundary", []int64{16 << 30, 16 << 30, 0}, true},
-		{"single-file-over", []int64{(32 << 30) + 1}, false},
-		{"aggregate-over", []int64{16 << 30, (16 << 30) + 1}, false},
+		{"former-32-gib-limit-plus-one", []int64{(32 << 30) + 1}, true},
+		{"qwen3-omni-bf16-total", []int64{70_500_000_000}, true},
+		{"single-file-boundary", []int64{128 << 30}, true},
+		{"aggregate-boundary", []int64{64 << 30, 64 << 30, 0}, true},
+		{"single-file-over", []int64{(128 << 30) + 1}, false},
+		{"aggregate-over", []int64{64 << 30, (64 << 30) + 1}, false},
 		{"negative", []int64{-1}, false},
 		{"overflow", []int64{1, math.MaxInt64}, false},
 	} {

@@ -16,8 +16,10 @@ const ArtifactMountRoot = "/semaphore/artifacts"
 
 const (
 	maxArtifactFiles = 256
-	// MaxArtifactBytes bounds the total declared bytes in one verified bundle.
-	MaxArtifactBytes int64 = 32 << 30
+	// MaxArtifactBytes bounds the total declared bytes in one verified bundle: 128 GiB since
+	// 2026-12-17 (was 32 GiB), so Qwen3-Omni's 70.5 GB BF16 weights fit (Plan 39 B4, ADR-141
+	// amendment). A worker's own disk is the per-model bound below this ceiling.
+	MaxArtifactBytes int64 = 128 << 30
 )
 
 var artifactPath = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
@@ -27,7 +29,7 @@ type ArtifactManifest struct {
 	// MountPath is where the files appear in the container: /semaphore/artifacts or a
 	// directory under it.
 	MountPath string `json:"mount_path"`
-	// Files lists 1-256 files, 32 GiB in total at most.
+	// Files lists 1-256 files, 128 GiB in total at most.
 	Files []ArtifactFile `json:"files"`
 }
 
@@ -64,7 +66,7 @@ func (m ArtifactManifest) Validate() error {
 			return errors.New("artifacts: invalid or duplicate file path or SHA-256")
 		}
 		if file.Size < 0 || file.Size > MaxArtifactBytes-size {
-			return errors.New("artifacts: total size must be at most 32 GiB")
+			return errors.New("artifacts: total size must be at most 128 GiB")
 		}
 		size += file.Size
 		paths[file.Path] = true
