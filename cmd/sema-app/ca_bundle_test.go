@@ -14,8 +14,8 @@ import (
 func TestCABundleAddsTrustForHostedConnections(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	defer server.Close()
-	original := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = original })
+	original, originalHosted := http.DefaultTransport, hostedTransport
+	t.Cleanup(func() { http.DefaultTransport, hostedTransport = original, originalHosted })
 	if _, err := http.Get(server.URL); err == nil {
 		t.Fatal("the test server was trusted without the bundle")
 	}
@@ -30,6 +30,12 @@ func TestCABundleAddsTrustForHostedConnections(t *testing.T) {
 	resp, err := http.Get(server.URL)
 	if err != nil {
 		t.Fatalf("bundle root not trusted: %v", err)
+	}
+	_ = resp.Body.Close()
+	// The hosted API client trusts the bundle too.
+	resp, err = hostedHTTPClient().Get(server.URL)
+	if err != nil {
+		t.Fatalf("bundle root not trusted by the hosted API client: %v", err)
 	}
 	_ = resp.Body.Close()
 	if err := trustCABundle(filepath.Join(t.TempDir(), "missing.pem")); err == nil {

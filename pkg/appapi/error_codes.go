@@ -29,7 +29,7 @@ var (
 	codeRateLimited        = ErrorCode{"rate_limited", http.StatusTooManyRequests, "Too many requests, or a limit on concurrent work was reached.", "Wait and retry."}
 	codeInternal           = ErrorCode{"internal", http.StatusInternalServerError, "The API failed while handling the request.", "Retry; if it persists, contact support with the request ID."}
 	codeUnavailable        = ErrorCode{"unavailable", http.StatusServiceUnavailable, "The API is temporarily unable to handle the request.", "Retry shortly."}
-	codeStageRequired      = ErrorCode{"stage_required", http.StatusConflict, "The app is already deployed with a different spec; a changed release must be staged.", "Run sema-app deployment stage, wait for candidate_ready, then sema-app deployment promote."}
+	codeStageRequired      = ErrorCode{"stage_required", http.StatusConflict, "The app is already deployed with a different spec; a changed release must be staged.", "sema-app deploy stages and promotes the change itself; or run sema-app deployment stage, wait for candidate_ready, then sema-app deployment promote."}
 	codeCandidateUnready   = ErrorCode{"candidate_unready", http.StatusConflict, "The staged revision has no ready replica yet, so it cannot be promoted.", "Wait for sema-app deployment status to show candidate_ready."}
 	codeSecretsUnavailable = ErrorCode{"secret_unavailable", http.StatusConflict, "A secret version the revision needs is disabled or missing.", "Create a new secret version with sema-app org-secret create and redeploy."}
 	codeSuspensionPending  = ErrorCode{"suspension_pending", http.StatusConflict, "The app is still draining sessions and stopping workers after a suspend.", "Wait for the suspension to finish before resuming."}

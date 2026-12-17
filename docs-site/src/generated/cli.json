@@ -926,7 +926,7 @@
           {
             "name": "artifact",
             "type": "string",
-            "usage": "reuse a verified artifact bundle for deployment stage"
+            "usage": "deployment stage: the verified artifact bundle to bind (default: the one the spec's manifest pins)"
           },
           {
             "name": "idempotency-key",
@@ -1458,7 +1458,7 @@
           {
             "name": "artifact",
             "type": "string",
-            "usage": "reuse a verified artifact bundle for deployment stage"
+            "usage": "deployment stage: the verified artifact bundle to bind (default: the one the spec's manifest pins)"
           },
           {
             "name": "email",

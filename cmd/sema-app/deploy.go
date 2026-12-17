@@ -249,14 +249,25 @@ func runDeployFlow(ctx context.Context, plan deployPlan, steps deploySteps, out 
 	done := plan.trace.phase("api_deploy")
 	status, err := steps.putApp(ctx, plan.org, plan.name, raw, proof, artifactID)
 	done(err)
-	plan.trace.status(status)
-	task.end(err, "Submitted", revisionDetail(status.DesiredRevision))
-	if err != nil {
-		return deployedStatus{}, fmt.Errorf("deploy %s: %w", plan.name, err)
+	if errors.Is(err, errStageRequired) {
+		// The app runs another release: stage this one beside it and promote it when ready.
+		staged, ok := steps.(stagedDeploySteps)
+		if !ok {
+			task.end(err, "", "")
+			return deployedStatus{}, stageGuidance(plan.name)
+		}
+		task.end(nil, "Submitted", "the app is running; updating it")
+		status, err = runStagedUpdate(ctx, plan, steps, staged, raw, proof, artifactID, view)
+	} else {
+		plan.trace.status(status)
+		task.end(err, "Submitted", revisionDetail(status.DesiredRevision))
+		if err != nil {
+			return deployedStatus{}, fmt.Errorf("deploy %s: %w", plan.name, err)
+		}
+		done = plan.trace.phase("wait_for_ready")
+		status, err = waitForDeploy(ctx, plan, steps, status, view)
+		done(err)
 	}
-	done = plan.trace.phase("wait_for_ready")
-	status, err = waitForDeploy(ctx, plan, steps, status, view)
-	done(err)
 	plan.trace.status(status)
 	if plan.trace != nil && err == nil && deployIsLive(status) {
 		elapsed := time.Since(plan.trace.began).Seconds()
@@ -343,15 +354,28 @@ func readOptionalImageProof(path string) ([]byte, error) {
 	return readImageProof(path)
 }
 
+// Status reads that fail this many times in a row are reported once with their cause; a
+// refusal that cannot fix itself (signed out, app gone) ends the wait after as many.
+const statusReadReportAfter = 3
+
 // waitForDeploy polls until the desired revision is active with a free slot. It prints each new
 // phase and failure once. An interrupt or timeout leaves the deployment running.
 func waitForDeploy(ctx context.Context, plan deployPlan, steps deploySteps, status deployedStatus, view deployView) (deployedStatus, error) {
+	return waitForDeployCandidate(ctx, plan, steps, status, view, nil)
+}
+
+// waitForDeployCandidate is waitForDeploy that also promotes a staged candidate once it is ready.
+func waitForDeployCandidate(ctx context.Context, plan deployPlan, steps deploySteps, status deployedStatus, view deployView, candidate *stagedCandidate) (deployedStatus, error) {
 	deadline := time.NewTimer(plan.timeout)
 	defer deadline.Stop()
 	seen := map[string]bool{}
+	failures := 0
 	task := view.start("Waiting for a replica", "")
 	stopped := func() {
 		view.plain("Stopped waiting. The deployment continues; check it with: sema-app app status")
+		if hint := candidate.stoppedHint(plan.name); hint != "" {
+			view.plain("%s", hint)
+		}
 		task.stopped("the deployment continues")
 		view.line(view.mode.Next("sema-app app status", "check on it"))
 	}
@@ -362,10 +386,24 @@ func waitForDeploy(ctx context.Context, plan deployPlan, steps deploySteps, stat
 			return status, nil
 		}
 		if err != nil {
-			view.plain("  (status read failed, retrying: %v)", err)
-			task.status("Waiting · status read failed, retrying")
+			failures++
+			reason := oneLine(err.Error())
+			view.plain("  (status read failed, retrying: %s)", reason)
+			task.status("Waiting · status read failed, retrying: " + reason)
+			if failures == statusReadReportAfter {
+				task.println(view.mode.Render(term.Step{Glyph: term.GlyphWarn, Label: "Status reads failing", Detail: reason + " (the deployment continues; Ctrl-C and run sema-app app status to check it)"}))
+			}
+			if failures >= statusReadReportAfter && statusReadIsFinal(err) {
+				task.end(errDeployBlocked, "", "")
+				return status, fmt.Errorf("stopped waiting for %s: %w. The deployment continues on the server; check it with: sema-app app status", plan.name, err)
+			}
 		} else {
+			failures = 0
 			status = next
+			if err := candidate.advance(ctx, plan, view, task); err != nil {
+				task.end(errDeployBlocked, "", "")
+				return status, err
+			}
 			if deployIsLive(status) {
 				task.end(nil, "Live", liveDetail(status))
 				printDeployLive(view, plan, status)
@@ -393,10 +431,28 @@ func waitForDeploy(ctx context.Context, plan deployPlan, steps deploySteps, stat
 			return status, nil
 		case <-deadline.C:
 			task.end(errDeployBlocked, "", "")
-			return status, timeoutError{fmt.Sprintf("%s is still running after %s and is not live yet; check it with: sema-app app status (or sema-app app logs --follow)", plan.name, plan.timeout)}
+			message := fmt.Sprintf("%s is still running after %s and is not live yet; check it with: sema-app app status (or sema-app app logs --follow)", plan.name, plan.timeout)
+			if hint := candidate.stoppedHint(plan.name); hint != "" {
+				message += ". " + hint
+			}
+			return status, timeoutError{message}
 		case <-time.After(plan.poll):
 		}
 	}
+}
+
+// statusReadIsFinal is a status refusal that retrying cannot fix: the session was signed out or
+// lost access, or the app no longer exists. Unreachable APIs, 5xx and throttling are retried.
+func statusReadIsFinal(err error) bool {
+	var refused cliHTTPError
+	if !errors.As(err, &refused) {
+		return errors.Is(err, errNoOrganizationCredential)
+	}
+	switch refused.status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+		return true
+	}
+	return false
 }
 
 func deployIsLive(status deployedStatus) bool {
@@ -802,13 +858,9 @@ func (s cliDeploySteps) putApp(ctx context.Context, org, app string, spec, proof
 	var refused cliHTTPError
 	// stage_required names this refusal; a server too old to send codes sends a bare 409.
 	if errors.As(err, &refused) && (refused.code == "stage_required" || (refused.code == "" && refused.status == http.StatusConflict)) {
-		// The API takes a changed release only as a staged deployment; ordinary deploy does not
-		// stage yet (Plan 29 M3), so say what to run instead of a bare 409.
-		return status, usageError(fmt.Sprintf("%s is already deployed with a different app.json, and deploy does not update a running app yet.\n"+
-			"  Stage the change, then promote it once its candidate is ready:\n"+
-			"    sema-app deployment stage --spec app.json --idempotency-key <any-unique-key>\n"+
-			"    sema-app deployment status --operation <id>    (wait for candidate_ready)\n"+
-			"    sema-app deployment promote --operation <id>", app))
+		// The API takes a changed release for a running app only as a staged deployment;
+		// runDeployFlow stages and promotes it (deploy_staged.go).
+		return status, fmt.Errorf("%w: %w", errStageRequired, err)
 	}
 	return status, err
 }

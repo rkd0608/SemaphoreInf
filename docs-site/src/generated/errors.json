@@ -79,7 +79,7 @@
       "code": "stage_required",
       "status": 409,
       "meaning": "The app is already deployed with a different spec; a changed release must be staged.",
-      "fix": "Run sema-app deployment stage, wait for candidate_ready, then sema-app deployment promote.",
+      "fix": "sema-app deploy stages and promotes the change itself; or run sema-app deployment stage, wait for candidate_ready, then sema-app deployment promote.",
       "anchor": "stage_required"
     },
     {

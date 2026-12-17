@@ -672,6 +672,12 @@ func (s *Server) parseOrgDeployment(w http.ResponseWriter, r *http.Request) (org
 			return body, "", false
 		}
 		id, err := spec.Artifacts.Digest()
+		if err == nil && body.ArtifactID == "" {
+			// The manifest names its bundle: a request without an artifact ID means that one,
+			// verified below like a named one. Older clients staging an imported or uploaded
+			// spec without --artifact were refused here.
+			body.ArtifactID = id
+		}
 		if err != nil || id != body.ArtifactID {
 			reply(w, http.StatusBadRequest, nil, "artifact ID does not match the spec manifest")
 			return body, "", false

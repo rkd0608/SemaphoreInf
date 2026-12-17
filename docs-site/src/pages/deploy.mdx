@@ -56,7 +56,11 @@ Pressing Ctrl-C, or reaching `--timeout`, only stops the waiting. The deployment
 
 ## Deploying a change
 
-The first `deploy` of an app makes it live directly. After that, `deploy` does not replace a running app with a different `app.json`. The API refuses with [`stage_required`](/errors#stage_required), and the CLI tells you what to run instead: stage the change, wait for it to be ready, then promote it.
+The first `deploy` of an app makes it live directly. Running `deploy` again with a changed `app.json` updates the running app in one command: the API refuses to replace a running release in place ([`stage_required`](/errors#stage_required)), so `deploy` stages the change beside it, waits until the new release has a ready replica, promotes it and waits until it serves. The running release keeps serving until the promotion; if the new release never becomes ready, nothing changes for your users. The staged release keeps the secret versions the running release uses.
+
+If you stop waiting (Ctrl-C or `--timeout`), the staged release keeps starting and `deploy` prints the command to promote it. Running the same `deploy` again finds the same staged release instead of starting another.
+
+You can also run the steps yourself:
 
 ```bash
 sema-app deployment stage --spec app.json --idempotency-key release-2
@@ -94,7 +98,7 @@ Sessions already running stay on the replica they started on. Workers of the old
 | `sema-app deployment revision --revision ID` | Shows one revision. |
 | `sema-app deployment rollback --revision ID --idempotency-key KEY` | Stages a copy of an earlier revision as a new candidate. Promote it like any other. |
 
-`deployment stage` also takes `--image-proof`, `--artifact` (reuse a verified weights bundle) and `--secret-versions` (see [Org secrets](/secrets)).
+`deployment stage` also takes `--image-proof`, `--artifact` and `--secret-versions` (see [Org secrets](/secrets)). A spec that pins weights (uploaded or imported) binds that bundle without `--artifact`; the API checks it is complete before staging.
 
 ## Images
 
