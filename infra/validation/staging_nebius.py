@@ -280,7 +280,8 @@ def gpu_runtime(nebius):
     gpu_type = gpu.get("type") if isinstance(gpu, dict) else None
     count = gpu.get("count") if isinstance(gpu, dict) else None
     if count == 1:
-        preset, caps = R7_GPU_PRESETS.get(gpu_type), (1, 2)
+        # Up to the tenant's H100 quota of 8 one-GPU machines; prod sets its own limit.
+        preset, caps = R7_GPU_PRESETS.get(gpu_type), tuple(range(1, 9))
     else:
         preset, caps = SET_GPU_PRESETS.get((gpu_type, count)), (1,)
     if (
@@ -296,7 +297,7 @@ def gpu_runtime(nebius):
         or nebius.get("refusing") is not None
     ):
         raise ValueError(
-            "Nebius requires a supported eu-north1 GPU shape (one GPU with cap one or two, "
+            "Nebius requires a supported eu-north1 GPU shape (one GPU with cap one to eight, "
             "or a whole 8-GPU machine with cap one) and its pinned runtime profile"
         )
     return {key: nebius[key] for key in keys - {"gpu"}}
