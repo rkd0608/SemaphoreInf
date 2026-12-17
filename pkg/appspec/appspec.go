@@ -141,7 +141,17 @@ type Spec struct {
 	Process *Process `json:"process,omitempty"`
 	// Placement is optional; specs without it keep their canonical digest (ADR-104).
 	Placement *Placement `json:"placement,omitempty"`
+	// Network is the replica's outbound access. Omitted (or "internet"), the app reaches the
+	// public internet, never private, metadata or platform addresses. "none" gives it no
+	// outbound network at all. Specs without it keep their canonical digest.
+	Network string `json:"network,omitempty"`
 }
+
+// Network values an app may declare.
+const (
+	NetworkInternet = "internet"
+	NetworkNone     = "none"
+)
 
 // NativeProbe is a customer-declared exchange that proves useful serving, separately from the
 // health path. The platform sends Send as one WebSocket message on the app's path and requires
@@ -344,6 +354,11 @@ func (s Spec) Validate() error {
 		if err := s.Placement.validate(s.GPU); err != nil {
 			return err
 		}
+	}
+	switch s.Network {
+	case "", NetworkInternet, NetworkNone:
+	default:
+		return errors.New(`app spec: network must be "internet" or "none"`)
 	}
 	if s.Artifacts != nil {
 		return s.Artifacts.Validate()

@@ -281,7 +281,7 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 		args = append(args, network...)
 	case r.opts.IsolateEgress:
 		// A replacement joins the replica's existing internal network under the same alias.
-		args = append(args, "--network", r.network, "--network-alias", egressAppAlias, "--dns", "127.0.0.1")
+		args = append(args, r.egressNetworkFlags()...)
 	default:
 		args = append(args, "--publish", fmt.Sprintf("127.0.0.1:%d:%d", r.opts.HostPort, r.spec.Port))
 		if r.opts.ICE != nil {

@@ -286,6 +286,11 @@
       "path": "placement.gpu_types",
       "type": "string[]",
       "doc": "GPUTypes are distinct GPU type names, at most 8; gpu.type must be one of them."
+    },
+    {
+      "path": "network",
+      "type": "string",
+      "doc": "Network is the replica's outbound access. Omitted (or \"internet\"), the app reaches the public internet, never private, metadata or platform addresses. \"none\" gives it no outbound network at all. Specs without it keep their canonical digest."
     }
   ]
 }

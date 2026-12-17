@@ -128,19 +128,35 @@ asyncio.run(main())
 
 func (r *AppReplica) egressNetworkName() string { return r.name + "-net" }
 
-// createEgressNetwork makes the replica's internal network and returns the app's network flags.
+// createEgressNetwork makes the replica's network and returns the app's network flags. A
+// network "none" app gets an internal network with no route out; any other app gets a bridge
+// with a known interface name whose host firewall admits only the public internet.
 func (r *AppReplica) createEgressNetwork(ctx context.Context) ([]string, error) {
-	args := []string{"network", "create", "--internal", "--driver", "bridge", "--label", egressNetworkLabel + "=" + r.name}
+	args := []string{"network", "create", "--driver", "bridge", "--label", egressNetworkLabel + "=" + r.name}
+	if r.publicEgress() {
+		iface, _ := egressBridge(r.name)
+		args = append(args, "--opt", "com.docker.network.bridge.name="+iface)
+	} else {
+		args = append(args, "--internal")
+	}
 	for key, value := range r.opts.Labels {
 		args = append(args, "--label", key+"="+value)
 	}
 	r.network = r.egressNetworkName()
 	if _, err := r.docker(ctx, append(args, r.network)...); err != nil {
-		return nil, fmt.Errorf("app replica: create internal network: %w", err)
+		return nil, fmt.Errorf("app replica: create workload network: %w", err)
 	}
-	// Docker's embedded resolver otherwise forwards through the host even on a
-	// custom network. Pin upstream DNS to the workload's own loopback namespace.
-	return []string{"--network", r.network, "--network-alias", egressAppAlias, "--dns", "127.0.0.1"}, nil
+	if r.publicEgress() {
+		if err := r.installEgressFirewall(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return r.egressNetworkFlags(), nil
+}
+
+// egressNetworkFlags join the app to its replica network under the forwarder's alias.
+func (r *AppReplica) egressNetworkFlags() []string {
+	return append([]string{"--network", r.network, "--network-alias", egressAppAlias}, r.egressDNSFlags()...)
 }
 
 // startEgressForwarder publishes the app port on host loopback through the forwarder.
@@ -194,8 +210,18 @@ func (r *AppReplica) startEgressForwarder(ctx context.Context) error {
 // forwarder on it plus the default bridge.
 func (r *AppReplica) verifyEgressPlacement(ctx context.Context) error {
 	internal, err := r.docker(ctx, "network", "inspect", "--format", "{{.Internal}}", r.network)
-	if err != nil || strings.TrimSpace(internal) != "true" {
-		return errors.New("app replica: workload network is not internal")
+	if err != nil || strings.TrimSpace(internal) != strconv.FormatBool(!r.publicEgress()) {
+		return errors.New("app replica: workload network is not the declared kind")
+	}
+	if r.publicEgress() {
+		iface, _ := egressBridge(r.name)
+		name, err := r.docker(ctx, "network", "inspect", "--format", `{{index .Options "com.docker.network.bridge.name"}}`, r.network)
+		if err != nil || strings.TrimSpace(name) != iface {
+			return errors.New("app replica: workload bridge is not the firewalled interface")
+		}
+		if err := r.verifyEgressFirewall(ctx); err != nil {
+			return err
+		}
 	}
 	networks := func(container string) (map[string]json.RawMessage, error) {
 		out, err := r.docker(ctx, "inspect", "--type", "container", "--format", "{{json .NetworkSettings.Networks}}", container)
@@ -217,8 +243,14 @@ func (r *AppReplica) verifyEgressPlacement(ctx context.Context) error {
 	}
 	dns, err := r.docker(ctx, "inspect", "--type", "container", "--format", "{{json .HostConfig.Dns}}", r.container)
 	var servers []string
-	if err != nil || json.Unmarshal([]byte(dns), &servers) != nil || len(servers) != 1 || servers[0] != "127.0.0.1" {
-		return errors.New("app replica: workload DNS is not confined to its namespace")
+	want := r.egressDNSFlags()
+	if err != nil || json.Unmarshal([]byte(dns), &servers) != nil || len(servers) != len(want)/2 {
+		return errors.New("app replica: workload DNS differs from its egress policy")
+	}
+	for i, server := range servers {
+		if want[2*i+1] != server {
+			return errors.New("app replica: workload DNS differs from its egress policy")
+		}
 	}
 	fwd, err := networks(r.forwarder)
 	if err != nil {
@@ -258,10 +290,18 @@ func (r *AppReplica) removeEgress(ctx context.Context) error {
 		}
 		if strings.TrimSpace(out) != "" {
 			if _, err := r.docker(ctx, "network", "rm", r.network); err != nil {
-				return fmt.Errorf("app replica: remove internal network: %w", err)
+				// The firewall goes regardless: without its network it guards nothing, and a
+				// retry must not depend on this removal having succeeded.
+				_ = r.removeEgressFirewall(ctx)
+				return fmt.Errorf("app replica: remove workload network: %w", err)
 			}
 		}
 		r.network = ""
+	}
+	if r.publicEgress() && r.dockerManaged() && r.opts.IsolateEgress {
+		if err := r.removeEgressFirewall(ctx); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -285,6 +325,11 @@ func ReapEgressNetworks(ctx context.Context, docker, label, value string) error 
 			return errors.New("reap: ambiguous internal network listing")
 		}
 		if _, err := runDocker(ctx, docker, "network", "rm", name); err != nil {
+			return err
+		}
+		// A public-egress network has a host firewall chain named for its replica; remove it
+		// too. An internal network has none, and removing nothing is not an error.
+		if err := removeEgressFirewall(ctx, strings.TrimSuffix(name, "-net")); err != nil {
 			return err
 		}
 	}
