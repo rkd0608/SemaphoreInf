@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
@@ -111,27 +112,38 @@ func (b blobStore) keep(payload string, file appspec.ArtifactFile) error {
 }
 
 // materialize fills the staged payload: each file is reused from the organization's store
-// when present and intact, and otherwise downloaded, verified and stored.
+// when present and intact, and otherwise downloaded, verified and stored. Files are prepared
+// concurrently and their parts share a bounded number of download streams.
 func (b blobStore) materialize(ctx context.Context, client *http.Client, payload string, files []appspec.ArtifactFile, grants []ObjectGrant) (PrepareReport, error) {
-	var report PrepareReport
-	for i, file := range files {
+	var (
+		report PrepareReport
+		mu     sync.Mutex
+	)
+	streams := make(chan struct{}, weightDownloadStreams)
+	err := runBounded(ctx, len(files), weightDownloadFiles, func(ctx context.Context, i int) error {
+		file := files[i]
 		reused, err := b.reuse(ctx, payload, file)
 		if err != nil {
-			return report, fmt.Errorf("prepare artifact %s: %w", file.Path, err)
+			return fmt.Errorf("prepare artifact %s: %w", file.Path, err)
 		}
+		if !reused {
+			if err := downloadFile(ctx, client, payload, file, grants[i], streams); err != nil {
+				return fmt.Errorf("prepare artifact %s: %w", file.Path, err)
+			}
+			if err := b.keep(payload, file); err != nil {
+				return fmt.Errorf("prepare artifact %s: %w", file.Path, err)
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
 		if reused {
 			report.Reused++
 			report.ReusedBytes += file.Size
-			continue
+		} else {
+			report.Downloaded++
+			report.DownloadedBytes += file.Size
 		}
-		if err := downloadFile(ctx, client, payload, file, grants[i]); err != nil {
-			return report, fmt.Errorf("prepare artifact %s: %w", file.Path, err)
-		}
-		if err := b.keep(payload, file); err != nil {
-			return report, fmt.Errorf("prepare artifact %s: %w", file.Path, err)
-		}
-		report.Downloaded++
-		report.DownloadedBytes += file.Size
-	}
-	return report, nil
+		return nil
+	})
+	return report, err
 }

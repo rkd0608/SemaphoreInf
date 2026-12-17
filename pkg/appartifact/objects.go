@@ -2,7 +2,6 @@ package appartifact
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -296,6 +295,8 @@ func (s *LocalStore) PrepareFromObjectsReport(ctx context.Context, org string, s
 	transport := &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second, DisableCompression: true,
+		// Keep one warm connection per download stream instead of the default two.
+		MaxIdleConnsPerHost: weightDownloadStreams,
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{
@@ -342,31 +343,6 @@ func objectURL(raw string) (*url.URL, error) {
 		return nil, errors.New("artifact object URL requires HTTPS or numeric loopback")
 	}
 	return u, nil
-}
-
-func downloadFile(ctx context.Context, client *http.Client, payload string, file appspec.ArtifactFile, grant ObjectGrant) error {
-	return writePreparedFile(payload, file, func(out io.Writer) error {
-		hash := sha256.New()
-		output := progressWriter(ctx, io.MultiWriter(out, hash))
-		if len(grant.Parts) == 0 {
-			if err := downloadObject(ctx, client, grant, file.Size, output); err != nil {
-				return err
-			}
-		} else {
-			if len(grant.Parts) != objectPartCount(file.Size) {
-				return errors.New("invalid artifact download part count")
-			}
-			for i, part := range grant.Parts {
-				if err := downloadObject(ctx, client, part, objectPartSize(file.Size, i), output); err != nil {
-					return err
-				}
-			}
-		}
-		if fmt.Sprintf("sha256:%x", hash.Sum(nil)) != file.SHA256 {
-			return errArtifactMismatch
-		}
-		return nil
-	})
 }
 
 func downloadObject(ctx context.Context, client *http.Client, grant ObjectGrant, size int64, out io.Writer) error {
