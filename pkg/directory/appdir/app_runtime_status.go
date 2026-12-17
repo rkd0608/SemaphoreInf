@@ -2,6 +2,7 @@ package appdir
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,6 +29,8 @@ type AppRevisionRuntime struct {
 	Desired     bool   `json:"desired"`
 	Preparation string `json:"preparation"`
 	Readiness   string `json:"readiness"`
+	// PreparationFailure is the last automatic preparation failure, when preparation failed.
+	PreparationFailure string `json:"preparation_failure,omitempty"`
 }
 
 type AppReplicaRuntime struct {
@@ -67,12 +70,15 @@ SELECT v.revision_id, v.revision_id=s.active_revision_id, v.revision_id=s.desire
   CASE WHEN v.spec->>'artifacts' IS NULL THEN 'not_required'
        WHEN p.prepared_at IS NOT NULL THEN 'prepared'
        WHEN p.expires_at>statement_timestamp() THEN 'preparing'
+       WHEN p.attempts>=`+fmt.Sprint(MaxArtifactPreparationAttempts)+` THEN 'failed'
+       WHEN p.job_id IS NOT NULL AND p.failure_reason<>'' THEN 'retrying'
        WHEN p.job_id IS NOT NULL THEN 'expired'
        ELSE 'pending' END,
   CASE WHEN states.ready THEN 'ready'
        WHEN states.probe_pending THEN 'gateway_probe_pending'
        WHEN states.starting THEN 'starting'
-       ELSE 'waiting_for_replica' END
+       ELSE 'waiting_for_replica' END,
+  CASE WHEN p.prepared_at IS NULL THEN COALESCE(p.failure_reason,'') ELSE '' END
 FROM app_org_revision_state s
 JOIN app_org_revisions v ON v.org_id=s.org_id AND v.app=s.app AND v.revision_id IN (s.active_revision_id,s.desired_revision_id)
 LEFT JOIN app_org_artifact_preparation p ON p.org_id=v.org_id AND p.app=v.app

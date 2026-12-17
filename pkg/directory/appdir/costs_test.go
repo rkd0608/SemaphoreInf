@@ -90,7 +90,7 @@ func newCostFixture(t *testing.T, ctx context.Context) *costFixture {
 	t.Helper()
 	s := newOrgRolloutTestStore(t)
 	const migrations = "../../../infra/migrations/"
-	if err := s.Migrate(ctx, migrations+"0027_app_artifact_preparation.sql", migrations+"0028_app_worker_enrollment.sql",
+	if err := s.Migrate(ctx, migrations+"0027_app_artifact_preparation.sql", migrations+"0103_artifact_preparation_attempts.sql", migrations+"0028_app_worker_enrollment.sql",
 		migrations+"0031_allocation_intent.sql", migrations+"0032_allocation_children.sql",
 		migrations+"0035_replica_timeline.sql", migrations+"0036_allocation_timeline.sql",
 		migrations+"0065_cost_attribution.sql"); err != nil {

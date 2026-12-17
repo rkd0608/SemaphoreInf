@@ -111,7 +111,24 @@ func (s *Server) RunManagedBuildPreparations(ctx context.Context) {
 }
 
 func (s *Server) prepareManagedBuild(ctx context.Context, store artifactPreparationStore, w appdir.ManagedBuildPreparation) (reason string, retry bool) {
+	reason, retry = s.prepareRevisionWeights(ctx, store, w.Organization, w.App, w.Revision, w.Attempt, w.OperationID)
+	if reason == preparationBusy {
+		return "preparation_authority", true
+	}
+	return reason, retry
+}
+
+// preparationBusy means another preparer holds the revision's live job. It is not a failure.
+const preparationBusy = "preparation_busy"
+
+// prepareRevisionWeights downloads one revision's weights from the hosted store into private
+// scratch, checks every digest and records the prepared receipt. logKey names the work in logs.
+func (s *Server) prepareRevisionWeights(ctx context.Context, store artifactPreparationStore, org, app, revision string, attempt int, logKey string) (reason string, retry bool) {
+	w := struct{ Organization, App, Revision, OperationID string }{org, app, revision, logKey}
 	job, err := store.EnsureArtifactPreparation(ctx, w.Organization, w.App, w.Revision)
+	if errors.Is(err, appdir.ErrStateConflict) {
+		return preparationBusy, true
+	}
 	if err != nil {
 		return "preparation_authority", true
 	}
@@ -154,7 +171,7 @@ func (s *Server) prepareManagedBuild(ctx context.Context, store artifactPreparat
 	if err := store.MarkArtifactPreparationGrantsIssued(ctx, job.ID, job.Token); err != nil {
 		return "preparation_grants", true
 	}
-	scratch := filepath.Join(s.managedPreparationRoot, fmt.Sprintf("managed-weight-%s-%d", job.ID, w.Attempt))
+	scratch := filepath.Join(s.managedPreparationRoot, fmt.Sprintf("managed-weight-%s-%d", job.ID, attempt))
 	if err := os.Mkdir(scratch, 0o700); err != nil {
 		return "preparation_scratch", false
 	}

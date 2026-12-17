@@ -402,7 +402,15 @@ func deployIsLive(status deployedStatus) bool {
 }
 
 func deployBlock(status deployedStatus) string {
-	if status.Runtime == nil || status.Runtime.PlacementBlocked == nil {
+	if status.Runtime == nil {
+		return ""
+	}
+	for _, revision := range status.Runtime.Revisions {
+		if revision.RevisionID == status.DesiredRevision && revision.Preparation == "failed" {
+			return "its weights could not be prepared (" + preparationFailureText(revision.PreparationFailure) + ")"
+		}
+	}
+	if status.Runtime.PlacementBlocked == nil {
 		return ""
 	}
 	if block := status.Runtime.PlacementBlocked; block.Revision == "" || block.Revision == status.DesiredRevision {
@@ -420,6 +428,19 @@ func deployProgress(status deployedStatus) []string {
 		return nil
 	}
 	var lines []string
+	for _, revision := range status.Runtime.Revisions {
+		if revision.RevisionID != status.DesiredRevision {
+			continue
+		}
+		switch revision.Preparation {
+		case "pending", "expired":
+			lines = append(lines, "preparing weights: queued")
+		case "preparing":
+			lines = append(lines, "preparing weights")
+		case "retrying":
+			lines = append(lines, "preparing weights: retrying after "+preparationFailureText(revision.PreparationFailure))
+		}
+	}
 	for _, replica := range status.Runtime.Replicas {
 		if replica.RevisionID != status.DesiredRevision {
 			continue
@@ -791,4 +812,21 @@ func publishWithCredential(ctx context.Context, tagText string, credential appre
 		return "", nil, err
 	}
 	return ref.Name(), raw, nil
+}
+
+// preparationFailureText names a weight preparation failure for the customer.
+func preparationFailureText(reason string) string {
+	switch reason {
+	case "preparation_input":
+		return "the weights are larger than the platform prepares, or the spec is not eligible"
+	case "preparation_digest":
+		return "a weight file did not match its checksum"
+	case "preparation_space":
+		return "not enough preparation disk space"
+	case "preparation_download", "preparation_grants":
+		return "the weights could not be read from storage"
+	case "":
+		return "unknown reason"
+	}
+	return strings.TrimPrefix(reason, "preparation_")
 }

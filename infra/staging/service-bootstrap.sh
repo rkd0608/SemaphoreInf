@@ -231,6 +231,10 @@ if role == "api":
         "SEMA_ARTIFACT_S3_CREDENTIALS": "instance-role",
         "SEMA_WORKER_EC2_CREDENTIALS": "instance-role",
         "SEMA_SSM_CREDENTIALS": "instance-role",
+        # The API prepares imported and uploaded weights itself (no operator step), one revision
+        # at a time, in a private systemd state directory on the 80 GB root volume.
+        "SEMA_ARTIFACT_PREPARATION_ROOT": "/var/lib/sema-artifact-preparation",
+        "SEMA_ARTIFACT_PREPARATION_MAX_BYTES": str(48 << 30),
     })
     credentials = {"SEMA_WORKER_INGRESS_CA_CERT": "ca.pem", "SEMA_WORKER_INGRESS_CA_KEY": "ca-key.pem"}
 elif role == "gateway":
@@ -320,6 +324,8 @@ for name, filename in credentials.items():
 unit.extend((f"ExecStart=/opt/semaphore/sema-app {command}{clickhouse}"
               " --metrics-listen 127.0.0.1:9100",
              "Restart=on-failure"))
+if role == "api":
+    unit.extend(("StateDirectory=sema-artifact-preparation", "StateDirectoryMode=0700"))
 if role == "gateway":
     # Readiness wait 10 s + drain 30 s + closing sessions and leaving the directory.
     unit.append("TimeoutStopSec=75")

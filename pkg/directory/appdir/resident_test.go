@@ -211,7 +211,7 @@ func TestPgResidentWebSocketDetachAndSettlement(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			s := newOrgRolloutTestStore(t)
-			if err := s.Migrate(ctx, "../../../infra/migrations/0027_app_artifact_preparation.sql"); err != nil {
+			if err := s.Migrate(ctx, "../../../infra/migrations/0027_app_artifact_preparation.sql", "../../../infra/migrations/0103_artifact_preparation_attempts.sql"); err != nil {
 				t.Fatal(err)
 			}
 			owner, _, err := s.IssueLocalIdentity(ctx, "resident-owner", "resident-owner@example.test")

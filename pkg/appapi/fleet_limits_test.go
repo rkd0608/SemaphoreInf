@@ -14,7 +14,7 @@ func TestPgOperatorSetsAndReadsOrgFleetLimits(t *testing.T) {
 		migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql",
 		migrations+"0011_app_deployment_revisions.sql", migrations+"0074_org_app_delete.sql", migrations+"0075_service_key_creator.sql", migrations+"0076_org_registry_limit.sql", migrations+"0077_app_incarnations.sql", migrations+"0012_local_rollout_workers.sql",
 		migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql", migrations+"0017_app_session_grants.sql",
-		migrations+"0024_app_revision_image_identity.sql", migrations+"0027_app_artifact_preparation.sql"); err != nil {
+		migrations+"0024_app_revision_image_identity.sql", migrations+"0027_app_artifact_preparation.sql", migrations+"0103_artifact_preparation_attempts.sql"); err != nil {
 		t.Fatal(err)
 	}
 	s, err := New(store, admin, nil, nil)
