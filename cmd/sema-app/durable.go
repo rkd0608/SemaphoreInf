@@ -1133,6 +1133,8 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	// (ADR-093); the proxy finds both by interface.
 	var _ gateway.AppRerouteAuthority = authority
 	var _ gateway.AppReplicaHealth = authority
+	// Streaming requests are metered from their dispatch to the replica (Plan 39 B1).
+	var _ gateway.AppDispatchAuthority = authority
 	proxyConfig := gateway.AppProxyConfig{
 		AdmissionTimeout: bounds.admission,
 		Authority:        authority, Authenticator: authority, CleanupTimeout: cleanupTimeout,

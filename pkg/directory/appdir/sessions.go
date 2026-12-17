@@ -142,7 +142,7 @@ func (s *Store) admitTx(ctx context.Context, fn func(pgx.Tx) error) error {
 
 // Connected starts the usage clock once both client and upstream handshakes succeeded.
 func (s *Store) Connected(ctx context.Context, m Member, sessionID string) error {
-	return s.connected(ctx, m, sessionID, false, 0)
+	return s.connected(ctx, m, sessionID, false, 0, 0)
 }
 
 // beginUpstream records possible contact before the gateway sends anything to the replica.
@@ -163,14 +163,20 @@ WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND COALESCE(attachme
 	})
 }
 
-func (s *Store) connected(ctx context.Context, m Member, sessionID string, granted bool, maxDuration time.Duration) error {
+// connected starts the usage clock. backdate moves the start earlier by that much, measured on
+// the gateway's own clock so no clock skew enters the bill (a streaming request is metered from
+// its dispatch to the replica, Plan 39 B1); the start never precedes admission.
+func (s *Store) connected(ctx context.Context, m Member, sessionID string, granted bool, maxDuration, backdate time.Duration) error {
+	if backdate < 0 {
+		backdate = 0
+	}
 	query := `
-UPDATE app_sessions SET state='connected', started_at=now(), upstream_touched=true,
+UPDATE app_sessions SET state='connected', started_at=GREATEST(admitted_at, now()-make_interval(secs => $5)), upstream_touched=true,
   resident_expires_at=CASE WHEN attachment_epoch IS NOT NULL THEN now()+make_interval(secs => $4) END
 WHERE session_id=$1 AND gateway_id=$2 AND gateway_epoch=$3 AND state='admitted' AND end_requested_at IS NULL`
-	args := []any{sessionID, m.ID, m.Epoch, maxDuration.Seconds()}
+	args := []any{sessionID, m.ID, m.Epoch, maxDuration.Seconds(), backdate.Seconds()}
 	if granted {
-		query += " AND " + handshakeStart + "+make_interval(secs => $5)>clock_timestamp()"
+		query += " AND " + handshakeStart + "+make_interval(secs => $6)>clock_timestamp()"
 		args = append(args, grantHandshakeTimeout.Seconds())
 	}
 	return s.inTx(ctx, m, func(tx pgx.Tx) error {

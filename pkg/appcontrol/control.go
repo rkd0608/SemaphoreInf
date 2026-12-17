@@ -99,6 +99,7 @@ type slot struct {
 type session struct {
 	lease     Lease
 	slot      int
+	admitted  time.Time
 	started   time.Time
 	ended     *Usage
 	releasing bool
@@ -228,7 +229,7 @@ func (c *Controller) Acquire(ctx context.Context, tenant, app string) (Lease, er
 				queued = false
 				c.notify()
 			}
-			c.sessions[lease.SessionID] = &session{lease: lease, slot: i}
+			c.sessions[lease.SessionID] = &session{lease: lease, slot: i, admitted: time.Now()}
 			c.mu.Unlock()
 			return lease, nil
 		}
@@ -252,7 +253,13 @@ func (c *Controller) Acquire(ctx context.Context, tenant, app string) (Lease, er
 }
 
 // Connected starts the usage clock only after both WebSocket handshakes succeed.
-func (c *Controller) Connected(_ context.Context, lease Lease) error {
+func (c *Controller) Connected(ctx context.Context, lease Lease) error {
+	return c.ConnectedSince(ctx, lease, time.Now())
+}
+
+// ConnectedSince commits the usage clock now but starts it at since (for a streaming HTTP
+// request, its dispatch to the replica), bounded to the session's admission and the present.
+func (c *Controller) ConnectedSince(_ context.Context, lease Lease, since time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s, ok := c.sessions[lease.SessionID]
@@ -260,9 +267,20 @@ func (c *Controller) Connected(_ context.Context, lease Lease) error {
 		return errors.New("app authority: stale session")
 	}
 	if s.started.IsZero() {
-		s.started = time.Now()
+		s.started = clampStart(since, s.admitted, time.Now())
 	}
 	return nil
+}
+
+// clampStart keeps a usage start inside [admitted, now].
+func clampStart(since, admitted, now time.Time) time.Time {
+	if since.After(now) {
+		return now
+	}
+	if since.Before(admitted) {
+		return admitted
+	}
+	return since
 }
 
 // Release closes an admission exactly once. Incomplete setup after possible upstream contact

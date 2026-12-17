@@ -33,6 +33,13 @@ type AppAuthority interface {
 	Release(context.Context, appcontrol.Lease, string, bool) error
 }
 
+// AppDispatchAuthority is optional: it starts the usage clock at an earlier moment on this
+// gateway's clock (the request's dispatch to the replica), committed only now. The authority
+// bounds it to the session's admission and to the present.
+type AppDispatchAuthority interface {
+	ConnectedSince(context.Context, appcontrol.Lease, time.Time) error
+}
+
 // AppUpstreamAuthority persists possible upstream contact before the proxy starts a dial.
 type AppUpstreamAuthority interface {
 	BeginUpstream(context.Context, appcontrol.Lease, time.Duration) error

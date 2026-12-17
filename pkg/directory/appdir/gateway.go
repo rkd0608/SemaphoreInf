@@ -462,6 +462,17 @@ func (g *Gateway) BeginUpstream(ctx context.Context, lease appcontrol.Lease, dia
 
 // Connected starts the usage clock.
 func (g *Gateway) Connected(ctx context.Context, lease appcontrol.Lease) error {
+	return g.connectedAfter(ctx, lease, 0)
+}
+
+// ConnectedSince commits the usage clock now, started at since on this gateway's clock (a
+// streaming request's dispatch to the replica). The directory converts it to an offset from its
+// own clock and never starts before admission.
+func (g *Gateway) ConnectedSince(ctx context.Context, lease appcontrol.Lease, since time.Time) error {
+	return g.connectedAfter(ctx, lease, time.Since(since))
+}
+
+func (g *Gateway) connectedAfter(ctx context.Context, lease appcontrol.Lease, backdate time.Duration) error {
 	s, ok := g.session(lease.SessionID)
 	if !ok || s.attachmentEpoch != lease.AttachmentEpoch {
 		return ErrFenced
@@ -469,7 +480,7 @@ func (g *Gateway) Connected(ctx context.Context, lease appcontrol.Lease) error {
 	if lease.AttachmentEpoch > 1 {
 		return g.cfg.Store.confirmReattach(ctx, s.member, lease)
 	}
-	return g.cfg.Store.connected(ctx, s.member, lease.SessionID, s.granted, lease.MaxDuration)
+	return g.cfg.Store.connected(ctx, s.member, lease.SessionID, s.granted, lease.MaxDuration, backdate)
 }
 
 // Release ends the session exactly once in the directory.

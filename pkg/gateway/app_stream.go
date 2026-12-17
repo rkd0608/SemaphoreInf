@@ -21,8 +21,11 @@ import (
 // slots, generations and limits as a WebSocket session. The request's method, path, query and
 // body and the response's status, headers and bytes pass through opaquely — no SSE, JSON,
 // token or model parsing — after the platform's own credentials and hop-by-hop headers are
-// stripped. Usage runs from the first response byte to stream end; a client that disconnects
-// ends the session and frees the slot exactly once.
+// stripped. Usage runs from the moment the request is sent to the replica to stream end, and is
+// committed only once the app answered with a first byte (or an empty completed answer), so a
+// failed dial stays free. A client that disconnects ends the session and frees the slot exactly
+// once. Until 2026-12-17 the clock started at the first response byte, which billed only the
+// body transfer of a non-streaming answer (Plan 39 B1, about 60x under).
 
 // streamMethods are the client methods proxied to the app; platform control verbs are not.
 var streamMethods = []string{
@@ -218,6 +221,8 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 		}()
 	}
 	response, elapsed, failure := p.sendUpstream(admit, upstream, w, r, route, lease, &touched, setup)
+	// elapsed is measured from the moment the request left for the replica.
+	dispatched := time.Now().Add(-elapsed)
 	if !stopSetup() {
 		upstreamDone()
 		if failure == nil {
@@ -261,7 +266,7 @@ func (p *AppProxy) serveStream(ctx context.Context, w http.ResponseWriter, r *ht
 	p.streamCORS(w, r)
 	p.addServerTiming(header, setup)
 	w.WriteHeader(response.StatusCode)
-	reason = p.streamBody(ctx, w, response.Body, lease, timeline, upstreamDone)
+	reason = p.streamBody(ctx, w, response.Body, lease, dispatched, timeline, upstreamDone)
 	p.cfg.Metrics.sessionEnded(reason, timeline)
 }
 
@@ -369,13 +374,19 @@ type streamRead struct {
 	err  error
 }
 
-// connectedAtFirstByte starts the usage clock once a byte reached the client (CORE-03f:
-// usage from first byte to stream end). Off the relay path, it also records first-output
-// timing (ADR-107) without parsing anything.
-func (p *AppProxy) connectedAtFirstByte(lease appcontrol.Lease, timeline *relayTimeline) bool {
+// connectedAtFirstByte commits the usage clock once a byte reached the client, starting it at
+// dispatched, when the request was sent to the replica: a non-streaming app does all its work
+// before its first byte, and that work holds the replica (Plan 39 B1). An authority without
+// AppDispatchAuthority falls back to starting the clock now. Off the relay path, it also records
+// first-output timing (ADR-107) without parsing anything.
+func (p *AppProxy) connectedAtFirstByte(lease appcontrol.Lease, dispatched time.Time, timeline *relayTimeline) bool {
 	ctx, done := context.WithTimeout(context.Background(), p.cfg.CleanupTimeout)
 	defer done()
-	if err := p.cfg.Authority.Connected(ctx, lease); err != nil {
+	connect := func() error { return p.cfg.Authority.Connected(ctx, lease) }
+	if since, ok := p.cfg.Authority.(AppDispatchAuthority); ok {
+		connect = func() error { return since.ConnectedSince(ctx, lease, dispatched) }
+	}
+	if err := connect(); err != nil {
 		p.cfg.Metrics.setupFailed(setupStageConnectedCommit)
 		return false
 	}
@@ -414,7 +425,7 @@ func readAppStream(ctx context.Context, body io.Reader) (<-chan streamRead, <-ch
 	return reads, finished
 }
 
-func (p *AppProxy) streamBody(ctx context.Context, w http.ResponseWriter, body io.ReadCloser, lease appcontrol.Lease, timeline *relayTimeline, cancelUpstream context.CancelFunc) string {
+func (p *AppProxy) streamBody(ctx context.Context, w http.ResponseWriter, body io.ReadCloser, lease appcontrol.Lease, dispatched time.Time, timeline *relayTimeline, cancelUpstream context.CancelFunc) string {
 	reading, stopReads := context.WithCancel(ctx)
 	reads, finished := readAppStream(reading, body)
 	defer func() {
@@ -500,7 +511,7 @@ func (p *AppProxy) streamBody(ctx context.Context, w http.ResponseWriter, body i
 				return writeEnd(err, deadline)
 			}
 			if firstByte {
-				if !p.connectedAtFirstByte(lease, timeline) {
+				if !p.connectedAtFirstByte(lease, dispatched, timeline) {
 					return "handshake_failed"
 				}
 				firstByte = false
@@ -520,7 +531,7 @@ func (p *AppProxy) streamBody(ctx context.Context, w http.ResponseWriter, body i
 		case errors.Is(r.err, io.EOF):
 			if firstByte {
 				// An empty completed answer is a real answer: settle it with zero stream time.
-				if !p.connectedAtFirstByte(lease, timeline) {
+				if !p.connectedAtFirstByte(lease, dispatched, timeline) {
 					return "handshake_failed"
 				}
 				firstByte = false
