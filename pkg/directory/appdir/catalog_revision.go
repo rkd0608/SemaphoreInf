@@ -1,0 +1,460 @@
+package appdir
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/semaphoreinf/platform/pkg/modelapi"
+)
+
+// CatalogModelInput is a model's operator-owned display fields (ADR-152 §4.2, §8).
+type CatalogModelInput struct {
+	DisplayName       string `json:"display_name"`
+	Tagline           string `json:"tagline"`
+	Provider          string `json:"provider"`
+	Category          string `json:"category"`
+	Status            string `json:"status"`
+	PlaygroundAllowed bool   `json:"playground_allowed"`
+	PlaygroundReason  string `json:"playground_reason"`
+	WarmPilot         bool   `json:"warm_pilot"`
+}
+
+// CatalogEvidence points at a sema-bench report.json and carries what was derived from it.
+type CatalogEvidence struct {
+	Path   string          `json:"path"`
+	SHA256 string          `json:"sha256"`
+	Data   json.RawMessage `json:"data,omitempty"`
+}
+
+// CatalogRevisionInput registers or replaces a candidate revision (ADR-152 §4.3).
+type CatalogRevisionInput struct {
+	Revision           string          `json:"revision"` // YYYY-MM-DD; default today (UTC)
+	ReleaseID          string          `json:"release_id"`
+	WeightsDigest      string          `json:"weights_digest"`
+	EngineName         string          `json:"engine_name"`
+	EngineVersion      string          `json:"engine_version"`
+	EngineImageDigest  string          `json:"engine_image_digest"`
+	ProtocolVersion    string          `json:"protocol_version"`
+	App                string          `json:"app"`
+	ServingTier        string          `json:"serving_tier"`
+	Capabilities       json.RawMessage `json:"capabilities"`
+	Conformance        CatalogEvidence `json:"conformance"`
+	ConformancePassed  bool            `json:"conformance_passed"`
+	Benchmark          CatalogEvidence `json:"benchmark"`
+	GPUType            string          `json:"gpu_type"`
+	GPUsPerReplica     *int            `json:"gpus_per_replica"`
+	SessionsPerReplica *int            `json:"sessions_per_replica"`
+}
+
+// CatalogRevision is one revision as the operator sees it.
+type CatalogRevision struct {
+	Model        string     `json:"model"`
+	Revision     string     `json:"revision"`
+	ReleaseID    string     `json:"release_id"`
+	App          string     `json:"app"`
+	ServingTier  string     `json:"serving_tier"`
+	LicenceClass string     `json:"licence_class"`
+	State        string     `json:"state"`
+	PublishedAt  *time.Time `json:"published_at,omitempty"`
+	RetiresAt    *time.Time `json:"retires_at,omitempty"`
+	Replacement  string     `json:"replacement,omitempty"`
+}
+
+func validCatalogModel(model string) error {
+	if !modelapi.ValidModelID(model) {
+		return catalogInvalid("model id %q must be owner/name", model)
+	}
+	return nil
+}
+
+func parseRevisionID(rev string) error {
+	if !modelapi.ValidRevisionID(rev) {
+		return catalogInvalid("revision %q must be a YYYY-MM-DD date", rev)
+	}
+	return nil
+}
+
+// PutCatalogModel creates or updates a catalog model's display fields and playground flag.
+// A model goes live only once its alias points at a serving revision.
+func (s *Store) PutCatalogModel(ctx context.Context, actor, model string, in CatalogModelInput) error {
+	if err := validCatalogModel(model); err != nil {
+		return err
+	}
+	if in.Status == "" {
+		in.Status = "coming_soon"
+	}
+	if in.PlaygroundAllowed && strings.TrimSpace(in.PlaygroundReason) == "" {
+		return catalogInvalid("playground_allowed needs a playground_reason")
+	}
+	return s.catalogTx(ctx, func(tx pgx.Tx) error {
+		var alias *time.Time
+		err := tx.QueryRow(ctx, `SELECT alias_revision FROM catalog_models WHERE model_id=$1 FOR UPDATE`, model).Scan(&alias)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("put model: %w", err)
+		}
+		if in.Status == "live" && alias == nil {
+			return catalogConflict("a model is live only once its alias points at a serving revision")
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO catalog_models (model_id, display_name, tagline, provider, category, status, playground_allowed,
+  playground_reason, warm_pilot)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+ON CONFLICT (model_id) DO UPDATE SET display_name=EXCLUDED.display_name, tagline=EXCLUDED.tagline,
+  provider=EXCLUDED.provider, category=EXCLUDED.category, status=EXCLUDED.status,
+  playground_allowed=EXCLUDED.playground_allowed, playground_reason=EXCLUDED.playground_reason,
+  warm_pilot=EXCLUDED.warm_pilot, updated_at=clock_timestamp()`,
+			model, in.DisplayName, in.Tagline, in.Provider, in.Category, in.Status, in.PlaygroundAllowed,
+			strings.TrimSpace(in.PlaygroundReason), in.WarmPilot); err != nil {
+			return fmt.Errorf("put model: %w", err)
+		}
+		return auditCatalog(ctx, tx, actor, "catalog.model.put", model, in)
+	})
+}
+
+// AddCatalogRevision registers a candidate revision, or replaces one still a candidate. Its
+// weights and licence class come from the release; its app must be the catalog org's.
+func (s *Store) AddCatalogRevision(ctx context.Context, actor, model string, in CatalogRevisionInput) (CatalogRevision, error) {
+	if err := validCatalogModel(model); err != nil {
+		return CatalogRevision{}, err
+	}
+	if in.Revision == "" {
+		in.Revision = time.Now().UTC().Format(modelapi.RevisionLayout)
+	}
+	if err := parseRevisionID(in.Revision); err != nil {
+		return CatalogRevision{}, err
+	}
+	if len(in.Capabilities) == 0 {
+		return CatalogRevision{}, catalogInvalid("capabilities are required")
+	}
+	if in.Conformance.Data == nil {
+		in.Conformance.Data = json.RawMessage(`[]`)
+	}
+	if in.Benchmark.Data == nil {
+		in.Benchmark.Data = json.RawMessage(`{}`)
+	}
+	var out CatalogRevision
+	err := s.catalogTx(ctx, func(tx pgx.Tx) error {
+		owner, err := catalogOwnerOrg(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var appOwner string
+		err = tx.QueryRow(ctx, `SELECT tenant_id FROM app_registry WHERE app=$1`, in.App).Scan(&appOwner)
+		if err == nil && appOwner != owner {
+			return catalogConflict("app %s belongs to another org", in.App)
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("add revision: %w", err)
+		}
+		var repo, commit, class, releaseState string
+		err = tx.QueryRow(ctx, `SELECT repo, revision, licence_class, state FROM catalog_releases WHERE release_id=$1`,
+			in.ReleaseID).Scan(&repo, &commit, &class, &releaseState)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: release %s", ErrNotFound, in.ReleaseID)
+		}
+		if err != nil {
+			return fmt.Errorf("add revision: %w", err)
+		}
+		if releaseState == "rejected" {
+			return catalogConflict("release %s was rejected", in.ReleaseID)
+		}
+		tag, err := tx.Exec(ctx, `
+INSERT INTO catalog_revisions (model_id, revision_id, release_id, weights_repo, weights_commit, weights_digest,
+  engine_name, engine_version, engine_image_digest, protocol_version, app, serving_tier, licence_class, capabilities,
+  conformance_path, conformance_sha256, conformance, conformance_passed, benchmark_path, benchmark_sha256, benchmark,
+  gpu_type, gpus_per_replica, sessions_per_replica, created_by)
+VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+ON CONFLICT (model_id, revision_id) DO UPDATE SET release_id=EXCLUDED.release_id, weights_repo=EXCLUDED.weights_repo,
+  weights_commit=EXCLUDED.weights_commit, weights_digest=EXCLUDED.weights_digest, engine_name=EXCLUDED.engine_name,
+  engine_version=EXCLUDED.engine_version, engine_image_digest=EXCLUDED.engine_image_digest,
+  protocol_version=EXCLUDED.protocol_version, app=EXCLUDED.app, serving_tier=EXCLUDED.serving_tier,
+  licence_class=EXCLUDED.licence_class, capabilities=EXCLUDED.capabilities,
+  conformance_path=EXCLUDED.conformance_path, conformance_sha256=EXCLUDED.conformance_sha256,
+  conformance=EXCLUDED.conformance, conformance_passed=EXCLUDED.conformance_passed,
+  benchmark_path=EXCLUDED.benchmark_path, benchmark_sha256=EXCLUDED.benchmark_sha256, benchmark=EXCLUDED.benchmark,
+  gpu_type=EXCLUDED.gpu_type, gpus_per_replica=EXCLUDED.gpus_per_replica,
+  sessions_per_replica=EXCLUDED.sessions_per_replica
+WHERE catalog_revisions.state = 'candidate'`,
+			model, in.Revision, in.ReleaseID, repo, commit, in.WeightsDigest, in.EngineName, in.EngineVersion,
+			in.EngineImageDigest, in.ProtocolVersion, in.App, in.ServingTier, class, in.Capabilities,
+			in.Conformance.Path, in.Conformance.SHA256, in.Conformance.Data, in.ConformancePassed,
+			in.Benchmark.Path, in.Benchmark.SHA256, in.Benchmark.Data, in.GPUType, in.GPUsPerReplica,
+			in.SessionsPerReplica, actor)
+		if err != nil {
+			return fmt.Errorf("add revision: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return catalogConflict("revision %s@%s is no longer a candidate; a change is a new revision", model, in.Revision)
+		}
+		if out, err = readCatalogRevision(ctx, tx, model, in.Revision); err != nil {
+			return err
+		}
+		return auditCatalog(ctx, tx, actor, "catalog.revision.add", model+"@"+in.Revision, map[string]any{
+			"release_id": in.ReleaseID, "app": in.App, "engine": in.EngineName + " " + in.EngineVersion,
+			"engine_image_digest": in.EngineImageDigest, "serving_tier": in.ServingTier})
+	})
+	return out, err
+}
+
+func readCatalogRevision(ctx context.Context, q costQuerier, model, rev string) (CatalogRevision, error) {
+	var r CatalogRevision
+	var replacement *string
+	err := q.QueryRow(ctx, `
+SELECT model_id, to_char(revision_id,'YYYY-MM-DD'), release_id, app, serving_tier, licence_class, state,
+       published_at, retires_at, to_char(replacement,'YYYY-MM-DD')
+FROM catalog_revisions WHERE model_id=$1 AND revision_id=$2::date`, model, rev).Scan(
+		&r.Model, &r.Revision, &r.ReleaseID, &r.App, &r.ServingTier, &r.LicenceClass, &r.State,
+		&r.PublishedAt, &r.RetiresAt, &replacement)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	if err != nil {
+		return r, fmt.Errorf("read revision: %w", err)
+	}
+	if replacement != nil {
+		r.Replacement = *replacement
+	}
+	return r, nil
+}
+
+// PublishCatalogRevision moves a candidate to serving. It needs a passing conformance report,
+// an app of the catalog org, and a price unless the model is playground and benchmarks only.
+func (s *Store) PublishCatalogRevision(ctx context.Context, actor, model, rev string) (CatalogRevision, error) {
+	if err := parseRevisionID(rev); err != nil {
+		return CatalogRevision{}, err
+	}
+	var out CatalogRevision
+	err := s.catalogTx(ctx, func(tx pgx.Tx) error {
+		owner, err := catalogOwnerOrg(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var state, class, app, tier, conformanceSHA, releaseID string
+		var passed, playgroundOnly, priced, appOwned bool
+		err = tx.QueryRow(ctx, `
+SELECT r.state, r.licence_class, r.app, r.serving_tier, r.conformance_sha256, r.conformance_passed, r.release_id,
+       m.playground_only,
+       EXISTS (SELECT 1 FROM catalog_prices p WHERE p.model_id=r.model_id AND p.revision_id=r.revision_id),
+       EXISTS (SELECT 1 FROM app_registry a WHERE a.app=r.app AND a.tenant_id=$3 AND a.state='active')
+FROM catalog_revisions r JOIN catalog_models m USING (model_id)
+WHERE r.model_id=$1 AND r.revision_id=$2::date FOR UPDATE OF r, m`, model, rev, owner).Scan(
+			&state, &class, &app, &tier, &conformanceSHA, &passed, &releaseID, &playgroundOnly, &priced, &appOwned)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("publish revision: %w", err)
+		}
+		switch {
+		case state != "candidate":
+			return catalogConflict("revision %s@%s is %s, not a candidate", model, rev, state)
+		case !passed || conformanceSHA == "":
+			return catalogConflict("publishing needs a passing conformance report")
+		case !appOwned:
+			return catalogConflict("app %s must be deployed in the catalog org first", app)
+		case !priced && class == modelapi.LicenceCommercial && !playgroundOnly:
+			return catalogConflict("publishing an API model needs a price; add one or keep it playground-only")
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE catalog_revisions SET state='serving', published_at=clock_timestamp() WHERE model_id=$1 AND revision_id=$2::date`,
+			model, rev); err != nil {
+			return fmt.Errorf("publish revision: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE catalog_releases SET state='published', updated_at=clock_timestamp() WHERE release_id=$1 AND state <> 'published'`,
+			releaseID); err != nil {
+			return fmt.Errorf("publish revision: %w", err)
+		}
+		if tier == modelapi.TierPreview {
+			// The 30-day cost review starts with the model's first serving preview.
+			if _, err := tx.Exec(ctx, `
+UPDATE catalog_models SET cost_review_due=clock_timestamp() + interval '30 days'
+WHERE model_id=$1 AND cost_review_due IS NULL`, model); err != nil {
+				return fmt.Errorf("publish revision: %w", err)
+			}
+		}
+		if err := refreshCatalogModel(ctx, tx, model); err != nil {
+			return err
+		}
+		if out, err = readCatalogRevision(ctx, tx, model, rev); err != nil {
+			return err
+		}
+		return auditCatalog(ctx, tx, actor, "catalog.revision.publish", model+"@"+rev, map[string]any{"app": app})
+	})
+	return out, err
+}
+
+// MoveCatalogAlias points the bare owner/name at a serving revision with green conformance and
+// records the move in catalog_alias_history.
+func (s *Store) MoveCatalogAlias(ctx context.Context, actor, model, rev, reason string) error {
+	if err := parseRevisionID(rev); err != nil {
+		return err
+	}
+	if strings.TrimSpace(reason) == "" {
+		return catalogInvalid("an alias move needs a reason")
+	}
+	return s.catalogTx(ctx, func(tx pgx.Tx) error {
+		var from *string
+		if err := tx.QueryRow(ctx, `SELECT to_char(alias_revision,'YYYY-MM-DD') FROM catalog_models WHERE model_id=$1 FOR UPDATE`,
+			model).Scan(&from); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return fmt.Errorf("move alias: %w", err)
+		}
+		r, err := readCatalogRevision(ctx, tx, model, rev)
+		if err != nil {
+			return err
+		}
+		if r.State != "serving" {
+			return catalogConflict("the alias may only point at a serving revision; %s is %s", rev, r.State)
+		}
+		if from != nil && *from == rev {
+			return catalogConflict("the alias already points at %s", rev)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE catalog_models SET alias_revision=$2::date WHERE model_id=$1`, model, rev); err != nil {
+			return fmt.Errorf("move alias: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO catalog_alias_history (model_id, from_revision, to_revision, moved_by, reason)
+VALUES ($1,$2::date,$3::date,$4,$5)`, model, from, rev, actor, strings.TrimSpace(reason)); err != nil {
+			return fmt.Errorf("move alias: %w", err)
+		}
+		if err := refreshCatalogModel(ctx, tx, model); err != nil {
+			return err
+		}
+		return auditCatalog(ctx, tx, actor, "catalog.alias.move", model, map[string]any{"from": from, "to": rev, "reason": reason})
+	})
+}
+
+// DeprecateCatalogRevision announces a serving revision's retirement at least 90 days ahead,
+// optionally naming a serving replacement. The alias's own revision cannot be deprecated.
+func (s *Store) DeprecateCatalogRevision(ctx context.Context, actor, model, rev string, retiresAt time.Time, replacement string) error {
+	if err := parseRevisionID(rev); err != nil {
+		return err
+	}
+	if replacement != "" {
+		if err := parseRevisionID(replacement); err != nil {
+			return err
+		}
+	}
+	return s.catalogTx(ctx, func(tx pgx.Tx) error {
+		now, err := catalogNow(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if retiresAt.Before(now.Add(CatalogRetireNotice)) {
+			return catalogInvalid("retires_at must be at least 90 days ahead")
+		}
+		var state string
+		var isAlias bool
+		err = tx.QueryRow(ctx, `
+SELECT r.state, m.alias_revision IS NOT DISTINCT FROM r.revision_id
+FROM catalog_revisions r JOIN catalog_models m USING (model_id)
+WHERE r.model_id=$1 AND r.revision_id=$2::date FOR UPDATE OF r`, model, rev).Scan(&state, &isAlias)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("deprecate revision: %w", err)
+		}
+		if state != "serving" {
+			return catalogConflict("only a serving revision can be deprecated; %s is %s", rev, state)
+		}
+		if isAlias {
+			return catalogConflict("move the alias off %s before deprecating it", rev)
+		}
+		if replacement != "" {
+			repl, err := readCatalogRevision(ctx, tx, model, replacement)
+			if err != nil {
+				return err
+			}
+			if repl.State != "serving" || replacement == rev {
+				return catalogConflict("the replacement must be another serving revision")
+			}
+		}
+		var repl *string
+		if replacement != "" {
+			repl = &replacement
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE catalog_revisions SET state='deprecated', deprecated_at=clock_timestamp(), retires_at=$3, replacement=$4::date
+WHERE model_id=$1 AND revision_id=$2::date`, model, rev, retiresAt, repl); err != nil {
+			return fmt.Errorf("deprecate revision: %w", err)
+		}
+		return auditCatalog(ctx, tx, actor, "catalog.revision.deprecate", model+"@"+rev,
+			map[string]any{"retires_at": retiresAt, "replacement": replacement})
+	})
+}
+
+// WithdrawCatalogModel announces a preview model's withdrawal at least 30 days ahead.
+func (s *Store) WithdrawCatalogModel(ctx context.Context, actor, model string, at time.Time, reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		return catalogInvalid("a withdrawal needs a reason")
+	}
+	return s.catalogTx(ctx, func(tx pgx.Tx) error {
+		now, err := catalogNow(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if at.Before(now.Add(CatalogWithdrawNotice)) {
+			return catalogInvalid("withdraws_at must be at least 30 days ahead")
+		}
+		var tier *string
+		var legacy bool
+		err = tx.QueryRow(ctx, `SELECT serving_tier, legacy IS NOT NULL FROM catalog_models WHERE model_id=$1 FOR UPDATE`,
+			model).Scan(&tier, &legacy)
+		if errors.Is(err, pgx.ErrNoRows) || legacy {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("withdraw model: %w", err)
+		}
+		if tier == nil || *tier != modelapi.TierPreview {
+			return catalogConflict("only a preview can be withdrawn this way; deprecate a tuned model's revisions")
+		}
+		if _, err := tx.Exec(ctx, `UPDATE catalog_models SET withdraws_at=$2, updated_at=clock_timestamp() WHERE model_id=$1`,
+			model, at); err != nil {
+			return fmt.Errorf("withdraw model: %w", err)
+		}
+		return auditCatalog(ctx, tx, actor, "catalog.model.withdraw", model, map[string]any{"withdraws_at": at, "reason": reason})
+	})
+}
+
+// RetireDueCatalogRevisions moves deprecated revisions past their retirement date to retired.
+func (s *Store) RetireDueCatalogRevisions(ctx context.Context) (int, error) {
+	var n int
+	err := s.catalogTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+UPDATE catalog_revisions SET state='retired'
+WHERE state='deprecated' AND retires_at <= clock_timestamp()
+RETURNING model_id, to_char(revision_id,'YYYY-MM-DD')`)
+		if err != nil {
+			return fmt.Errorf("retire revisions: %w", err)
+		}
+		type key struct{ model, rev string }
+		retired, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (key, error) {
+			var k key
+			return k, r.Scan(&k.model, &k.rev)
+		})
+		if err != nil {
+			return fmt.Errorf("retire revisions: %w", err)
+		}
+		for _, k := range retired {
+			if err := refreshCatalogModel(ctx, tx, k.model); err != nil {
+				return err
+			}
+			if err := auditCatalog(ctx, tx, CatalogOperator, "catalog.revision.retire", k.model+"@"+k.rev, map[string]any{}); err != nil {
+				return err
+			}
+		}
+		n = len(retired)
+		return nil
+	})
+	return n, err
+}
