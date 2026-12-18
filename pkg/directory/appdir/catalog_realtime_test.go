@@ -106,7 +106,8 @@ func TestPgCatalogResolverRequestStart(t *testing.T) {
 			t.Fatalf("paying start: %v", err)
 		}
 	}
-	// Past the loss cap: 503 start_unavailable.
+	// Past the loss cap: 503 start_unavailable (once no start is warming).
+	f.exec(t, `UPDATE catalog_start_requests SET requested_at = requested_at - interval '30 minutes' WHERE model_id='qwen/a'`) // past the warm-up
 	f.exec(t, `UPDATE catalog_models SET loss_micros=$1, loss_period=to_char(now() AT TIME ZONE 'UTC','YYYY-MM'), loss_swept_at=clock_timestamp()
 WHERE model_id='qwen/a'`, CatalogModelLossCapMicros)
 	err = start("qwen/a", "u3", false)
@@ -114,8 +115,9 @@ WHERE model_id='qwen/a'`, CatalogModelLossCapMicros)
 		!strings.Contains(err.Error(), "model_loss_cap") {
 		t.Fatalf("loss cap: %v", err)
 	}
-	// The strict limit follows the user across orgs.
-	if err := r.RequestStart(ctx, realtime.StartRequest{PayerOrgID: "org_other", PlaygroundUserID: "u2", ModelRef: "qwen/b",
+	// The strict limit follows the user across orgs (qwen/a has no start warming; the limit is
+	// checked before the cap).
+	if err := r.RequestStart(ctx, realtime.StartRequest{PayerOrgID: "org_other", PlaygroundUserID: "u2", ModelRef: "qwen/a",
 		Revision: "2026-12-17", Strict: true}); !errors.Is(err, realtime.ErrStartLimitReached) {
 		t.Fatalf("limit across orgs: %v", err)
 	}

@@ -4,8 +4,11 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/semaphoreinf/platform/pkg/realtime"
 
 	"github.com/semaphoreinf/platform/pkg/modelapi"
 )
@@ -124,6 +127,12 @@ func TestPgCatalogColdStartLossCap(t *testing.T) {
 	f.servingModel(t, "qwen/a", "2026-12-17", "apache-2.0", "catalog-qwen-a-20261217", false)
 	f.servingModel(t, "qwen/b", "2026-12-17", "apache-2.0", "catalog-qwen-b-20261217", false)
 	period := time.Now().UTC().Format("2006-01")
+	// agePastWarmUp moves qwen/a's starts and its last sweep 30 minutes back together, so no
+	// start is still warming and the sweep window keeps the same starts.
+	agePastWarmUp := func() {
+		f.exec(t, `UPDATE catalog_start_requests SET requested_at = requested_at - interval '30 minutes' WHERE model_id='qwen/a'`)
+		f.exec(t, `UPDATE catalog_models SET loss_swept_at = loss_swept_at - interval '30 minutes' WHERE model_id='qwen/a'`)
+	}
 	setLoss := func(model string, loss int64) {
 		f.exec(t, `UPDATE catalog_models SET loss_micros=$2, loss_period=$3, loss_swept_at=clock_timestamp() WHERE model_id=$1`, model, loss, period)
 	}
@@ -136,18 +145,32 @@ func TestPgCatalogColdStartLossCap(t *testing.T) {
 	if err != nil || !d.Admitted || d.EstimatedCostMicros != 1_000_000 || d.ModelLossMicros != CatalogModelLossCapMicros-1_500_000 {
 		t.Fatalf("first start: %+v %v", d, err)
 	}
-	// The admitted start's estimate counts until the next sweep, so the second passes the cap.
+	// A start while the first is warming joins it: no charge.
+	if d, err := start("qwen/a", "api"); err != nil || !d.Joined || d.EstimatedCostMicros != 0 {
+		t.Fatalf("joined start: %+v %v", d, err)
+	}
+	// After the warm-up the admitted start's estimate still counts until the next sweep, so a
+	// new start passes the cap.
+	agePastWarmUp()
 	d, err = start("qwen/a", "api")
 	if !errors.Is(err, ErrCatalogStartRefused) || d.Refusal != CatalogStartRefusedModelCap || d.ModelLossMicros != CatalogModelLossCapMicros-500_000 {
 		t.Fatalf("second start: %+v %v", d, err)
 	}
-	// A sweep replaces the estimates with the real cost (none here), reopening starts. A start
-	// within one warm-up before the sweep still counts: the sweep may not have seen its cost.
+	// A sweep replaces the estimates with the real cost (none here), reopening starts; the
+	// aged start lies more than a warm-up before it.
 	if _, err := f.SweepCatalogLossCap(ctx, &fakeRevenue{}); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := start("qwen/a", "playground"); err != nil || !d.Admitted || d.ModelLossMicros != 1_000_000 {
+	if d, err := start("qwen/a", "playground"); err != nil || !d.Admitted || d.ModelLossMicros != 0 {
 		t.Fatalf("after sweep: %+v %v", d, err)
+	}
+	// A start within one warm-up before a sweep still counts: the sweep may not have seen its cost.
+	if _, err := f.SweepCatalogLossCap(ctx, &fakeRevenue{}); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE catalog_start_requests SET requested_at = requested_at - interval '10 minutes' WHERE model_id='qwen/a' AND requested_at > clock_timestamp() - interval '1 minute'`)
+	if loss := lossNow(t, f, "qwen/a"); loss != 1_000_000 {
+		t.Fatalf("start before the sweep: loss %d", loss)
 	}
 	f.exec(t, `UPDATE catalog_start_requests SET requested_at = requested_at - interval '1 hour'`)
 	if _, err := f.SweepCatalogLossCap(ctx, &fakeRevenue{}); err != nil {
@@ -161,11 +184,13 @@ func TestPgCatalogColdStartLossCap(t *testing.T) {
 	if _, err := f.SweepCatalogLossCap(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
+	agePastWarmUp()
 	if d, err := start("qwen/a", "playground"); err != nil || !d.Admitted {
 		t.Fatalf("no ledger: %+v %v", d, err)
 	}
 	// The all-preview cap.
 	setLoss("qwen/b", CatalogTotalLossCapMicros-500_000)
+	agePastWarmUp()
 	if d, err := start("qwen/a", "playground"); !errors.Is(err, ErrCatalogStartRefused) || d.Refusal != CatalogStartRefusedTotalCap {
 		t.Fatalf("total cap: %+v %v", d, err)
 	}
@@ -173,10 +198,83 @@ func TestPgCatalogColdStartLossCap(t *testing.T) {
 	if err := f.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE admitted), count(*) FILTER (WHERE NOT admitted) FROM catalog_start_requests`).Scan(&admitted, &refused); err != nil {
 		t.Fatal(err)
 	}
-	if admitted != 4 || refused != 2 {
+	if admitted != 5 || refused != 2 {
 		t.Fatalf("recorded %d admitted, %d refused", admitted, refused)
 	}
 	if _, err := f.RecordCatalogStartRequest(ctx, CatalogStartRequest{Model: "qwen/a", Revision: "2026-12-17", OrgID: "org_x", Purpose: "batch"}); !errors.Is(err, ErrCatalogInvalid) {
 		t.Fatalf("bad purpose: %v", err)
 	}
+}
+
+// Concurrent cold admissions of one model count as one start: one charge against the cap and
+// one strict user's daily start; the others join it.
+func TestPgCatalogConcurrentStartsCountOnce(t *testing.T) {
+	f := newCatalogFixture(t)
+	ctx := t.Context()
+	f.reviewedGPUCost(t, "H100", 3_000_000)
+	f.servingModel(t, "qwen/a", "2026-12-17", "apache-2.0", "catalog-qwen-a-20261217", false)
+	f.servingModel(t, "qwen/b", "2026-12-17", "apache-2.0", "catalog-qwen-b-20261217", false)
+	r := CatalogResolver{Store: f.Store}
+	const callers = 8
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Go(func() {
+			errs[i] = r.RequestStart(ctx, realtime.StartRequest{PayerOrgID: "org_free", PlaygroundUserID: "u" + strconv.Itoa(i),
+				ModelRef: "qwen/a", Revision: "2026-12-17", Strict: true})
+		})
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("caller %d: %v", i, err)
+		}
+	}
+	var charged, joined int
+	var cost int64
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE NOT joined), count(*) FILTER (WHERE joined), sum(estimated_cost_micros)
+FROM catalog_start_requests WHERE admitted`).Scan(&charged, &joined, &cost); err != nil {
+		t.Fatal(err)
+	}
+	if charged != 1 || joined != callers-1 || cost != 1_000_000 {
+		t.Fatalf("charged %d, joined %d, cost %d", charged, joined, cost)
+	}
+	// Only the user whose start was charged has used today's start.
+	var first string
+	if err := f.pool.QueryRow(ctx, `SELECT user_id FROM catalog_start_requests WHERE admitted AND NOT joined`).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	startB := func(user string) error {
+		return r.RequestStart(ctx, realtime.StartRequest{PayerOrgID: "org_free", PlaygroundUserID: user, ModelRef: "qwen/b",
+			Revision: "2026-12-17", Strict: true})
+	}
+	if err := startB(first); !errors.Is(err, realtime.ErrStartLimitReached) {
+		t.Fatalf("%s started twice today: %v", first, err)
+	}
+	other := "u0"
+	if first == other {
+		other = "u1"
+	}
+	if err := startB(other); err != nil {
+		t.Fatalf("%s joined earlier and may still start: %v", other, err)
+	}
+	// A user whose start is spent may still join a start that is already warming: it is free.
+	if err := startB(first); err != nil {
+		t.Fatalf("%s could not join a warming start: %v", first, err)
+	}
+}
+
+// lossNow reads catalogLossNow for one model.
+func lossNow(t *testing.T, f *catalogFixture, model string) int64 {
+	t.Helper()
+	tx, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	loss, _, err := catalogLossNow(t.Context(), tx, model, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loss
 }
