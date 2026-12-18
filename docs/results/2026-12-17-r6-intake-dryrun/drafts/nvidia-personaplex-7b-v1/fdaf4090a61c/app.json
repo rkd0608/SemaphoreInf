@@ -1,0 +1,94 @@
+{
+  "name": "catalog-nvidia-personaplex-7b-v1-20261218",
+  "image": "semafore-catalog/nvidia-personaplex-7b-v1-20261218@sha256:PIN_AT_BUILD",
+  "command": [
+    "semafore-start"
+  ],
+  "port": 8000,
+  "path": "/v1/realtime",
+  "protocol": "websocket",
+  "health": {
+    "path": "/health",
+    "startup_timeout_s": 960
+  },
+  "gpu": {
+    "type": "H100",
+    "count": 1
+  },
+  "sessions_per_replica": 8,
+  "session": {
+    "idle_timeout_s": 120,
+    "max_duration_s": 3600,
+    "realtime_adapter": "2026-12-17"
+  },
+  "recycle": "reuse",
+  "scaling": {
+    "min_warm": 0,
+    "max_replicas": 1
+  },
+  "env": [
+    "DO_NOT_TRACK=1",
+    "HF_HUB_OFFLINE=1",
+    "VLLM_NO_USAGE_STATS=1"
+  ],
+  "artifacts": {
+    "mount_path": "/semaphore/artifacts/model",
+    "files": [
+      {
+        "path": "bias.md",
+        "size": 593,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "config.json",
+        "size": 56,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "dist.tgz",
+        "size": 598195,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "explainability.md",
+        "size": 4693,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "figures/.DS_Store",
+        "size": 6148,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "model.safetensors",
+        "size": 16742874000,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "privacy.md",
+        "size": 2143,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "safety.md",
+        "size": 860,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "tokenizer-e351c8d8-checkpoint125.safetensors",
+        "size": 384644900,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "tokenizer_spm_32k_3.model",
+        "size": 552778,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "voices.tgz",
+        "size": 6095521,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      }
+    ]
+  }
+}

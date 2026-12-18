@@ -1,0 +1,6 @@
+{
+  "huggingface": {
+    "repository": "openbmb/MiniCPM-o-4_5",
+    "revision": "fb09628e98b1f55d8d5b863e0eccfcdd11bff499"
+  }
+}

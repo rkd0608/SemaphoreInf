@@ -1,0 +1,96 @@
+{
+  "app": "catalog-higurashi-ai-haru-4b-20261218",
+  "catalog_model_id": "higurashi-ai/haru-4b",
+  "engine": {
+    "match": "higurashi-ai/Haru-*",
+    "engine": "vllm-omni",
+    "version": "0.34.0",
+    "image": "docker.io/vllm/vllm-omni:v0.34.0",
+    "adapter_engine": "",
+    "mode": "duplex",
+    "gpus": 0,
+    "serve_args": null,
+    "plugin": "the lab's vLLM-Omni plugin from its GitHub repo, pinned at the licence evidence commit",
+    "notes": [
+      "About 12 GB of GPU memory per the card; served through the lab's vLLM-Omni plugin."
+    ]
+  },
+  "licence_proposal": {
+    "proposed_class": "needs_review",
+    "reasons": [
+      "declared apache-2.0 (card tag \"apache-2.0\"); the card text link (github.com/higurashi-ai/Haru) text at https://github.com/higurashi-ai/Haru/blob/91b2450779f1afdf1a877d7e3ff08c519ab50995/LICENSE is apache-2.0 (sha256 c71d239df917)"
+    ],
+    "conflicts": [
+      "model card says \"released for research\": \"y people do on a phone call. It is a pretrained base model, released for research. - **Native full-duplex at 7.5 Hz.** E\"",
+      "model card says \"released for research\": \"5 Hz | ## Limitations Haru-4B is a pretrained base model, released for research. It holds a natural conversation, but i\""
+    ],
+    "evidence": {
+      "collected_at": "2026-12-18T01:36:40.55805Z",
+      "repo": "higurashi-ai/Haru-4B",
+      "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+      "declared_tag": "apache-2.0",
+      "declared": "apache-2.0",
+      "hf_licence_files": [],
+      "text_source": {
+        "kind": "github",
+        "url": "https://github.com/higurashi-ai/Haru/blob/91b2450779f1afdf1a877d7e3ff08c519ab50995/LICENSE",
+        "pinned_ref": "91b2450779f1afdf1a877d7e3ff08c519ab50995",
+        "path": "LICENSE",
+        "spdx": "apache-2.0",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+        "bytes": 11357,
+        "found_by": "card text link (github.com/higurashi-ai/Haru)"
+      },
+      "narrowing": [
+        {
+          "phrase": "released for research",
+          "excerpt": "y people do on a phone call. It is a pretrained base model, released for research. - **Native full-duplex at 7.5 Hz.** E",
+          "where": "model card"
+        },
+        {
+          "phrase": "released for research",
+          "excerpt": "5 Hz | ## Limitations Haru-4B is a pretrained base model, released for research. It holds a natural conversation, but i",
+          "where": "model card"
+        }
+      ],
+      "card_readable": true
+    },
+    "evidence_sha256": "2b2250035fa01ac21ef3505ba425c5683cde908a899be0d67c4f136fdb9d3da6"
+  },
+  "observation": {
+    "pipeline_tag": "audio-to-audio",
+    "library": "",
+    "base_models": [],
+    "licence_tag": "apache-2.0",
+    "licence_name": "",
+    "licence_link": "",
+    "gated_mode": "",
+    "has_licence_file": false,
+    "licence_files": null,
+    "last_modified": "2026-11-13T01:22:38Z",
+    "weights_digest": "698f4f119781c10ef77e6f77436e4b3e90b9da82c6fe6e20e60836c7c1a8fde0",
+    "weight_files": 1,
+    "card_sha256": "c39e053e4b08954c1f809a2e77430c6e3878e35eb46a1e514c845de953bd8f93",
+    "likes": 1476,
+    "downloads_30d": 19234,
+    "observed_at": "2026-12-18T01:36:40.558035Z"
+  },
+  "release": {
+    "source": "huggingface",
+    "repo": "higurashi-ai/Haru-4B",
+    "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "licence_id": "apache-2.0",
+    "licence_file_id": "",
+    "licence_url": "https://github.com/higurashi-ai/Haru/blob/91b2450779f1afdf1a877d7e3ff08c519ab50995/LICENSE",
+    "gated": false,
+    "modality": "speech_to_speech",
+    "size_bytes": 10560190159,
+    "parameters": 5270000897,
+    "likes": 1476,
+    "downloads_30d": 19234,
+    "popularity_at": "2026-12-18T01:36:40.558035Z",
+    "intake_by": "hf-watcher",
+    "notes": "hf intake: pipeline audio-to-audio"
+  },
+  "release_id": "rel_bd8ad7df08e8841fc220"
+}

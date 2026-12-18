@@ -1,0 +1,84 @@
+{
+  "app": "catalog-qwen-qwen3-omni-30b-a3b-instruct-20261218",
+  "catalog_model_id": "qwen/qwen3-omni-30b-a3b-instruct",
+  "engine": {
+    "match": "Qwen/Qwen3-Omni-*",
+    "engine": "vllm-omni",
+    "version": "0.34.0",
+    "image": "docker.io/vllm/vllm-omni:v0.34.0",
+    "adapter_engine": "vllm-omni-qwen3-omni",
+    "mode": "turn",
+    "gpus": 2,
+    "serve_args": [
+      "--tensor-parallel-size",
+      "2"
+    ],
+    "plugin": "",
+    "notes": [
+      "Turn-based; vLLM-Omni 0.34 has no input transcription for Qwen3-Omni (R2 hand-over)."
+    ]
+  },
+  "licence_proposal": {
+    "proposed_class": "commercial",
+    "reasons": [
+      "declared apache-2.0 (card tag \"other\"); the card text link (github.com/QwenLM/Qwen3-Omni) text at https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/LICENSE is apache-2.0 (sha256 8d5eb5f806d0)"
+    ],
+    "evidence": {
+      "collected_at": "2026-12-18T01:36:34.649263Z",
+      "repo": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+      "revision": "26291f793822fb6be9555850f06dfe95f2d7e695",
+      "declared_tag": "other",
+      "declared_name": "apache-2.0",
+      "declared": "apache-2.0",
+      "hf_licence_files": [],
+      "text_source": {
+        "kind": "github",
+        "url": "https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/LICENSE",
+        "pinned_ref": "e4235853125589c789f06a2dd83e9f4126df5e9d",
+        "path": "LICENSE",
+        "spdx": "apache-2.0",
+        "sha256": "8d5eb5f806d01e8f5ea2c5a52f7d68ebc54b196b1cfbe1cd5dfa4b94e482a9c6",
+        "bytes": 11343,
+        "found_by": "card text link (github.com/QwenLM/Qwen3-Omni)"
+      },
+      "card_readable": true
+    },
+    "evidence_sha256": "917e19c2e8f1440c71262d02360c7265a426247a2272f1f327e188918e22a099"
+  },
+  "observation": {
+    "pipeline_tag": "any-to-any",
+    "library": "transformers",
+    "base_models": [],
+    "licence_tag": "other",
+    "licence_name": "apache-2.0",
+    "licence_link": "",
+    "gated_mode": "",
+    "has_licence_file": false,
+    "licence_files": null,
+    "last_modified": "2025-09-22T14:17:52Z",
+    "weights_digest": "790e3d579d36480b52d660f9c89cda5ab2bd935095559e29310240c0a6821163",
+    "weight_files": 15,
+    "card_sha256": "0e44065c4c4a27071f7239afd5b5a33af5bc2e437dd7ea9950e51aafabfde3df",
+    "likes": 1069,
+    "downloads_30d": 308587,
+    "observed_at": "2026-12-18T01:36:34.649179Z"
+  },
+  "release": {
+    "source": "huggingface",
+    "repo": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+    "revision": "26291f793822fb6be9555850f06dfe95f2d7e695",
+    "licence_id": "apache-2.0",
+    "licence_file_id": "",
+    "licence_url": "https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/LICENSE",
+    "gated": false,
+    "modality": "speech_to_speech",
+    "size_bytes": 70530595574,
+    "parameters": 35259818545,
+    "likes": 1069,
+    "downloads_30d": 308587,
+    "popularity_at": "2026-12-18T01:36:34.649179Z",
+    "intake_by": "hf-watcher",
+    "notes": "hf intake: pipeline any-to-any; card licence tag other with license_name \"apache-2.0\""
+  },
+  "release_id": "rel_67d795d47c94bdb92b9b"
+}

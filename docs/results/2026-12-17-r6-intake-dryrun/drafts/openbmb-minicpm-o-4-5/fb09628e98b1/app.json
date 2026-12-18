@@ -1,0 +1,254 @@
+{
+  "name": "catalog-openbmb-minicpm-o-4-5-20261218",
+  "image": "semafore-catalog/openbmb-minicpm-o-4-5-20261218@sha256:PIN_AT_BUILD",
+  "command": [
+    "semafore-start"
+  ],
+  "port": 8000,
+  "path": "/v1/realtime",
+  "protocol": "websocket",
+  "health": {
+    "path": "/health",
+    "startup_timeout_s": 960
+  },
+  "gpu": {
+    "type": "H100",
+    "count": 1
+  },
+  "sessions_per_replica": 8,
+  "session": {
+    "idle_timeout_s": 120,
+    "max_duration_s": 3600,
+    "realtime_adapter": "2026-12-17"
+  },
+  "recycle": "reuse",
+  "scaling": {
+    "min_warm": 0,
+    "max_replicas": 1
+  },
+  "env": [
+    "DO_NOT_TRACK=1",
+    "HF_HUB_OFFLINE=1",
+    "VLLM_NO_USAGE_STATS=1"
+  ],
+  "artifacts": {
+    "mount_path": "/semaphore/artifacts/model",
+    "files": [
+      {
+        "path": ".gitignore",
+        "size": 9,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "added_tokens.json",
+        "size": 2706,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "assets/HT_ref_audio.wav",
+        "size": 192590,
+        "sha256": "sha256:cb8f06ba5080cdf548969138881fb8ad8b04e2516108f4e08ba0363b68b613ea"
+      },
+      {
+        "path": "assets/Trump_WEF_2018_10s.mp3",
+        "size": 161053,
+        "sha256": "sha256:4fb796c2bb95538eab22d9b68a31add560305b6d5ccbf150c3f96e7671b6db64"
+      },
+      {
+        "path": "assets/audio_cases/elon_musk__000_assistant_audio.wav",
+        "size": 1762604,
+        "sha256": "sha256:ff6dced2e686b743f39eee36aef1410913c8d31459bb564dbbf8f81ef8a2da88"
+      },
+      {
+        "path": "assets/audio_cases/elon_musk__system_ref_audio.wav",
+        "size": 539032,
+        "sha256": "sha256:2c4109b2d685e1923ed66433eb08c92047a1f67510629a27edf49af4e5c606dd"
+      },
+      {
+        "path": "assets/audio_cases/hermione__000_assistant_audio.wav",
+        "size": 1534124,
+        "sha256": "sha256:cfd18a2ee9e27fdcd65e2d9bf0fe0b3c9ebc28cda6c43279c12e077889c2b88d"
+      },
+      {
+        "path": "assets/audio_cases/hermione__system_ref_audio.wav",
+        "size": 197322,
+        "sha256": "sha256:46bd82796ce5ebc15b29bc21c1de38284cfa972b2f27cca1f17086516a757dee"
+      },
+      {
+        "path": "assets/audio_cases/minicpm_assistant__000_assistant_audio.wav",
+        "size": 1246124,
+        "sha256": "sha256:fe3b793a6436682d1e684e0f4c158718208ed38926880e01ee84f5aa61c78331"
+      },
+      {
+        "path": "assets/audio_cases/minicpm_assistant__system_ref_audio.wav",
+        "size": 192556,
+        "sha256": "sha256:ad576b50fd2f53ad4bb317b97ed33bc7027071e7e0811a2a2110d995614f1f42"
+      },
+      {
+        "path": "assets/audio_cases/paimon__000_assistant_audio.wav",
+        "size": 697004,
+        "sha256": "sha256:9ddd9d8358950a8dab385b8031cb8371a832460f3db4d91e399373705158f346"
+      },
+      {
+        "path": "assets/audio_cases/paimon__system_ref_audio.wav",
+        "size": 479304,
+        "sha256": "sha256:b9625e7115ff1f47cf842fecbb31db82057ff1863c080870539c31107aa93b9d"
+      },
+      {
+        "path": "assets/audio_cases/readme.txt",
+        "size": 57,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "assets/bajie.wav",
+        "size": 636512,
+        "sha256": "sha256:16aa8ca3da7dad53680bac68cfde569e11e2f9ef5387b3ae60d68626e94db9d7"
+      },
+      {
+        "path": "assets/haimianbaobao.wav",
+        "size": 343120,
+        "sha256": "sha256:27405cf5977f04d3f248693f9b978654fad4f02f931d9746006bffb0ed7b66e1"
+      },
+      {
+        "path": "assets/nezha.wav",
+        "size": 457802,
+        "sha256": "sha256:fe5d8932013ff30a9d8114a6d62e5342999d8c2ddf8509ecfeb1ead71cacf432"
+      },
+      {
+        "path": "assets/sunwukong.wav",
+        "size": 644650,
+        "sha256": "sha256:3bdb6c175bd3b2bb02fe7a8cf0ced847d41ab552b2e318bc3c26ee477255eff7"
+      },
+      {
+        "path": "assets/system_ref_audio.wav",
+        "size": 539032,
+        "sha256": "sha256:2c4109b2d685e1923ed66433eb08c92047a1f67510629a27edf49af4e5c606dd"
+      },
+      {
+        "path": "assets/system_ref_audio_2.wav",
+        "size": 341192,
+        "sha256": "sha256:4a65d17099239711601cb17e28b7aa7b6149acd153b92fd0366c23902bd4f687"
+      },
+      {
+        "path": "assets/token2wav/campplus.onnx",
+        "size": 28303423,
+        "sha256": "sha256:a6ac6a63997761ae2997373e2ee1c47040854b4b759ea41ec48e4e42df0f4d73"
+      },
+      {
+        "path": "assets/token2wav/flow.pt",
+        "size": 623466603,
+        "sha256": "sha256:15ccff24256ff61537c7f8b51e025116b83405f3fb017b54b008fc97da115446"
+      },
+      {
+        "path": "assets/token2wav/flow.yaml",
+        "size": 1099,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "assets/token2wav/hift.pt",
+        "size": 83390254,
+        "sha256": "sha256:3386cc880324d4e98e05987b99107f49e40ed925b8ecc87c1f4939432d429879"
+      },
+      {
+        "path": "assets/token2wav/speech_tokenizer_v2_25hz.onnx",
+        "size": 496082973,
+        "sha256": "sha256:d43342aa12163a80bf07bffb94c9de2e120a8df2f9917cd2f642e7f4219c6f71"
+      },
+      {
+        "path": "config.json",
+        "size": 6439,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "configuration_minicpmo.py",
+        "size": 10135,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "generation_config.json",
+        "size": 178,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "merges.txt",
+        "size": 1402109,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "model-00001-of-00004.safetensors",
+        "size": 5273477136,
+        "sha256": "sha256:30c40b9a10386c1bc404568d8829e5aada2e3501d9de6fb46ff80451aff7e077"
+      },
+      {
+        "path": "model-00002-of-00004.safetensors",
+        "size": 5301855080,
+        "sha256": "sha256:fe0faef420aca8f771bec1f9fcfaae01206c56b8e64e4429a1ff500c962fbf96"
+      },
+      {
+        "path": "model-00003-of-00004.safetensors",
+        "size": 5301855048,
+        "sha256": "sha256:5d0b20153f9bfa88ebcd1cb6bbd5b7cac4c217b3cafb137a291a1b380d8b7821"
+      },
+      {
+        "path": "model-00004-of-00004.safetensors",
+        "size": 2866549964,
+        "sha256": "sha256:f61addf4747c94fedcaee059e5d9918ed15543beec494404139a99f2f86c9b31"
+      },
+      {
+        "path": "model.safetensors.index.json",
+        "size": 117202,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "modeling_minicpmo.py",
+        "size": 214356,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "modeling_navit_siglip.py",
+        "size": 42559,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "preprocessor_config.json",
+        "size": 842,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "processing_minicpmo.py",
+        "size": 67284,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "special_tokens_map.json",
+        "size": 12002,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "tokenization_minicpmo_fast.py",
+        "size": 3249,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 11437712,
+        "sha256": "sha256:6d55eb34389b8c87403763cc1d80447d91c85c7cd39cd5e3c0dc2d49edad989d"
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 101726,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "utils.py",
+        "size": 95702,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "vocab.json",
+        "size": 2776833,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      }
+    ]
+  }
+}

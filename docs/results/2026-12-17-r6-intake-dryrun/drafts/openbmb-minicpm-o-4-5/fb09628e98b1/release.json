@@ -1,0 +1,80 @@
+{
+  "app": "catalog-openbmb-minicpm-o-4-5-20261218",
+  "catalog_model_id": "openbmb/minicpm-o-4-5",
+  "engine": {
+    "match": "openbmb/MiniCPM-o-*",
+    "engine": "vllm-omni",
+    "version": "0.34.0",
+    "image": "docker.io/vllm/vllm-omni:v0.34.0",
+    "adapter_engine": "",
+    "mode": "duplex",
+    "gpus": 0,
+    "serve_args": null,
+    "plugin": "",
+    "notes": [
+      "vLLM-Omni supports MiniCPM-o 4.5 duplex (121 ms median at 8 sessions on one H100, vLLM blog 2026-11-26)."
+    ]
+  },
+  "licence_proposal": {
+    "proposed_class": "commercial",
+    "reasons": [
+      "declared apache-2.0 (card tag \"apache-2.0\"); the card text link (github.com/OpenBMB/MiniCPM-V) text at https://github.com/OpenBMB/MiniCPM-V/blob/c338612890a93889f08be0155c62706c6e4d00ef/LICENSE is apache-2.0 (sha256 186c8635e1f8)"
+    ],
+    "evidence": {
+      "collected_at": "2026-12-18T01:36:37.596187Z",
+      "repo": "openbmb/MiniCPM-o-4_5",
+      "revision": "fb09628e98b1f55d8d5b863e0eccfcdd11bff499",
+      "declared_tag": "apache-2.0",
+      "declared": "apache-2.0",
+      "hf_licence_files": [],
+      "text_source": {
+        "kind": "github",
+        "url": "https://github.com/OpenBMB/MiniCPM-V/blob/c338612890a93889f08be0155c62706c6e4d00ef/LICENSE",
+        "pinned_ref": "c338612890a93889f08be0155c62706c6e4d00ef",
+        "path": "LICENSE",
+        "spdx": "apache-2.0",
+        "sha256": "186c8635e1f88660ec113f4935867a612e35b3124aca5c712d97e2e33d7eb677",
+        "bytes": 11332,
+        "found_by": "card text link (github.com/OpenBMB/MiniCPM-V)"
+      },
+      "card_readable": true
+    },
+    "evidence_sha256": "28c87ebc3b26b084c8312253e8661ad7634effb5cfec81e9dba25412c0a77143"
+  },
+  "observation": {
+    "pipeline_tag": "any-to-any",
+    "library": "transformers",
+    "base_models": [],
+    "licence_tag": "apache-2.0",
+    "licence_name": "",
+    "licence_link": "",
+    "gated_mode": "",
+    "has_licence_file": false,
+    "licence_files": null,
+    "last_modified": "2026-11-09T08:13:19Z",
+    "weights_digest": "314361d5b4d056b6ce75942248f74bdd2d9b0ff6bdae634592c2015c17a1c691",
+    "weight_files": 8,
+    "card_sha256": "bfe6cc2c9935873b310c71b8724a950d116ed3a7dcb6973f3d0d41e4a56e221c",
+    "likes": 1217,
+    "downloads_30d": 144125,
+    "observed_at": "2026-12-18T01:36:37.596116Z"
+  },
+  "release": {
+    "source": "huggingface",
+    "repo": "openbmb/MiniCPM-o-4_5",
+    "revision": "fb09628e98b1f55d8d5b863e0eccfcdd11bff499",
+    "licence_id": "apache-2.0",
+    "licence_file_id": "",
+    "licence_url": "https://github.com/OpenBMB/MiniCPM-V/blob/c338612890a93889f08be0155c62706c6e4d00ef/LICENSE",
+    "gated": false,
+    "modality": "speech_to_speech",
+    "size_bytes": 20048635820,
+    "parameters": 9371787666,
+    "likes": 1217,
+    "downloads_30d": 144125,
+    "popularity_at": "2026-12-18T01:36:37.596116Z",
+    "intake_by": "hf-watcher",
+    "notes": "hf intake: pipeline any-to-any"
+  },
+  "release_id": "rel_11628cc190e60a5b73d2"
+}

@@ -1,0 +1,59 @@
+{
+  "name": "catalog-higurashi-ai-haru-4b-20261218",
+  "image": "semafore-catalog/higurashi-ai-haru-4b-20261218@sha256:PIN_AT_BUILD",
+  "command": [
+    "semafore-start"
+  ],
+  "port": 8000,
+  "path": "/v1/realtime",
+  "protocol": "websocket",
+  "health": {
+    "path": "/health",
+    "startup_timeout_s": 960
+  },
+  "gpu": {
+    "type": "H100",
+    "count": 1
+  },
+  "sessions_per_replica": 8,
+  "session": {
+    "idle_timeout_s": 120,
+    "max_duration_s": 3600,
+    "realtime_adapter": "2026-12-17"
+  },
+  "recycle": "reuse",
+  "scaling": {
+    "min_warm": 0,
+    "max_replicas": 1
+  },
+  "env": [
+    "DO_NOT_TRACK=1",
+    "HF_HUB_OFFLINE=1",
+    "VLLM_NO_USAGE_STATS=1"
+  ],
+  "artifacts": {
+    "mount_path": "/semaphore/artifacts/model",
+    "files": [
+      {
+        "path": "config.json",
+        "size": 2735,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "model.safetensors",
+        "size": 10540113510,
+        "sha256": "sha256:ad2c3534ef6bd88525e22e5da3ac4fb739368406bf3b1c852cbafbade647c0fa"
+      },
+      {
+        "path": "tokenizer.json",
+        "size": 19989325,
+        "sha256": "sha256:06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 496,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      }
+    ]
+  }
+}
