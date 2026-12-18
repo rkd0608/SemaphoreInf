@@ -234,7 +234,7 @@ func realtimeAdmissionError(err error, metered bool) error {
 		return realtime.ErrQueueFull
 	case errors.Is(err, appcontrol.ErrSessionQuota):
 		if metered {
-			return realtime.ErrCapacityBusy
+			return realtime.ErrModelSessionLimit
 		}
 		return realtime.ErrConcurrencyLimit
 	case errors.Is(err, appcontrol.ErrSessionGrant), errors.Is(err, errUnauthorized):
