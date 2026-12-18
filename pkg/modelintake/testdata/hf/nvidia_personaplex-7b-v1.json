@@ -1,0 +1,105 @@
+{
+    "_id": "695556ccaf1ebac7b83a4e18",
+    "id": "nvidia/personaplex-7b-v1",
+    "sha": "fdaf4090a61cb315c138a1faee287ffd6c716309",
+    "likes": 3079,
+    "downloads": 313323,
+    "cardData": {
+        "license": "other",
+        "license_name": "nvidia-open-model-license",
+        "license_link": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+        "language": [
+            "en"
+        ],
+        "base_model": [
+            "kyutai/moshiko-pytorch-bf16"
+        ],
+        "library_name": "moshi",
+        "extra_gated_prompt": "GOVERNING TERMS: Use of this model is governed by the [NVIDIA Open Model License Agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/). ADDITIONAL INFORMATION: [CC-BY-4.0](https://huggingface.co/kyutai/moshiko-pytorch-bf16).",
+        "pipeline_tag": "audio-to-audio",
+        "tags": [
+            "speech-to-speech",
+            "agent"
+        ]
+    },
+    "pipeline_tag": "audio-to-audio",
+    "tags": [
+        "moshi",
+        "safetensors",
+        "personaplex",
+        "speech-to-speech",
+        "agent",
+        "audio-to-audio",
+        "en",
+        "arxiv:2602.06053",
+        "arxiv:2503.04721",
+        "arxiv:2110.13900",
+        "arxiv:2410.00037",
+        "base_model:kyutai/moshiko-pytorch-bf16",
+        "base_model:finetune:kyutai/moshiko-pytorch-bf16",
+        "license:other",
+        "region:us"
+    ],
+    "gated": "auto",
+    "lastModified": "2026-03-02T18:03:29.000Z",
+    "author": "nvidia",
+    "library_name": "moshi",
+    "siblings": [
+        {
+            "rfilename": ".gitattributes"
+        },
+        {
+            "rfilename": "README.md"
+        },
+        {
+            "rfilename": "bias.md"
+        },
+        {
+            "rfilename": "config.json"
+        },
+        {
+            "rfilename": "dist.tgz"
+        },
+        {
+            "rfilename": "explainability.md"
+        },
+        {
+            "rfilename": "figures/.DS_Store"
+        },
+        {
+            "rfilename": "figures/results_conversation_dynamics.png"
+        },
+        {
+            "rfilename": "figures/results_latency.png"
+        },
+        {
+            "rfilename": "figures/results_task_adherence.png"
+        },
+        {
+            "rfilename": "model.safetensors"
+        },
+        {
+            "rfilename": "privacy.md"
+        },
+        {
+            "rfilename": "safety.md"
+        },
+        {
+            "rfilename": "tokenizer-e351c8d8-checkpoint125.safetensors"
+        },
+        {
+            "rfilename": "tokenizer_spm_32k_3.model"
+        },
+        {
+            "rfilename": "voices.tgz"
+        }
+    ],
+    "createdAt": "2025-12-31T17:01:00.000Z",
+    "safetensors": {
+        "parameters": {
+            "BF16": 8371408896
+        },
+        "total": 8371408896,
+        "totalFileSize": 16742874000
+    }
+}

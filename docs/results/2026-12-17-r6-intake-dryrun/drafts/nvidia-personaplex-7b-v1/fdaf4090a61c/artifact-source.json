@@ -1,0 +1,6 @@
+{
+  "huggingface": {
+    "repository": "nvidia/personaplex-7b-v1",
+    "revision": "fdaf4090a61cb315c138a1faee287ffd6c716309"
+  }
+}

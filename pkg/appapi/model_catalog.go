@@ -114,6 +114,7 @@ func (s *Server) catalogOperatorRoutes(mux *http.ServeMux) {
 	mux.Handle("PUT /v1/operator/catalog/models/{owner}/{name}/revisions/{date}/samples", op(s.putCatalogSamples))
 	mux.Handle("POST /v1/operator/catalog/test-models/seed", op(s.seedCatalogTestModels))
 	s.catalogLicenceRoutes(mux)
+	s.catalogIntakeRoutes(mux, op) // Plan 39 R6
 }
 
 // catalogOperator checks the admin token before a catalog operator handler runs.

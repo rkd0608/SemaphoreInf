@@ -1,0 +1,62 @@
+[
+    {
+        "type": "directory",
+        "oid": "c3303f8de88895f1d1d1dc41331db7d97258e2ed",
+        "size": 0,
+        "path": "assets"
+    },
+    {
+        "type": "file",
+        "oid": "52373fe24473b1aa44333d318f578ae6bf04b49b",
+        "size": 1570,
+        "path": ".gitattributes"
+    },
+    {
+        "type": "file",
+        "oid": "3dd000f4dbb27682aa99ece1076521c15a16cfc8",
+        "size": 4113,
+        "path": "README.md"
+    },
+    {
+        "type": "file",
+        "oid": "b7f9d8e95531e577162159690bce4a40f428c989",
+        "size": 78410,
+        "path": "assets/architecture.svg"
+    },
+    {
+        "type": "file",
+        "oid": "cb2815b7faddf150c93045ad3e76d6da8e22885c",
+        "size": 2735,
+        "path": "config.json"
+    },
+    {
+        "type": "file",
+        "oid": "591d52a5bac3890870c90d4c316f49dce9a027f6",
+        "size": 10540113510,
+        "lfs": {
+            "oid": "ad2c3534ef6bd88525e22e5da3ac4fb739368406bf3b1c852cbafbade647c0fa",
+            "size": 10540113510,
+            "pointerSize": 136
+        },
+        "xetHash": "403442f2412ff39c1914d5e9460e0df5e16e8a30664d21d58437b3b01b799948",
+        "path": "model.safetensors"
+    },
+    {
+        "type": "file",
+        "oid": "5520bfd2dd834ce386c1312c410fa71af56db5ad",
+        "size": 19989325,
+        "lfs": {
+            "oid": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523",
+            "size": 19989325,
+            "pointerSize": 133
+        },
+        "xetHash": "777bcaa63794fa47b8f53680be9d6d176f1fcbd7ba03cdc6c3bae2b3d76b323f",
+        "path": "tokenizer.json"
+    },
+    {
+        "type": "file",
+        "oid": "edca4d87e923f0500ec8d21999aec0ae3221f201",
+        "size": 496,
+        "path": "tokenizer_config.json"
+    }
+]

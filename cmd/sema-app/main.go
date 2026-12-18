@@ -66,6 +66,9 @@ func runCommand(args []string) error {
 	if args[0] == "gpu-device" {
 		return runGPUDevice(args[1:], os.Stdout)
 	}
+	if args[0] == "catalog-intake" {
+		return runCatalogIntake(args[1:], os.Stdout)
+	}
 	if args[0] == "prepare-artifacts" {
 		return prepareArtifacts(args[1:])
 	}

@@ -1,0 +1,154 @@
+{
+  "name": "catalog-qwen-qwen3-omni-30b-a3b-instruct-20261218",
+  "image": "semafore-catalog/qwen-qwen3-omni-30b-a3b-instruct-20261218@sha256:PIN_AT_BUILD",
+  "command": [
+    "semafore-start"
+  ],
+  "port": 8000,
+  "path": "/v1/realtime",
+  "protocol": "websocket",
+  "health": {
+    "path": "/health",
+    "startup_timeout_s": 1020
+  },
+  "gpu": {
+    "type": "H100",
+    "count": 2
+  },
+  "sessions_per_replica": 8,
+  "session": {
+    "idle_timeout_s": 120,
+    "max_duration_s": 3600,
+    "realtime_adapter": "2026-12-17"
+  },
+  "recycle": "reuse",
+  "scaling": {
+    "min_warm": 0,
+    "max_replicas": 1
+  },
+  "env": [
+    "DO_NOT_TRACK=1",
+    "HF_HUB_OFFLINE=1",
+    "VLLM_NO_USAGE_STATS=1"
+  ],
+  "artifacts": {
+    "mount_path": "/semaphore/artifacts/model",
+    "files": [
+      {
+        "path": "chat_template.json",
+        "size": 6772,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "config.json",
+        "size": 13671,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "generation_config.json",
+        "size": 146,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "merges.txt",
+        "size": 1671839,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "model-00001-of-00015.safetensors",
+        "size": 4997899632,
+        "sha256": "sha256:f95d142b727fbd0698f0ed9478e222d4f29467df855e21862e46bd1401049065"
+      },
+      {
+        "path": "model-00002-of-00015.safetensors",
+        "size": 4997754216,
+        "sha256": "sha256:320c1f31f7ddc4efd2501891590eca2c481ce4eca3db33d70ebbb637dae85764"
+      },
+      {
+        "path": "model-00003-of-00015.safetensors",
+        "size": 4997754216,
+        "sha256": "sha256:306f06b05ef032f1fa51eb62e72c3432324e7a084fa0d15ed17ff856adffcf33"
+      },
+      {
+        "path": "model-00004-of-00015.safetensors",
+        "size": 4997755648,
+        "sha256": "sha256:4cb551f433bfb4d83a5843e433e74688d71a96eeb1b62217b37d719026d559b5"
+      },
+      {
+        "path": "model-00005-of-00015.safetensors",
+        "size": 4997755792,
+        "sha256": "sha256:8aec5e8cc0e0b179a81f690af31a1149238f4b1d18ac60e3f690020fdf7d915f"
+      },
+      {
+        "path": "model-00006-of-00015.safetensors",
+        "size": 4997755792,
+        "sha256": "sha256:8ff40a3d9e9c59a35a10257c1c5b216f472e6a102a4d6059bd31183eee03cb4c"
+      },
+      {
+        "path": "model-00007-of-00015.safetensors",
+        "size": 4997755792,
+        "sha256": "sha256:f6d84cc1d47178850f9ba1fe9c01f45ee63d9a8b9975f92821ee2b4a0387860b"
+      },
+      {
+        "path": "model-00008-of-00015.safetensors",
+        "size": 4997755792,
+        "sha256": "sha256:9f369ccdc9d2d2a55df794005b23cdbce44494a72e4a0069a150ae471cfea720"
+      },
+      {
+        "path": "model-00009-of-00015.safetensors",
+        "size": 4997755792,
+        "sha256": "sha256:980f754b21c4b20f36e02d184b792f5625f7c9d24b8a5c9da94287cf3cfde11b"
+      },
+      {
+        "path": "model-00010-of-00015.safetensors",
+        "size": 4997755792,
+        "sha256": "sha256:5c5a798376321d74df2eb3f235e1c8c68669f09b0c753b5698a16e681204d808"
+      },
+      {
+        "path": "model-00011-of-00015.safetensors",
+        "size": 4997755792,
+        "sha256": "sha256:6f7c051bd391c89279b43e7342ff4a243ad2ba2144f4aa62233fd2b02d72fce0"
+      },
+      {
+        "path": "model-00012-of-00015.safetensors",
+        "size": 4997755792,
+        "sha256": "sha256:a8b09a9367cd31ebf928e87b9eaf002492379d9d21d352b480854c2fbe6d9978"
+      },
+      {
+        "path": "model-00013-of-00015.safetensors",
+        "size": 4999771808,
+        "sha256": "sha256:d9b7441c3a33e066d109cd6338e74ed680de9aa407d4df66eba5cb3c15c6d738"
+      },
+      {
+        "path": "model-00014-of-00015.safetensors",
+        "size": 4996618552,
+        "sha256": "sha256:73f09f187ff7b469a8937b39b8ac772e539e0d61311526c345558c5e6a6eb09a"
+      },
+      {
+        "path": "model-00015-of-00015.safetensors",
+        "size": 553698794,
+        "sha256": "sha256:68880d566a50643807a4e73f5227c4f468bb31532925ed5fae78a51bdd39492a"
+      },
+      {
+        "path": "model.safetensors.index.json",
+        "size": 2727350,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "preprocessor_config.json",
+        "size": 603,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "tokenizer_config.json",
+        "size": 7344,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      },
+      {
+        "path": "vocab.json",
+        "size": 2776833,
+        "sha256": "sha256:PIN_AT_PACKAGING"
+      }
+    ]
+  }
+}

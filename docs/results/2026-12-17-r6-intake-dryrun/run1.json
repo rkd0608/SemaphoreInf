@@ -1,0 +1,179 @@
+[
+  {
+    "repo": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+    "revision": "26291f793822fb6be9555850f06dfe95f2d7e695",
+    "action": "created",
+    "release_id": "rel_6e7b78e28d187a26f97d",
+    "licence_class": "needs_review",
+    "proposal": {
+      "proposed_class": "commercial",
+      "reasons": [
+        "declared apache-2.0 (card tag \"other\"); the card text link (github.com/QwenLM/Qwen3-Omni) text at https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/LICENSE is apache-2.0 (sha256 8d5eb5f806d0)"
+      ],
+      "evidence": {
+        "collected_at": "2026-12-18T02:20:51.468463Z",
+        "repo": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+        "revision": "26291f793822fb6be9555850f06dfe95f2d7e695",
+        "declared_tag": "other",
+        "declared_name": "apache-2.0",
+        "declared": "apache-2.0",
+        "hf_licence_files": [],
+        "text_source": {
+          "kind": "github",
+          "url": "https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/LICENSE",
+          "pinned_ref": "e4235853125589c789f06a2dd83e9f4126df5e9d",
+          "path": "LICENSE",
+          "spdx": "apache-2.0",
+          "sha256": "8d5eb5f806d01e8f5ea2c5a52f7d68ebc54b196b1cfbe1cd5dfa4b94e482a9c6",
+          "bytes": 11343,
+          "found_by": "card text link (github.com/QwenLM/Qwen3-Omni)"
+        },
+        "card_readable": true
+      },
+      "evidence_sha256": "70c9fadf4c5e258fb0714fdd461a2e9dfee9a5754a85deca2fdd444a5afbb147"
+    },
+    "proposal_id": "2",
+    "draft": "docs/results/2026-12-17-r6-intake-dryrun/drafts/qwen-qwen3-omni-30b-a3b-instruct/26291f793822"
+  },
+  {
+    "repo": "openbmb/MiniCPM-o-4_5",
+    "revision": "fb09628e98b1f55d8d5b863e0eccfcdd11bff499",
+    "action": "created",
+    "release_id": "rel_15fc97c89e0ee0b0d1a1",
+    "licence_class": "needs_review",
+    "proposal": {
+      "proposed_class": "commercial",
+      "reasons": [
+        "declared apache-2.0 (card tag \"apache-2.0\"); the card text link (github.com/OpenBMB/MiniCPM-V) text at https://github.com/OpenBMB/MiniCPM-V/blob/c338612890a93889f08be0155c62706c6e4d00ef/LICENSE is apache-2.0 (sha256 186c8635e1f8)"
+      ],
+      "evidence": {
+        "collected_at": "2026-12-18T02:20:54.461967Z",
+        "repo": "openbmb/MiniCPM-o-4_5",
+        "revision": "fb09628e98b1f55d8d5b863e0eccfcdd11bff499",
+        "declared_tag": "apache-2.0",
+        "declared": "apache-2.0",
+        "hf_licence_files": [],
+        "text_source": {
+          "kind": "github",
+          "url": "https://github.com/OpenBMB/MiniCPM-V/blob/c338612890a93889f08be0155c62706c6e4d00ef/LICENSE",
+          "pinned_ref": "c338612890a93889f08be0155c62706c6e4d00ef",
+          "path": "LICENSE",
+          "spdx": "apache-2.0",
+          "sha256": "186c8635e1f88660ec113f4935867a612e35b3124aca5c712d97e2e33d7eb677",
+          "bytes": 11332,
+          "found_by": "card text link (github.com/OpenBMB/MiniCPM-V)"
+        },
+        "card_readable": true
+      },
+      "evidence_sha256": "eb815737eb5095dffe12145df9b08ce47c3f26a677817d4b8c782cbacad90f1e"
+    },
+    "proposal_id": "4",
+    "draft": "docs/results/2026-12-17-r6-intake-dryrun/drafts/openbmb-minicpm-o-4-5/fb09628e98b1"
+  },
+  {
+    "repo": "higurashi-ai/Haru-4B",
+    "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "action": "created",
+    "release_id": "rel_1f996de3692f485b0368",
+    "licence_class": "needs_review",
+    "proposal": {
+      "proposed_class": "needs_review",
+      "reasons": [
+        "declared apache-2.0 (card tag \"apache-2.0\"); the card text link (github.com/higurashi-ai/Haru) text at https://github.com/higurashi-ai/Haru/blob/91b2450779f1afdf1a877d7e3ff08c519ab50995/LICENSE is apache-2.0 (sha256 c71d239df917)"
+      ],
+      "conflicts": [
+        "model card says \"released for research\": \"y people do on a phone call. It is a pretrained base model, released for research. - **Native full-duplex at 7.5 Hz.** E\"",
+        "model card says \"released for research\": \"5 Hz | ## Limitations Haru-4B is a pretrained base model, released for research. It holds a natural conversation, but i\""
+      ],
+      "evidence": {
+        "collected_at": "2026-12-18T02:20:57.464521Z",
+        "repo": "higurashi-ai/Haru-4B",
+        "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+        "declared_tag": "apache-2.0",
+        "declared": "apache-2.0",
+        "hf_licence_files": [],
+        "text_source": {
+          "kind": "github",
+          "url": "https://github.com/higurashi-ai/Haru/blob/91b2450779f1afdf1a877d7e3ff08c519ab50995/LICENSE",
+          "pinned_ref": "91b2450779f1afdf1a877d7e3ff08c519ab50995",
+          "path": "LICENSE",
+          "spdx": "apache-2.0",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "bytes": 11357,
+          "found_by": "card text link (github.com/higurashi-ai/Haru)"
+        },
+        "narrowing": [
+          {
+            "phrase": "released for research",
+            "excerpt": "y people do on a phone call. It is a pretrained base model, released for research. - **Native full-duplex at 7.5 Hz.** E",
+            "where": "model card"
+          },
+          {
+            "phrase": "released for research",
+            "excerpt": "5 Hz | ## Limitations Haru-4B is a pretrained base model, released for research. It holds a natural conversation, but i",
+            "where": "model card"
+          }
+        ],
+        "card_readable": true
+      },
+      "evidence_sha256": "9902fbee23927584579282c34773a18c987ba70f7c77a5482b70daf38b3e09e7"
+    },
+    "proposal_id": "6",
+    "draft": "docs/results/2026-12-17-r6-intake-dryrun/drafts/higurashi-ai-haru-4b/8d6e83bcd370"
+  },
+  {
+    "repo": "nvidia/personaplex-7b-v1",
+    "revision": "fdaf4090a61cb315c138a1faee287ffd6c716309",
+    "action": "created",
+    "release_id": "rel_4ad9411d62ffa0a09eef",
+    "licence_class": "needs_review",
+    "proposal": {
+      "proposed_class": "commercial_conditions",
+      "family": "nvidia-open-model-license",
+      "families": [
+        "nvidia-open-model-license",
+        "cc-by-4.0"
+      ],
+      "reasons": [
+        "declared nvidia-open-model-license matches family nvidia-open-model-license (pending its one-time family review); text from card license_link at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/ (sha256 a5b5428feccb)",
+        "base model kyutai/moshiko-pytorch-bf16@2bfc9ae6e890 declares cc-by-4.0: family cc-by-4.0's conditions also apply",
+        "the Hub repo is gated (auto); its terms are the licence above"
+      ],
+      "evidence": {
+        "collected_at": "2026-12-18T02:21:00.447766Z",
+        "repo": "nvidia/personaplex-7b-v1",
+        "revision": "fdaf4090a61cb315c138a1faee287ffd6c716309",
+        "declared_tag": "other",
+        "declared_name": "nvidia-open-model-license",
+        "declared_link": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+        "declared": "nvidia-open-model-license",
+        "hf_licence_files": [],
+        "text_source": {
+          "kind": "lab_page",
+          "url": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+          "sha256": "a5b5428feccb065ed91423e6b697d0fb362a0cbed030bc98e724f14f7318b456",
+          "bytes": 31402,
+          "markers": [
+            "NVIDIA Open Model License"
+          ],
+          "found_by": "card license_link"
+        },
+        "base_models": [
+          {
+            "repo": "kyutai/moshiko-pytorch-bf16",
+            "revision": "2bfc9ae6e89079a5cc7ed2a68436010d91a3d289",
+            "declared": "cc-by-4.0"
+          }
+        ],
+        "gated": "auto",
+        "card_readable": false,
+        "problems": [
+          "model card not read: gated: the Hub does not serve the card without accepting the repo's terms"
+        ]
+      },
+      "evidence_sha256": "4af97de678b7ad54e835e52dada7fe4220014630481bcba0f1534c47a3d99553"
+    },
+    "proposal_id": "8",
+    "draft": "docs/results/2026-12-17-r6-intake-dryrun/drafts/nvidia-personaplex-7b-v1/fdaf4090a61c"
+  }
+]

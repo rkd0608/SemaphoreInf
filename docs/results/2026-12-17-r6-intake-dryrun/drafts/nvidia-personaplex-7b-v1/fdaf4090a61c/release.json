@@ -1,0 +1,102 @@
+{
+  "app": "catalog-nvidia-personaplex-7b-v1-20261218",
+  "catalog_model_id": "nvidia/personaplex-7b-v1",
+  "engine": {
+    "match": "nvidia/personaplex-*",
+    "engine": "vllm-omni",
+    "version": "0.34.0",
+    "image": "docker.io/vllm/vllm-omni:v0.34.0",
+    "adapter_engine": "vllm-omni-personaplex",
+    "mode": "duplex",
+    "gpus": 0,
+    "serve_args": null,
+    "plugin": "",
+    "notes": [
+      "vLLM-Omni 0.34 docs disagree on PersonaPlex duplex: check session.created.capabilities from the real server before listing it (R2 hand-over)."
+    ]
+  },
+  "licence_proposal": {
+    "proposed_class": "commercial_conditions",
+    "family": "nvidia-open-model-license",
+    "families": [
+      "nvidia-open-model-license",
+      "cc-by-4.0"
+    ],
+    "reasons": [
+      "declared nvidia-open-model-license matches family nvidia-open-model-license (pending its one-time family review); text from card license_link at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/ (sha256 a5b5428feccb)",
+      "base model kyutai/moshiko-pytorch-bf16@2bfc9ae6e890 declares cc-by-4.0: family cc-by-4.0's conditions also apply",
+      "the Hub repo is gated (auto); its terms are the licence above"
+    ],
+    "evidence": {
+      "collected_at": "2026-12-18T02:21:00.447766Z",
+      "repo": "nvidia/personaplex-7b-v1",
+      "revision": "fdaf4090a61cb315c138a1faee287ffd6c716309",
+      "declared_tag": "other",
+      "declared_name": "nvidia-open-model-license",
+      "declared_link": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+      "declared": "nvidia-open-model-license",
+      "hf_licence_files": [],
+      "text_source": {
+        "kind": "lab_page",
+        "url": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+        "sha256": "a5b5428feccb065ed91423e6b697d0fb362a0cbed030bc98e724f14f7318b456",
+        "bytes": 31402,
+        "markers": [
+          "NVIDIA Open Model License"
+        ],
+        "found_by": "card license_link"
+      },
+      "base_models": [
+        {
+          "repo": "kyutai/moshiko-pytorch-bf16",
+          "revision": "2bfc9ae6e89079a5cc7ed2a68436010d91a3d289",
+          "declared": "cc-by-4.0"
+        }
+      ],
+      "gated": "auto",
+      "card_readable": false,
+      "problems": [
+        "model card not read: gated: the Hub does not serve the card without accepting the repo's terms"
+      ]
+    },
+    "evidence_sha256": "4af97de678b7ad54e835e52dada7fe4220014630481bcba0f1534c47a3d99553"
+  },
+  "observation": {
+    "pipeline_tag": "audio-to-audio",
+    "library": "moshi",
+    "base_models": [
+      "kyutai/moshiko-pytorch-bf16"
+    ],
+    "licence_tag": "other",
+    "licence_name": "nvidia-open-model-license",
+    "licence_link": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+    "gated_mode": "auto",
+    "has_licence_file": false,
+    "licence_files": null,
+    "last_modified": "2026-03-02T18:03:29Z",
+    "weights_digest": "3ba57e49d471215b00d40764e5d0218d1648ec3c97dcfcacaed5609f78bdd0a5",
+    "weight_files": 2,
+    "card_sha256": "",
+    "likes": 3079,
+    "downloads_30d": 313323,
+    "observed_at": "2026-12-18T02:21:00.44769Z"
+  },
+  "release": {
+    "source": "huggingface",
+    "repo": "nvidia/personaplex-7b-v1",
+    "revision": "fdaf4090a61cb315c138a1faee287ffd6c716309",
+    "licence_id": "nvidia-open-model-license",
+    "licence_file_id": "",
+    "licence_url": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+    "gated": true,
+    "modality": "speech_to_speech",
+    "size_bytes": 17135667560,
+    "parameters": 8371408896,
+    "likes": 3079,
+    "downloads_30d": 313323,
+    "popularity_at": "2026-12-18T02:21:00.44769Z",
+    "intake_by": "hf-watcher",
+    "notes": "hf intake: pipeline audio-to-audio; card licence tag other with license_name \"nvidia-open-model-license\"; card: gated: the Hub does not serve the card without accepting the repo's terms"
+  },
+  "release_id": "rel_4ad9411d62ffa0a09eef"
+}

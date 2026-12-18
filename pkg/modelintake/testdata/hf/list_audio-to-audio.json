@@ -1,0 +1,37 @@
+[
+    {
+        "_id": "6b247b16117ef325aa926605",
+        "id": "cocktailpeanut/deformer",
+        "lastModified": "2026-12-18T00:15:20.000Z",
+        "sha": "c1b8a76c482d8960c879f5060bf16a8bea740069",
+        "pipeline_tag": "audio-to-audio"
+    },
+    {
+        "_id": "6b0e9e2aa193217118e139fb",
+        "id": "facebook/DeFormer",
+        "lastModified": "2026-12-17T22:28:51.000Z",
+        "sha": "83902a636e70ac95decf9f8a9c9d1e02f7027bb1",
+        "pipeline_tag": "audio-to-audio"
+    },
+    {
+        "_id": "6b1596017612721c64233e06",
+        "id": "ArifiLabs/llama-voice-gguf",
+        "lastModified": "2026-12-17T20:48:08.000Z",
+        "sha": "7b442d958d252bf05db3a31658a96e19cff60a3e",
+        "pipeline_tag": "audio-to-audio"
+    },
+    {
+        "_id": "6b1c91a57c5d0864f8b8c96b",
+        "id": "ArifiLabs/LavaSR-v2-GGUF",
+        "lastModified": "2026-12-17T20:48:04.000Z",
+        "sha": "dcd4e7fdd079c31419c46696cff7b7d64624ba31",
+        "pipeline_tag": "audio-to-audio"
+    },
+    {
+        "_id": "6b22049fc5bb04d912d4cf4c",
+        "id": "ArifiLabs/Overtone-GGUF",
+        "lastModified": "2026-12-17T20:48:03.000Z",
+        "sha": "e72f957ef1ca582febf5da02ffccd64e6d9fe0af",
+        "pipeline_tag": "audio-to-audio"
+    }
+]
