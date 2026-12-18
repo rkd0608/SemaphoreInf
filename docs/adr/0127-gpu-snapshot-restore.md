@@ -4,6 +4,12 @@ Status — direction accepted by the user, 2026-12-05 ET ([Plan 31](../plan/31-s
 M3). Promotes Plan 24 B5 from an idea to the selected cold-start approach, **subject to a
 go/no-go** after a desk study and one time-boxed GPU spike (paid, fresh approval). Not built.
 
+**Amended by [ADR-153](0153-modal-level-cold-start.md) (user, 2026-12-18).**
+- The spike starts now, in parallel with the startup-cache and image work; restore then runs on the ADR-131 warm host pool.
+- Snapshots become one of three layers, alongside prepared engines and startup caches.
+- Engines provide sleep/wake and pause/resume hooks.
+- The safety rules and go/no-go criteria below are unchanged.
+
 ## Context
 
 - vLLM startup is 56.9 s, about 87% of the 65.4 s vLLM recycle (Phase 2b, `--enforce-eager`).

@@ -4,6 +4,12 @@ Status — direction accepted by the user, 2026-12-05 ET ([Plan 31](../plan/31-s
 M4). Not built. Changes ADR-061's "one allocation is one container with one contained agent" and
 the current one-VM-per-allocation provisioning. Starts after ADR-127's go/no-go.
 
+**Amended by [ADR-153](0153-modal-level-cold-start.md) (user, 2026-12-18).**
+- The warm host pool is required for the cold-start targets, not a fallback if snapshots fail.
+- It follows the startup-cache work and ADR-127's spike verdict; it no longer waits for snapshots to succeed.
+- Placement prefers a host holding the snapshot, then one holding the files, then a new VM.
+- The isolation gates below are unchanged.
+
 2026-12-12 update: the user explicitly authorized proper Crusoe eight-H100 integration for
 production customers. [ADR-138](0138-provider-host-capacity-and-workload-placement.md) advances
 the necessary host/whole-GPU assignment boundary ahead of the older snapshot ordering and

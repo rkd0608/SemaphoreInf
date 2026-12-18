@@ -13,12 +13,42 @@
 9. [09 Serverless business models](../research_notes/GPU%20cold%20start%20architecture/09-serverless-models-multicloud.md): how serverless GPU companies source capacity across clouds, and what they bill for.
 10. [10 Our provider adapters](../research_notes/GPU%20cold%20start%20architecture/10-our-provider-adapters.md): what each SemaphoreInf adapter controls today.
 
+## Plan of record (user, 2026-12-18)
+
+The user set the requirement: **cold start at Modal and Baseten level**. The serverless-hosting idea (§11) is parked, and §11.1–11.2 and §11.5–11.6 are kept only as research. §11.3–11.4 still apply: they check the cold-start design against each cloud.
+
+The plan is recorded in [ADR-153](../docs/adr/0153-modal-level-cold-start.md), which amends ADR-127 and ADR-131. It changes §1 and §8 in three ways:
+- **Snapshots are a core track started now.** Snapshot restore (CRIU plus `cuda-checkpoint`, driven through containerd/runc) runs as a spike in parallel with the cache work. Until now it was the last, gated phase.
+- **The warm host pool is required.** No competitor reaches seconds without idle machines.
+- **Engines must be snapshot-ready:** sleep/wake hooks and a pause/resume handshake.
+
+**Targets (H100, p95):**
+
+| Start | Target |
+|---|---|
+| Warm host, snapshot restore | TTS ≤ 3 s, 8B vision ≤ 5–8 s, Qwen3-Omni on 2 GPUs ≤ 20 s |
+| Warm host, fresh process with caches | TTS ≤ 30 s, vision ≤ 45 s, Omni ≤ 90 s |
+| Fresh VM (Nebius) | ≤ 3–4 min, on ≤ 5% of starts |
+
+**Tracks:**
+
+| Track | What | Repository | Paid check |
+|---|---|---|---|
+| A | Prepared engines and snapshot hooks | semafore-engines | ~$15–25 |
+| B | Startup cache, image and disk, start timeline | SemaphoreInf | ~$35 |
+| C1 | Snapshot spike, ADR-127's go/no-go criteria | SemaphoreInf | ~$25–75 |
+| C2 | Warm host pool, then restore on it | SemaphoreInf | ~$20 of checks, plus ~$2,200–3,300 a month per pool H100 |
+
+A, B and C1 start together; C2 follows B and C1's verdict. None of it is approved.
+
 *Update, same day.* §11 answers two follow-up questions. Is Semafore's hosting serverless? Does the recommendation hold when we run on several clouds instead of RunPod? Short answers:
 - **Serverless:** yes, in the product sense, on capacity we rent from several clouds.
 - **Across clouds:** the architecture holds, and the shared-host part matters *more* there. Making it hold needs six pieces of per-provider work, listed in §11.4.
 - **Costs:** they now show Nebius's $4.50 per GPU-hour on-demand list price beside the ~$3.0 planning figure.
 
 ## 1. Recommendation in one page
+
+*Superseded in order and scope by the plan of record above and ADR-153. The layers below still stand; snapshots and the pool are now core work.*
 
 **Adopt "prepared starts".** Cold start is solved in three layers. Each layer is owned by one side and joined to the others by a small contract that any container may ignore (ADR-056's black-box rule):
 
@@ -382,6 +412,8 @@ The ADR-152 rule is `cost_per_session_minute = gpu_hourly × gpus ÷ (60 × sess
 4. **Decide on the preview pool budget** (about $2,200 a month per H100 host) and whether it counts against the preview loss caps.
 
 ## 11. Serverless hosting across many clouds
+
+*Parked by the user on 2026-12-18. §11.3 and §11.4 (the per-cloud check of the cold-start design) remain in force through ADR-153.*
 
 ### 11.1 Will Semafore's hosting be serverless?
 
