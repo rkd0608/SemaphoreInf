@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -494,7 +495,29 @@ func prepareArtifactJob(ctx context.Context, store *appartifact.LocalStore, id s
 		return "", err
 	}
 	expected := appdir.ArtifactPreparationResult{SpecSHA256: input.Job.SpecSHA256, ArtifactSHA256: input.Job.ArtifactSHA256}
-	return api.materialize(ctx, store, input.Job.Organization, input.Job.App, input.Spec, input.Grants, expected, input.Job.ExpiresAt, "/complete")
+	// Re-fetching the input re-signs the grants for the same job; the identity must not move.
+	refetch := func(ctx context.Context) ([]appartifact.ObjectGrant, error) {
+		var again appapi.ArtifactPreparationInput
+		if err := api.request(ctx, http.MethodPost, "/input", nil, -1, &again); err != nil {
+			return nil, err
+		}
+		if again.Job.ID != id || again.Job.SpecSHA256 != expected.SpecSHA256 || again.Job.ArtifactSHA256 != expected.ArtifactSHA256 {
+			return nil, errors.New("artifact preparation input changed while renewing grants")
+		}
+		return again.Grants, nil
+	}
+	return api.materialize(ctx, store, input.Job.Organization, input.Job.App, input.Spec, renewingGrants(input.Grants, refetch), expected, input.Job.ExpiresAt, "/complete")
+}
+
+// renewingGrants is a grant source that starts with the grants in hand and re-fetches after.
+func renewingGrants(first []appartifact.ObjectGrant, refetch appartifact.GrantSource) appartifact.GrantSource {
+	var used atomic.Bool
+	return func(ctx context.Context) ([]appartifact.ObjectGrant, error) {
+		if used.CompareAndSwap(false, true) {
+			return first, nil
+		}
+		return refetch(ctx)
+	}
 }
 
 // startImage, when set, is given the revision's verified image as soon as the worker knows it,
@@ -542,7 +565,19 @@ func prepareWorkerArtifactFrom(ctx context.Context, store *appartifact.LocalStor
 		defer cancel()
 		return "", api.request(jobCtx, http.MethodPost, "/artifacts/verified", body, -1, nil)
 	}
-	return api.materialize(ctx, store, input.Organization, input.App, input.Spec, input.Grants, expected, input.ExpiresAt, "/artifacts/verified")
+	// Re-posting the enrollment's artifact request re-signs its grants (ADR-150 amendment,
+	// hardening 2026-12-17): a large model can take longer than one ten-minute grant to fetch.
+	refetch := func(ctx context.Context) ([]appartifact.ObjectGrant, error) {
+		var again appapi.WorkerArtifactDelivery
+		if err := api.request(ctx, http.MethodPost, "/artifacts", nil, -1, &again); err != nil {
+			return nil, err
+		}
+		if again.Allocation != id || again.SpecSHA256 != expected.SpecSHA256 || again.ArtifactSHA256 != expected.ArtifactSHA256 {
+			return nil, errors.New("worker artifact input changed while renewing grants")
+		}
+		return again.Grants, nil
+	}
+	return api.materialize(ctx, store, input.Organization, input.App, input.Spec, renewingGrants(input.Grants, refetch), expected, input.ExpiresAt, "/artifacts/verified")
 }
 
 func artifactPreparationClient(path, token string) (artifactClient, error) {
@@ -559,7 +594,7 @@ func artifactPreparationClient(path, token string) (artifactClient, error) {
 }
 
 func (api artifactClient) materialize(ctx context.Context, store *appartifact.LocalStore, org, app string,
-	raw json.RawMessage, grants []appartifact.ObjectGrant, expected appdir.ArtifactPreparationResult,
+	raw json.RawMessage, grants appartifact.GrantSource, expected appdir.ArtifactPreparationResult,
 	expires time.Time, resultPath string,
 ) (string, error) {
 	spec, err := appspec.Parse(raw)
@@ -581,7 +616,7 @@ func (api artifactClient) materialize(ctx context.Context, store *appartifact.Lo
 		stopProgress = api.reportWeightProgress(jobCtx, spec.Artifacts.Files)
 		downloadCtx = appartifact.WithDownloadProgress(jobCtx, func(n int64) { weightBytes.Add(n) })
 	}
-	digest, report, err := store.PrepareFromObjectsReport(downloadCtx, org, spec, grants)
+	digest, report, err := store.PrepareFromObjectsRenewing(downloadCtx, org, spec, grants, appartifact.WorkerGrantRefresh)
 	// The last report lands before the verification, which ends the reporting window.
 	stopProgress()
 	if err != nil {

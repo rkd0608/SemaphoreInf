@@ -95,6 +95,8 @@ type grantSet struct {
 	mu       sync.Mutex
 	grants   []ObjectGrant
 	signedAt time.Time
+	// generation counts signings, so concurrent refusals of one set renew it once.
+	generation int
 }
 
 // ErrArtifactGrants is a failure to sign or re-sign download grants, not of the download.
@@ -117,6 +119,7 @@ func (g *grantSet) sign(ctx context.Context) error {
 		}
 	}
 	g.grants, g.signedAt = grants, time.Now()
+	g.generation++
 	return nil
 }
 

@@ -289,19 +289,36 @@ func (s *LocalStore) PrepareFromObjects(ctx context.Context, org string, spec ap
 // downloaded and how many were reused from the organization's file store. A bundle that
 // already exists is only verified, and reports nothing.
 func (s *LocalStore) PrepareFromObjectsReport(ctx context.Context, org string, spec appspec.Spec, grants []ObjectGrant) (string, PrepareReport, error) {
-	var report PrepareReport
 	if spec.Artifacts == nil || len(grants) != len(spec.Artifacts.Files) {
+		return "", PrepareReport{}, errors.New("artifact grants must match the spec manifest")
+	}
+	fixed := func(context.Context) ([]ObjectGrant, error) { return grants, nil }
+	return s.PrepareFromObjectsRenewing(ctx, org, spec, fixed, 0)
+}
+
+// PrepareFromObjectsRenewing is PrepareFromObjectsReport with grants from source: re-signed once
+// they are refreshAfter old (0 never by age) and whenever the object store refuses one, so a
+// download that outlives one grant's lifetime keeps going. A failed download keeps the parts that
+// landed and the next call resumes from them (resume_download.go).
+func (s *LocalStore) PrepareFromObjectsRenewing(ctx context.Context, org string, spec appspec.Spec, source GrantSource, refreshAfter time.Duration) (string, PrepareReport, error) {
+	var report PrepareReport
+	if spec.Artifacts == nil || source == nil {
 		return "", report, errors.New("artifact grants must match the spec manifest")
 	}
 	client, closeIdle := newObjectClient()
 	defer closeIdle()
 	digest, err := s.prepare(ctx, org, spec, func(payload string, _ []appspec.ArtifactFile) error {
+		files := spec.Artifacts.Canonical().Files
+		grants, err := newGrantSet(ctx, files, source, refreshAfter)
+		if err != nil {
+			return err
+		}
 		// The organization directory exists by now: prepare created it for the bundle.
 		store, err := s.blobs(org)
 		if err != nil {
 			return err
 		}
-		report, err = store.materialize(ctx, client, payload, spec.Artifacts.Canonical().Files, grants)
+		report, err = store.materialize(ctx, client, payload, files, grants)
 		return err
 	})
 	return digest, report, err
@@ -339,7 +356,7 @@ func objectURL(raw string) (*url.URL, error) {
 
 func downloadObject(ctx context.Context, client *http.Client, grant ObjectGrant, size int64, out io.Writer) error {
 	if !validObjectGrant(grant) {
-		return errors.New("invalid versioned artifact download grant")
+		return fmt.Errorf("%w: invalid versioned artifact download grant", errDownloadPermanent)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, grant.URL, nil)
 	if err != nil {
@@ -351,11 +368,14 @@ func downloadObject(ctx context.Context, client *http.Client, grant ObjectGrant,
 		return errors.New("artifact download request failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusForbidden {
+		return fmt.Errorf("%w (HTTP 403)", errGrantRefused)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("artifact download returned HTTP %d", resp.StatusCode)
 	}
 	if resp.Header.Get("X-Amz-Version-Id") != grant.Version || resp.ContentLength != size {
-		return errors.New("downloaded artifact version or size did not match")
+		return fmt.Errorf("%w: downloaded artifact version or size did not match", errDownloadPermanent)
 	}
 	n, err := io.Copy(out, io.LimitReader(contextReader{ctx, resp.Body}, size+1))
 	if err == nil && n != size {

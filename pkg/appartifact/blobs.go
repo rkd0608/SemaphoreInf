@@ -112,9 +112,10 @@ func (b blobStore) keep(payload string, file appspec.ArtifactFile) error {
 }
 
 // materialize fills the staged payload: each file is reused from the organization's store
-// when present and intact, and otherwise downloaded, verified and stored. Files are prepared
-// concurrently and their parts share a bounded number of download streams.
-func (b blobStore) materialize(ctx context.Context, client *http.Client, payload string, files []appspec.ArtifactFile, grants []ObjectGrant) (PrepareReport, error) {
+// when present and intact, and otherwise downloaded through a resumable partial, verified and
+// stored. Files are prepared concurrently and their parts share a bounded number of download
+// streams. Partials of files this manifest does not name are reaped first.
+func (b blobStore) materialize(ctx context.Context, client *http.Client, payload string, files []appspec.ArtifactFile, grants *grantSet) (PrepareReport, error) {
 	var (
 		report PrepareReport
 		mu     sync.Mutex
@@ -124,10 +125,15 @@ func (b blobStore) materialize(ctx context.Context, client *http.Client, payload
 	// and the rest link it, instead of downloading the same bytes twice or racing to discard a
 	// corrupt stored copy.
 	same := map[string]*sync.Mutex{}
+	keep := map[string]bool{}
 	for _, f := range files {
 		if same[f.SHA256] == nil {
 			same[f.SHA256] = &sync.Mutex{}
 		}
+		keep[strings.TrimPrefix(f.SHA256, "sha256:")] = true
+	}
+	if err := b.reapPartials(keep); err != nil {
+		return report, err
 	}
 	err := runBounded(ctx, len(files), weightDownloadFiles, func(ctx context.Context, i int) error {
 		file := files[i]
@@ -139,10 +145,10 @@ func (b blobStore) materialize(ctx context.Context, client *http.Client, payload
 			return fmt.Errorf("prepare artifact %s: %w", file.Path, err)
 		}
 		if !reused {
-			if err := downloadFile(ctx, client, payload, file, grants[i], streams); err != nil {
-				return fmt.Errorf("prepare artifact %s: %w", file.Path, err)
+			grant := func(ctx context.Context, part, stale int) (ObjectGrant, int, error) {
+				return grants.partAt(ctx, i, part, stale)
 			}
-			if err := b.keep(payload, file); err != nil {
+			if reused, err = b.download(ctx, client, payload, file, grants.parted(i), grant, streams); err != nil {
 				return fmt.Errorf("prepare artifact %s: %w", file.Path, err)
 			}
 		}
