@@ -19,6 +19,8 @@ SPEC.loader.exec_module(deploy)
 gate = deploy.release_gate
 
 OLD, NEW = "a" * 64, "b" * 64
+# Today's single-zone hosts; the second relay, API host and controller are opt-in.
+SINGLE_ZONE = tuple(n for n in deploy.ROLL_ORDER if n not in ("relay-b", "api-b", "controller-b"))
 
 
 class FakeEnv:
@@ -28,8 +30,8 @@ class FakeEnv:
         self.config = deploy.ENVS["prod"]
         self.outputs = {"artifact_bucket": "prod-artifacts-x", "target_groups": {}}
         self.api_origin = "https://api.example"
-        self.installed = dict.fromkeys(deploy.ROLL_ORDER, OLD)
-        self.restarts = dict.fromkeys(deploy.ROLL_ORDER, 0)
+        self.installed = dict.fromkeys(SINGLE_ZONE, OLD)
+        self.restarts = dict.fromkeys(SINGLE_ZONE, 0)
         self.crash_loop_with = crash_loop_with
         self.s3: dict[str, bytes] = {}
         self.syncs: list[tuple[str, str]] = []
@@ -39,7 +41,7 @@ class FakeEnv:
             self.s3["state/release.json"] = json.dumps(previous).encode()
 
     def nodes(self) -> dict[str, str]:
-        return {name: f"i-{name}" for name in deploy.ROLL_ORDER}
+        return {name: f"i-{name}" for name in SINGLE_ZONE}
 
     def ssm(self, instance: str, command: str, timeout: int = 900) -> str:
         name = instance.removeprefix("i-")
@@ -55,7 +57,7 @@ class FakeEnv:
         pid = 4000 + self.restarts[name]
         health = "LocalHealth=200\n"
         return (f"{gate.CHECK_MARK}\nBinarySha256={sha}\nActiveState=active\nNRestarts={self.restarts[name]}\n"
-                f"MainPID={pid}\n" + (health if name == "api" else ""))
+                f"MainPID={pid}\n" + (health if name in gate.API_HOSTS else ""))
 
     def aws(self, *args, stdin: bytes | None = None, timeout: int = 600) -> str:
         if args[:2] == ("s3", "cp"):
@@ -242,7 +244,7 @@ def test_failed_canary_rolls_back_the_whole_release(harness):
     with pytest.raises(SystemExit, match="rolled back"):
         run(env)
     assert set(env.installed.values()) == {OLD}
-    assert [name for name, sha in env.rolled() if sha == "a"] == list(deploy.ROLL_ORDER)
+    assert [name for name, sha in env.rolled() if sha == "a"] == list(SINGLE_ZONE)
     assert release_record(env)["rollback_reason"].startswith("canary fail")
 
 
@@ -364,3 +366,14 @@ def test_rollback_sets_aside_catalog_fields_the_previous_binary_cannot_read(harn
     assert pinned[0] == (NEW, None)  # the release itself: this checkout's own fields
     assert pinned[-1] == (OLD, ())
     assert release_record(env)["catalog_features"] == []
+
+
+def test_second_hosts_are_gated_like_their_role():
+    # Hardening E13-E15: api-b gets the API's local health probe and soak; the second relay
+    # and controller check their own units.
+    assert "LocalHealth" in gate.host_check_command("api-b")
+    assert gate.SOAK_S["api-b"] == gate.SOAK_S["api"]
+    assert gate.HOST_UNITS["relay-b"] == gate.HOST_UNITS["relay"]
+    assert gate.HOST_UNITS["controller-b"] == gate.HOST_UNITS["controller"]
+    assert deploy.role_script_name("relay-b") == "turn-bootstrap.sh"
+    assert deploy.role_script_name("api-b") == "service-bootstrap.sh"

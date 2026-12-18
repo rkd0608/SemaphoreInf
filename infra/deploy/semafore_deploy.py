@@ -59,7 +59,8 @@ AWS_CPU_PRICE_MICROS = 20800  # t3.small, eu-north-1 on-demand
 AWS_CPU_CAP = 4
 CA_DAYS = 3650
 GATEWAY_CERT_DAYS = 30
-ROLL_ORDER = ("relay", "analytics", "api", "controller", "gateway-a", "gateway-b")
+ROLL_ORDER = ("relay", "relay-b", "analytics", "api", "api-b", "controller", "controller-b",
+              "gateway-a", "gateway-b")
 HEALTH_TIMEOUT_S = 600
 
 NEBIUS = {
@@ -306,6 +307,9 @@ class Environment:
     def nodes(self) -> dict[str, str]:
         """Role host name -> instance ID, in rollout order."""
         found = {"relay": self.outputs["turn_instance_id"]}
+        # A second relay (hardening E15) is listed under outputs["relays"].
+        found.update({name: relay["instance_id"] for name, relay in self.outputs.get("relays", {}).items()
+                      if name != "relay"})
         found.update({name: host["instance_id"] for name, host in self.outputs["services"].items()})
         return {name: found[name] for name in ROLL_ORDER if name in found}
 
@@ -688,7 +692,7 @@ def renew_gateway_certificate(env: Environment, release: Release) -> None:
     env.put_parameter("gateway-runtime", json.dumps(gateway))
 
 
-ROLE_SCRIPTS = {"relay": "turn-bootstrap.sh", "analytics": "analytics-bootstrap.sh"}
+ROLE_SCRIPTS = {"relay": "turn-bootstrap.sh", "relay-b": "turn-bootstrap.sh", "analytics": "analytics-bootstrap.sh"}
 SCRIPT_DELIMITER = "SEMAFORE_BOOT_SCRIPT_END"
 
 

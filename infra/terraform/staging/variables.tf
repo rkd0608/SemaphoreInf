@@ -101,6 +101,36 @@ variable "gateway_count" {
   }
 }
 
+variable "controller_count" {
+  type        = number
+  default     = 1
+  description = "Controllers, one per zone (hardening E13). The second, controller-b, runs in zone 1; controllers coordinate through Postgres, so two never double-allocate."
+  validation {
+    condition     = contains([1, 2], var.controller_count)
+    error_message = "One or two controllers."
+  }
+}
+
+variable "api_count" {
+  type        = number
+  default     = 1
+  description = "API hosts behind the API load balancers, one per zone (hardening E14). The second, api-b, runs in zone 1. Hosted builds keep local source files: enable SEMA_BUILD_CONFIG on api only."
+  validation {
+    condition     = contains([1, 2], var.api_count)
+    error_message = "One or two API hosts."
+  }
+}
+
+variable "turn_count" {
+  type        = number
+  default     = 1
+  description = "TURN relays, one per zone (hardening E15). Gateways assign every session on each and hand out every relay's ICE servers."
+  validation {
+    condition     = contains([1, 2], var.turn_count)
+    error_message = "One or two TURN relays."
+  }
+}
+
 variable "operator_cidr" {
   type        = string
   description = "Approved staging browser and operator CIDR for W0."

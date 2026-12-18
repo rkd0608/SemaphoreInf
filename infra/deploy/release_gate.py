@@ -26,8 +26,13 @@ HOST_UNITS = {
     "controller": ("sema-stage.service", "/opt/semaphore/sema-app"),
     "gateway-a": ("sema-stage.service", "/opt/semaphore/sema-app"),
     "gateway-b": ("sema-stage.service", "/opt/semaphore/sema-app"),
+    # The second host of each role, one per zone (hardening E13-E15).
+    "relay-b": ("sema-turn.service", "/opt/semaphore/sema-turn"),
+    "api-b": ("sema-stage.service", "/opt/semaphore/sema-app"),
+    "controller-b": ("sema-stage.service", "/opt/semaphore/sema-app"),
 }
-SOAK_S = {"api": 120}
+API_HOSTS = ("api", "api-b")
+SOAK_S = {"api": 120, "api-b": 120}
 DEFAULT_SOAK_S = 30
 SOAK_POLL_S = 5
 HEALTH_PATH = "/v1/auth/providers"
@@ -64,7 +69,7 @@ class HostState:
 def host_check_command(role: str) -> str:
     unit, binary = HOST_UNITS[role]
     probe = ""
-    if role == "api":
+    if role in API_HOSTS:
         probe = (
             f"code=$(curl -s -o /dev/null -m 5 -w '%{{http_code}}' http://127.0.0.1:8080{HEALTH_PATH} || true); "
             'echo "LocalHealth=$code"; '
@@ -135,13 +140,13 @@ def verify_host(
         )
     if first.active != "active" or first.pid == 0:
         raise GateFailed(f"{role}: service is {first.active or 'unknown'} after restart")
-    if role == "api" and first.local_health != 200:
+    if role in API_HOSTS and first.local_health != 200:
         raise GateFailed(f"{role}: API on the host answered {first.local_health} for {HEALTH_PATH}")
     soak = SOAK_S.get(role, DEFAULT_SOAK_S)
     failures = run = 0
     for _ in range(max(1, soak // SOAK_POLL_S)):
         sleep(SOAK_POLL_S)
-        if role == "api":
+        if role in API_HOSTS:
             # One dropped public probe is noise; two in a row is an outage.
             run = 0 if healthy(env.api_origin) else run + 1
             failures = max(failures, run)

@@ -419,3 +419,48 @@ run "no_api_check_unless_requested" {
     error_message = "The paid Route 53 check exists only where api_availability_check is set."
   }
 }
+
+# Hardening E13-E15: two controllers, two API hosts and two TURN relays, each pair across
+# zones; the API hosts sit behind both API load balancers and their health check is /readyz.
+run "zone_redundant_control_plane" {
+  command = apply
+
+  variables {
+    controller_count = 2
+    api_count        = 2
+    turn_count       = 2
+  }
+
+  assert {
+    condition = alltrue([
+      length(aws_instance.service) == 7,
+      aws_instance.service["controller"].subnet_id != aws_instance.service["controller-b"].subnet_id,
+      aws_instance.service["api"].subnet_id != aws_instance.service["api-b"].subnet_id,
+      one(aws_instance.service["api-b"].root_block_device).volume_size == 80,
+      aws_instance.service["api-b"].iam_instance_profile == aws_iam_instance_profile.service["api"].name,
+      aws_instance.service["controller-b"].iam_instance_profile == aws_iam_instance_profile.service["controller"].name,
+    ])
+    error_message = "The second controller and API host run in the other zone with their role's profile and disk."
+  }
+  assert {
+    condition = alltrue([
+      toset(keys(aws_lb_target_group_attachment.service)) == toset(["public-api", "internal-api", "public-api-api-b", "internal-api-api-b", "gateway-a", "gateway-b"]),
+      aws_lb_target_group.service["public-api"].health_check[0].path == "/readyz",
+      aws_lb_target_group.service["public-api"].health_check[0].matcher == "200",
+    ])
+    error_message = "Both API hosts serve both API load balancers, health-checked on /readyz."
+  }
+  assert {
+    condition     = length(module.turn_b) == 1 && toset(keys(output.relays)) == toset(["relay", "relay-b"]) && length(aws_vpc_security_group_ingress_rule.ssm_https) >= 7
+    error_message = "A second TURN relay exists, is listed for the gateways and reaches Systems Manager."
+  }
+}
+
+run "single_zone_defaults_unchanged" {
+  command = plan
+
+  assert {
+    condition     = length(module.turn_b) == 0 && toset(keys(aws_lb_target_group_attachment.service)) == toset(["public-api", "internal-api", "gateway-a", "gateway-b"])
+    error_message = "The defaults keep one controller, one API host and one relay, with unchanged state addresses."
+  }
+}

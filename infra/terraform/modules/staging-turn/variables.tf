@@ -83,3 +83,13 @@ variable "worker_ice_port" {
     error_message = "Use an integer worker ICE port from 1 to 65535."
   }
 }
+
+variable "name_suffix" {
+  type        = string
+  default     = ""
+  description = "Distinguishes a second relay's resource names (for example \"-b\"); the run tag stays run_id."
+  validation {
+    condition     = can(regex("^(-[a-z])?$", var.name_suffix))
+    error_message = "Empty or a dash and one letter."
+  }
+}

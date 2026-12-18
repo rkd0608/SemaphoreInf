@@ -333,7 +333,10 @@ def bootstrap_staging(
             json.dumps(
                 {
                     "environment": {},
-                    "turn_control_url": relay["control_url"],
+                    # Every relay, one per zone (hardening E15).
+                    "turn_control_url": ",".join(
+                        r["control_url"] for r in outputs.get("relays", {"relay": relay}).values()
+                    ),
                     "files": pem(gateway, "ca.pem", "gateway.pem", "gateway-key.pem"),
                     **(
                         {"database_pool_max_conns": inputs["database"]["pool_max_conns"]}
@@ -453,7 +456,7 @@ def bootstrap_staging(
 
     def start_service(name):
         host = outputs["services"][name]
-        role = "gateway" if name.startswith("gateway-") else name
+        role = outputs["services"][name].get("role") or ("gateway" if name.startswith("gateway-") else name)
         start(
             name,
             host["instance_id"],
@@ -481,10 +484,22 @@ def bootstrap_staging(
         relay_ready = pool.submit(
             start, "relay", outputs["turn_instance_id"], "turn-bootstrap.sh", turn_env
         )
+        second_relays = [
+            pool.submit(start, name, r["instance_id"], "turn-bootstrap.sh", {
+                **turn_env,
+                "TURN_HOSTNAME": r["hostname"],
+                "TURN_PRIVATE_IP": r["private_ip"],
+            })
+            for name, r in outputs.get("relays", {}).items() if name != "relay"
+        ]
         pool.submit(
             start, "analytics", analytics["instance_id"], "analytics-bootstrap.sh", analytics_env
         ).result()
         start_service("api")
         relay_ready.result()
-        for task in [pool.submit(start_service, name) for name in (*gateways, "controller")]:
+        for task in second_relays:
+            task.result()
+        # The API's second host (if any) starts after the first has migrated the schema.
+        followers = sorted(n for n in outputs["services"] if n in ("api-b", "controller-b"))
+        for task in [pool.submit(start_service, name) for name in (*gateways, "controller", *followers)]:
             task.result()
