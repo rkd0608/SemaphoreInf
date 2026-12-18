@@ -14,7 +14,8 @@ always contains everything — main is merged into it whenever main moves, and i
 after every merge. Session branches are pushed to origin when they report. Merges are `--no-ff`;
 never force-push, rebase, `reset --hard` or delete a shared branch; a branch or worktree is removed
 only after `git branch --merged` shows the integration branch contains it.
-Latest hardware was H100 80GB, not L4. Its initial worker-readiness refusal remains unresolved.
+Latest hardware was H100 80GB, not L4. The 2026-11-06 readiness refusal was one v0.27 engine run's
+pause/resume settlement precondition (root cause unproved); it is not a general H100 worker fault.
 
 For a supplied handover packet, read its `CLAUDE.md` and `state.json`. There is no writer
 ownership or lock: other Codex or Claude sessions may be working in this checkout at the same time,
