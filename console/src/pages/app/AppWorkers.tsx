@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { useWorkers } from "../../api/hooks";
 import type { ConsoleWorker } from "../../api/schemas";
+import { Pager, usePaged } from "../../components/pager";
 import { Badge, Card, Empty, Freshness, LoadError, Meter, Notice, SkeletonRows } from "../../components/ui";
 import { phaseLabel, phaseTone, workerId, workerRegion } from "../../lib/events";
 import { formatMinutes, formatPercent, shortId } from "../../lib/format";
@@ -21,6 +22,7 @@ export function AppWorkers() {
   const workers = useWorkers(org.id, app.app);
   const now = useNow();
   const list = [...(workers.data?.workers ?? [])].sort((a, b) => ORDER.indexOf(a.phase) - ORDER.indexOf(b.phase));
+  const paged = usePaged(list);
   const counts = list.reduce<Record<string, number>>((acc, w) => ({ ...acc, [w.phase]: (acc[w.phase] ?? 0) + 1 }), {});
   const shown = ORDER.filter((p) => (counts[p] ?? 0) > 0);
 
@@ -56,7 +58,7 @@ export function AppWorkers() {
                 </tr>
               </thead>
               <tbody>
-                {list.map((w) => {
+                {paged.rows.map((w) => {
                   const ratio = w.slots === 0 ? null : w.busy / w.slots;
                   const gpu = gpuSummary(w.gpu, now);
                   const faulted = faultedGPUs(w.devices);
@@ -90,6 +92,7 @@ export function AppWorkers() {
             </table>
           </div>
         )}
+        {list.length > 0 && <Pager paged={paged} noun="workers" />}
       </Card>
       <Notice>
         <strong>Semafore chooses where workers run.</strong> Each new worker goes where your app's hardware is available at the lowest price; stopped workers stay listed for an hour.

@@ -8,6 +8,7 @@ const PATHS = {
   settings: "M4 6h10M18 6h2M4 12h3M11 12h9M4 18h12M20 18h0M16 4v4M9 10v4M18 16v4",
   chevron: "m7 10 5 5 5-5",
   right: "m9 6 6 6-6 6",
+  left: "m15 6-6 6 6 6",
   check: "m5 12.5 4.5 4.5L19 7.5",
   copy: "M9 9h10v11H9zM5 15V4h10",
   alert: "M12 8v5M12 16.5h.01M10.3 3.8 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0",

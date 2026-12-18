@@ -305,6 +305,44 @@
 .table-wrap {
   overflow-x: auto;
 }
+/* A list that grows while you watch (events, timelines, live tables) scrolls inside its card instead
+   of stretching the page; the header row stays in view. */
+.scroll-region {
+  max-height: min(560px, 62vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.scroll-region thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px 10px 18px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.pager-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pager-controls .btn-icon {
+  width: 28px;
+}
+.pager-page {
+  min-width: 92px;
+  text-align: center;
+  color: var(--text-2);
+}
 table.data {
   width: 100%;
   border-collapse: collapse;
@@ -423,6 +461,145 @@ table.data {
 }
 .input[aria-invalid="true"] {
   border-color: var(--bad);
+}
+
+/* Select. The platform control draws its own arrow flush against the edge and opens an OS menu
+   that ignores the theme, so the closed control is drawn here: same height, type and padding as
+   an input, and one chevron with room around it. Browsers that support customizable selects
+   (appearance: base-select) also get an in-page option list styled like the console's menus;
+   the rest keep their native list, themed through color-scheme. */
+.select {
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 34px 0 11px;
+  font-size: 13.5px;
+  line-height: 34px;
+  color: var(--text);
+  cursor: pointer;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background-color: var(--bg-sunken);
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 14px 14px;
+}
+.select.select-sm {
+  height: 30px;
+  line-height: 28px;
+  font-size: 13px;
+  text-transform: capitalize;
+}
+.select:hover {
+  border-color: color-mix(in srgb, var(--text) 26%, transparent);
+}
+.select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.select option {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+@supports (appearance: base-select) {
+  .select,
+  .select::picker(select) {
+    appearance: base-select;
+  }
+  .select {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px 0 11px;
+    background-image: none;
+  }
+  .field > .select {
+    display: flex;
+  }
+  .select::picker-icon {
+    content: "";
+    width: 14px;
+    height: 14px;
+    margin-left: auto;
+    flex: none;
+    background: var(--select-chevron) center / 14px 14px no-repeat;
+    transition: transform 0.16s ease;
+  }
+  .select:open::picker-icon {
+    transform: rotate(180deg);
+  }
+  .select:open {
+    border-color: var(--focus);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent);
+  }
+  .select::picker(select) {
+    min-width: anchor-size(width);
+    max-height: min(320px, 50vh);
+    margin-block: 6px;
+    padding: 5px;
+    overflow-y: auto;
+    border: 0;
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    color: var(--text);
+    box-shadow: var(--shadow-pop);
+    opacity: 0;
+    transform: translateY(-4px);
+    transition: opacity 0.14s ease-out, transform 0.14s ease-out, overlay 0.14s allow-discrete, display 0.14s allow-discrete;
+  }
+  .select:open::picker(select) {
+    opacity: 1;
+    transform: none;
+  }
+  @starting-style {
+    .select:open::picker(select) {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  .select option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 30px;
+    padding: 5px 8px;
+    line-height: 1.35;
+    border-radius: var(--radius-sm);
+    background: none;
+    font-size: 13.5px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .select option:hover,
+  .select option:focus-visible {
+    background: var(--hover);
+    outline: none;
+  }
+  .select option:checked {
+    font-weight: 550;
+  }
+  .select option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--brand);
+    content: "✓";
+    font-size: 12px;
+  }
+  .select option:disabled {
+    color: var(--text-3);
+    cursor: not-allowed;
+  }
+  .select optgroup {
+    padding-top: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
 }
 .checks {
   display: grid;
@@ -665,6 +842,25 @@ dialog.modal[open] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   tab-size: 2;
+}
+.log.live-log {
+  max-height: min(560px, 62vh);
+}
+.log-row {
+  display: grid;
+  grid-template-columns: 96px 92px minmax(0, 1fr);
+  gap: 12px;
+}
+@media (max-width: 700px) {
+  /* Time and worker on their own line, so the message gets the full width. */
+  .log-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 10px;
+    padding: 3px 0;
+  }
+  .log-row > :last-child {
+    grid-column: 1 / -1;
+  }
 }
 .log.inset {
   border: 1px solid var(--border);

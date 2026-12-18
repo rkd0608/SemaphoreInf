@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>05 App Test tab · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="apps" data-credit="18.40" data-regime="paying" data-label="05 · App Test tab">
+<div id="content">
+  <header class="page-head">
+    <div>
+      <div class="eyebrow"><a href="#">Apps</a> / <span id="appname">support-voice</span></div>
+      <h1 class="page-title" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><span id="apptitle">support-voice</span> <span class="badge" data-tone="good">Serving</span></h1>
+      <p class="page-sub" id="appsub">Dedicated copy of <span class="mono">qwen/qwen3-omni@2026-12-17</span> · 2× H100 per replica · 1 of 2 replicas ready</p>
+    </div>
+    <div class="head-actions"><span class="freshness"><span class="live-dot"></span>Live</span></div>
+  </header>
+  <nav class="tabs" aria-label="App sections"><a class="tab" href="#">Overview</a><a class="tab" href="#">Sessions</a><a class="tab" href="#">Workers</a><a class="tab" href="#">Deployments</a><a class="tab" href="#">Logs</a><a class="tab" href="#">Diagnostics</a><a class="tab active" href="#">Test</a></nav>
+  <div id="body"></div>
+</div>
+<script type="module">
+const mode = new URLSearchParams(location.search).get("mode") ?? "adapter";
+const body = document.getElementById("body");
+if (mode === "adapter") {
+  body.innerHTML = `
+  <div class="pg-spread" style="margin-bottom:14px">
+    <div class="notice" style="flex:1"><i data-icon="info"></i><div>This app speaks the realtime protocol (<span class="mono">session.realtime_adapter: 2026-12-17</span>), so you get the full playground, called the way your clients will: <span class="mono">model=support-voice</span>. Sessions on your own app aren't charged per minute; you pay for replica time.</div></div>
+    <div class="segmented" role="group" aria-label="Test mode"><button aria-pressed="true">Realtime playground</button><button>Raw console</button></div>
+  </div>
+  <div data-session="live" data-target="app" data-regime="paying" data-model="qwen3-omni"></div>`;
+} else {
+  document.getElementById("appname").textContent = "voice-concierge";
+  document.getElementById("apptitle").textContent = "voice-concierge";
+  document.getElementById("appsub").innerHTML = "Custom image · L40S · 3 of 3 replicas ready";
+  body.innerHTML = `
+  <div class="pg-spread" style="margin-bottom:14px">
+    <div class="notice" style="flex:1"><i data-icon="info"></i><div><strong>Raw console.</strong> This app doesn't declare the realtime adapter, so the voice playground isn't available; send frames the way a client would. <a class="pg-link" href="#">Add the adapter to get transcript, latency and Get code →</a></div></div>
+    <div class="segmented" role="group" aria-label="Test mode"><button>Realtime playground</button><button aria-pressed="true">Raw console</button></div>
+  </div>
+  <div class="grid cols-even">
+    <section class="card"><header class="card-head"><h2 class="card-title">Request</h2></header><div class="card-body stack">
+      <div class="field"><span>Transport</span><div class="segmented" role="group"><button aria-pressed="true">WebSocket</button><button>HTTP streaming</button><button>WebRTC</button></div><small>Use the transport your app's spec declares.</small></div>
+      <label class="field"><span>Message</span><textarea class="input mono" rows="4" style="height:auto;padding:8px 11px">{"type":"hello","lang":"en"}</textarea><small>Sent as one text message after the session opens.</small></label>
+      <div class="pg-row"><button class="btn btn-primary" type="button">Send</button><button class="btn" type="button">Send binary file…</button></div></div></section>
+    <section class="card"><header class="card-head"><h2 class="card-title">Result</h2><span class="card-note">Latest run</span></header><div class="card-body stack">
+      <div class="grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+        <div class="card kpi"><div class="kpi-label">Grant</div><div class="kpi-value num">84<small>ms</small></div></div>
+        <div class="card kpi"><div class="kpi-label">First output</div><div class="kpi-value num">212<small>ms</small></div></div>
+        <div class="card kpi"><div class="kpi-label">Total</div><div class="kpi-value num">1,904<small>ms</small></div></div></div>
+      <ul class="pg-events" style="border-radius:var(--radius);border:1px solid var(--border)">
+        <li data-dir="out"><span class="t">00:00.000</span><span class="dir">→</span><span class="name">text <span class="meta">29 B</span></span></li>
+        <li data-dir="in"><span class="t">00:00.212</span><span class="dir">←</span><span class="name">text <span class="meta">{"type":"ready"} · 16 B</span></span></li>
+        <li data-dir="in"><span class="t">00:00.390</span><span class="dir">←</span><span class="name">binary <span class="meta">4,800 B</span></span></li>
+        <li data-dir="in"><span class="t">00:01.904</span><span class="dir">←</span><span class="name">close 1000 <span class="meta">closed</span></span></li>
+      </ul></div></section>
+  </div>`;
+}
+</script>
+<script type="module" src="assets/pg.js"></script>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

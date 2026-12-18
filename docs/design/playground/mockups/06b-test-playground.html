@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>06b Test mode playground · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="test" data-nav="models" data-label="06b · Test mode: fakes and simulate">
+<div id="content">
+  <div data-model-head="fake-turn" data-tab="playground" data-viewer="strict"></div>
+
+  <section class="card" style="margin-bottom:14px">
+    <header class="card-head"><h2 class="card-title">Simulate an outcome</h2><span class="card-note">sent as <span class="mono">x_semafore.simulate</span> on the test grant</span></header>
+    <div class="card-body pg-sim">
+      <label class="field"><span>Outcome</span><select class="select">
+        <option>None: a normal session</option>
+        <option>concurrency_limit_reached (429 at connect)</option>
+        <option selected>insufficient_credit after N seconds</option>
+        <option>credits_low at N seconds</option>
+        <option>going_away (drain) after N seconds</option>
+        <option>model_error after N seconds</option>
+        <option>unjoined (no client event in 10 s)</option>
+        <option>idle_timeout</option>
+      </select></label>
+      <label class="field"><span>After</span><input class="input num" value="30 s" /></label>
+      <div class="field"><span>Expect</span><p class="pg-mini" style="margin:0"><span class="mono">semafore.credits.low</span> → <span class="mono">going_away</span> (insufficient_credit) → close <span class="mono">1008</span>, end reason <span class="mono">insufficient_credit</span></p></div>
+    </div>
+    <div class="card-body" style="padding-top:0"><div class="pg-row"><span class="pg-mini">Fake ledger:</span><span class="chip">balance $1.00</span><span class="chip">regime strict</span><button class="btn btn-sm" type="button"><i data-icon="clock" data-size="13"></i>Advance clock 60 s</button><button class="btn btn-sm btn-ghost" type="button">Reset ledger</button></div></div>
+  </section>
+
+  <div data-session="live" data-target="test" data-regime="strict" data-model="fake-turn"></div>
+</div>
+<script type="module" src="assets/pg.js"></script>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

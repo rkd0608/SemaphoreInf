@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>07d API key and first call · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="models" data-credit="14.70" data-regime="paying" data-label="07d · API key, then first API call">
+<div id="content">
+  <div data-model-head="qwen3-omni" data-tab="api" data-viewer="paying"></div>
+  <div class="grid cols-2">
+    <section class="card">
+      <header class="card-head"><h2 class="card-title">From playground to production</h2><span class="card-note">3 of 4 done</span></header>
+      <div class="card-body">
+        <ul class="pg-checklist">
+          <li data-s="done"><span class="n"><i data-icon="check" data-size="12"></i></span><span class="what">Tried it in the playground<small>3 sessions · 12:40 · median first audio 402 ms</small></span><span></span></li>
+          <li data-s="done"><span class="n"><i data-icon="check" data-size="12"></i></span><span class="what">Added $10 credit<small>your org is now on paid credit: no 5-minute or daily limits</small></span><span></span></li>
+          <li data-s="done"><span class="n"><i data-icon="check" data-size="12"></i></span><span class="what">Created key <span class="mono">travel-backend</span><small><span class="mono">svc_…8c1d</span> · models:invoke</small></span><span></span></li>
+          <li data-s="now"><span class="n">4</span><span class="what">Waiting for your first API session…<small>run the code you copied; it appears here within a few seconds</small></span><span class="pg-temp" data-temp="starting"><i></i>listening</span></li>
+        </ul>
+      </div>
+    </section>
+    <section class="card">
+      <header class="card-head"><h2 class="card-title">First API session</h2><span class="card-note">what it looks like when it lands</span></header>
+      <div class="card-body stack" style="gap:10px">
+        <div class="notice" style="border-color:color-mix(in srgb,var(--good) 35%,transparent);background:var(--good-bg)"><i data-icon="check"></i><div><strong>First API session received.</strong> 14:31 from key <span class="mono">travel-backend</span> · <span class="mono">qwen/qwen3-omni@2026-12-17</span> · 0:42 · <span class="ph">$0.042</span> · first audio 398 ms. <a class="pg-link" href="#">Open session</a></div></div>
+        <p class="pg-mini">Next: watch usage on the Usage page, set a monthly limit, or deploy a dedicated copy when traffic is steady.</p>
+      </div>
+    </section>
+  </div>
+
+  <div class="pg-scrim"></div>
+  <div class="pg-modal-wrap">
+    <dialog class="modal" open>
+      <div class="modal-head"><h2>Key created</h2><p>Copy it now; it won't be shown again. Put it in your backend's <span class="mono">SEMAFORE_API_KEY</span>, never in a browser.</p></div>
+      <div class="modal-body">
+        <div class="secret"><code>svc_4b1c7e…(64 hex)…8c1d</code><button class="btn btn-sm" type="button"><i data-icon="copy" data-size="13"></i>Copy</button></div>
+        <dl class="facts" style="font-size:13px"><dt>Name</dt><dd>travel-backend</dd><dt>Scope</dt><dd class="mono">models:invoke</dd><dt>Models</dt><dd>Commercial catalog models and your org's apps</dd></dl>
+        <div class="notice"><i data-icon="code"></i><div>Your Get code snippet already reads <span class="mono">SEMAFORE_API_KEY</span>. <a class="pg-link" href="07c-get-code.html">Open it again</a></div></div>
+      </div>
+      <div class="modal-foot"><button class="btn btn-primary" type="button">I've copied it</button></div>
+    </dialog>
+  </div>
+</div>
+<script type="module" src="assets/pg.js"></script>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

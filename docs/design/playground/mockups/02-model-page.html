@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>02 Model page · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="anon" data-nav="models" data-label="02a · Model page (anonymous)">
+<div id="content">
+  <div data-model-head="qwen3-omni" data-tab="overview" data-viewer="anon"></div>
+
+  <div class="grid cols-2">
+    <div class="stack">
+      <section class="card">
+        <header class="card-head"><h2 class="card-title">Listen first</h2><span class="card-note">recorded during our qualification run, 2026-12-17 · no sign-in needed</span></header>
+        <div class="card-body pg-samples">
+          <div class="pg-sample">
+            <button class="pg-play" type="button" aria-label="Play sample"><i data-icon="play" data-size="15"></i></button>
+            <div class="pg-sample-body"><span class="pg-sample-title">Travel help, with an interruption</span><div class="bars" data-bars="90" data-seed="s1" data-pattern="uuummmmmuummmmmmm"></div></div>
+            <span class="pg-mini num">0:48 · first audio <b style="color:var(--good)">402 ms</b> median</span>
+          </div>
+          <div class="pg-sample">
+            <button class="pg-play" type="button" aria-label="Play sample"><i data-icon="play" data-size="15"></i></button>
+            <div class="pg-sample-body"><span class="pg-sample-title">Customer support: order lookup (voice Ethan)</span><div class="bars" data-bars="90" data-seed="s2" data-pattern="uummmmuuummmmmuumm"></div></div>
+            <span class="pg-mini num">1:12 · first audio <b style="color:var(--good)">395 ms</b> median</span>
+          </div>
+          <div class="pg-sample">
+            <button class="pg-play" type="button" aria-label="Play sample"><i data-icon="play" data-size="15"></i></button>
+            <div class="pg-sample-body"><span class="pg-sample-title">Switching language mid-conversation (EN → ES)</span><div class="bars" data-bars="90" data-seed="s3" data-pattern="uummmmmmuuummmmmmm"></div></div>
+            <span class="pg-mini num">0:56 · first audio <b style="color:var(--good)">431 ms</b> median</span>
+          </div>
+          <p class="pg-mini">Grey is the speaker, blue is the model. Each sample has its transcript and event log: <a class="pg-link" href="#">open sample details</a>.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <header class="card-head"><h2 class="card-title">What works (conformance)</h2><span class="card-note">OpenAI Realtime subset · suite run 2026-12-17 · <a class="pg-link" href="#">raw results</a></span></header>
+        <div class="table-wrap" style="padding-top:8px">
+          <table class="data">
+            <thead><tr><th>Feature</th><th>Status</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td>Session, audio in and out (PCM 24 kHz, G.711)</td><td><span class="pg-yes"><i data-icon="check" data-size="14"></i>Supported</span></td><td class="muted">Resampled in the adapter</td></tr>
+              <tr><td>Server VAD and semantic VAD; manual commit</td><td><span class="pg-yes"><i data-icon="check" data-size="14"></i>Supported</span></td><td class="muted"></td></tr>
+              <tr><td>Barge-in and <span class="mono">response.cancel</span></td><td><span class="pg-yes"><i data-icon="check" data-size="14"></i>Supported</span></td><td class="muted"></td></tr>
+              <tr><td>Text input</td><td><span class="pg-yes"><i data-icon="check" data-size="14"></i>Supported</span></td><td class="muted"></td></tr>
+              <tr><td>Input transcription</td><td><span class="pg-no"><i data-icon="x" data-size="14"></i>Not supported</span></td><td class="muted">Not in vLLM-Omni 0.34 turn mode</td></tr>
+              <tr><td><span class="mono">conversation.item.truncate</span></td><td><span class="pg-no"><i data-icon="x" data-size="14"></i>Not supported</span></td><td class="muted">Returns <span class="mono">unsupported_operation</span></td></tr>
+              <tr><td>Function tools</td><td><span class="pg-part"><i data-icon="alert" data-size="14"></i>Verify</span></td><td class="muted">To be settled by the pilot run (R7)</td></tr>
+              <tr><td>Session resume</td><td><span class="pg-no"><i data-icon="x" data-size="14"></i>Not supported</span></td><td class="muted">Reconnect and replay history instead</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <header class="card-head"><h2 class="card-title">Licence and notices</h2><span class="card-note">licence class <span class="mono">commercial</span></span></header>
+        <div class="card-body stack" style="gap:10px">
+          <dl class="facts">
+            <dt>Licence</dt><dd>Apache-2.0 · <a class="pg-link" href="#">licence file</a> · <a class="pg-link" href="#">Qwen/Qwen3-Omni-30B-A3B-Instruct</a> at <span class="mono">a1b2c3d</span></dd>
+            <dt>You may</dt><dd>Use it in commercial products through the API, and deploy a dedicated copy.</dd>
+            <dt>Preview means</dt><dd>Runs the lab's model on a stock open engine. <b>No SLA.</b> Latency is our measured best effort. May be withdrawn with 30 days' notice; a tuned Semafore engine can replace it behind the same name.</dd>
+            <dt>Revisions</dt><dd><span class="mono">qwen/qwen3-omni</span> follows the newest revision. Pin <span class="mono">qwen/qwen3-omni@2026-12-17</span> to keep this one; pins get 90 days' notice before they retire.</dd>
+            <dt>Prices</dt><dd>30 days' notice before any increase.</dd>
+          </dl>
+        </div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <div class="card kpi">
+        <div class="kpi-label">Price <span class="ph-tag">placeholder</span></div>
+        <div class="kpi-value num"><span class="ph">$0.06</span><small>per connected minute</small></div>
+        <div class="kpi-foot">Billed per second from the model's first event. Queueing, warm-up and failed setup are free. Silence is billed at the full rate.</div>
+      </div>
+
+      <section class="card">
+        <header class="card-head"><h2 class="card-title">Talk to it live</h2><span class="card-note">warm now</span></header>
+        <div class="card-body stack" style="gap:12px">
+          <p class="muted">Sign up and get <b style="color:var(--text)">$5 of free credit</b>: about 80 minutes with this model at the preview price. Live sessions need an account; we don't offer anonymous sessions.</p>
+          <ul class="pg-checklist">
+            <li><span class="n">1</span><span class="what">Sign up with a verified email<small>no card</small></span><span></span></li>
+            <li><span class="n">2</span><span class="what">Talk in the playground<small>5-minute sessions, 30 minutes a day on free credit</small></span><span></span></li>
+            <li><span class="n">3</span><span class="what">Get code pinned to this revision<small>add credit to create a live API key</small></span><span></span></li>
+          </ul>
+          <a class="btn btn-primary" href="07a-signup.html"><i data-icon="mic" data-size="15"></i>Sign up to talk · $5 free</a>
+        </div>
+      </section>
+
+      <section class="card">
+        <header class="card-head"><h2 class="card-title">Deploy a dedicated copy</h2><span class="card-note">your own replicas, your app name</span></header>
+        <div class="card-body pg-calc">
+          <p class="pg-mini">Copies this revision into your org as an app. You call it with <span class="mono">model=&lt;your-app-name&gt;</span> and pay per replica-second instead of per minute.</p>
+          <div class="pg-slider"><div class="pg-spread"><span>Your talk time per month</span><span>40,000 min</span></div><input class="pg-range" type="range" value="25" /></div>
+          <div class="pg-breakeven">
+            <svg viewBox="0 0 300 96" preserveAspectRatio="none" aria-label="Break-even chart">
+              <line x1="0" y1="34" x2="300" y2="34" stroke="var(--series-2)" stroke-width="2" />
+              <line x1="0" y1="92" x2="300" y2="6" stroke="var(--series-1)" stroke-width="2" />
+              <line x1="200" y1="0" x2="200" y2="96" stroke="var(--border-strong)" stroke-dasharray="3 3" />
+              <line x1="75" y1="0" x2="75" y2="96" stroke="var(--brand)" stroke-width="1.5" />
+            </svg>
+          </div>
+          <div class="pg-legend"><span><i style="background:var(--series-1)"></i>Per minute (<span class="ph">$0.06</span>)</span><span><i style="background:var(--series-2)"></i>Dedicated, 1 replica (2× H100, <span class="ph">$12.80/h</span>)</span><span><i style="background:var(--brand)"></i>You</span></div>
+          <dl class="facts" style="font-size:13px">
+            <dt>Per minute</dt><dd class="num"><span class="ph">$2,400</span> / month</dd>
+            <dt>Dedicated</dt><dd class="num"><span class="ph">$9,344</span> / month always on · fits ~<span class="ph">24</span> concurrent sessions</dd>
+            <dt>Break-even</dt><dd class="num">about <span class="ph">156,000</span> min/month (≈ 3.6 sessions all day, every day)</dd>
+          </dl>
+          <div class="notice"><i data-icon="info"></i><div>At your volume <strong>per-minute is cheaper</strong>. Dedicated pays off past break-even, for steady load, or when you need it warm and reserved.</div></div>
+          <a class="btn" href="07f-deploy-dedicated.html"><i data-icon="rocket" data-size="15"></i>Deploy dedicated…</a>
+        </div>
+      </section>
+
+      <section class="card">
+        <header class="card-head"><h2 class="card-title">Details</h2></header>
+        <div class="card-body">
+          <dl class="facts">
+            <dt>Model</dt><dd class="mono">qwen/qwen3-omni</dd>
+            <dt>Pinned</dt><dd class="mono">qwen/qwen3-omni@2026-12-17</dd>
+            <dt>Endpoint</dt><dd class="mono">wss://api.semafore.app/v1/realtime</dd>
+            <dt>Mode</dt><dd>Turn-based</dd>
+            <dt>Voices</dt><dd>Chelsie, Ethan, Aiden, Serena + 6 more</dd>
+            <dt>Runs on</dt><dd>2× H100 per replica</dd>
+            <dt>Benchmarks</dt><dd><a class="pg-link" href="02b-model-benchmarks.html">Ours vs open engines, with method →</a></dd>
+          </dl>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+<script type="module" src="assets/pg.js"></script>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>07g Call dedicated by name · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="apps" data-credit="213.42" data-regime="paying" data-label="07g · Call it by app name">
+<div id="content">
+  <header class="page-head">
+    <div>
+      <div class="eyebrow"><a href="#">Apps</a> / support-voice</div>
+      <h1 class="page-title" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">support-voice <span class="badge" data-tone="good">Serving</span></h1>
+      <p class="page-sub">Dedicated copy of <span class="mono">qwen/qwen3-omni@2026-12-17</span> · deployed 6 min ago</p>
+    </div>
+    <div class="head-actions"><a class="btn" href="05-app-test.html"><i data-icon="mic" data-size="15"></i>Test in the playground</a></div>
+  </header>
+  <nav class="tabs"><a class="tab active" href="#">Overview</a><a class="tab" href="#">Sessions</a><a class="tab" href="#">Workers</a><a class="tab" href="#">Deployments</a><a class="tab" href="#">Logs</a><a class="tab" href="#">Diagnostics</a><a class="tab" href="#">Test</a></nav>
+
+  <div class="notice" style="margin-bottom:14px;border-color:color-mix(in srgb,var(--good) 35%,transparent);background:var(--good-bg)"><i data-icon="check"></i><div><strong>support-voice is ready.</strong> Replica 1 of 1 warm after 6:12. Change one line in your code to move traffic here.</div></div>
+
+  <div class="grid cols-2">
+    <section class="card"><header class="card-head"><h2 class="card-title">Call it by name</h2><span class="card-note">same API, same key</span></header>
+      <div class="card-body stack" style="gap:10px">
+<pre class="pg-code"><span class="c"># before: the shared catalog model, billed per minute</span>
+<span class="c"># model="qwen/qwen3-omni@2026-12-17"</span>
+
+<span class="c"># after: your dedicated replicas, billed per replica-second</span>
+<span class="k">async with</span> client.realtime.connect(model=<span class="h">"support-voice"</span>) <span class="k">as</span> conn:
+    ...</pre>
+        <p class="pg-mini">Only keys from Northwind Labs can reach <span class="mono">support-voice</span>; anyone else gets <span class="mono">model_not_found</span>.</p>
+      </div></section>
+    <div class="stack">
+      <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <div class="card kpi"><div class="kpi-label"><span class="live-dot"></span>Live sessions</div><div class="kpi-value num">3<small>of ~24</small></div><div class="kpi-foot">1 replica</div></div>
+        <div class="card kpi"><div class="kpi-label">Replica cost</div><div class="kpi-value num ph">$12.80<small>/h</small></div><div class="kpi-foot">$1.28 so far today</div></div>
+      </div>
+      <section class="card"><header class="card-head"><h2 class="card-title">Recent sessions</h2><span class="card-note">not charged per minute</span></header>
+        <div class="table-wrap"><table class="data"><thead><tr><th>Started</th><th>Key</th><th class="right">Length</th><th>End</th></tr></thead><tbody>
+          <tr><td>1m ago</td><td>travel-backend</td><td class="right num">live</td><td><span class="badge" data-tone="good">Live</span></td></tr>
+          <tr><td>3m ago</td><td>travel-backend</td><td class="right num">2:41</td><td><span class="badge" data-plain>closed</span></td></tr>
+        </tbody></table></div></section>
+    </div>
+  </div>
+</div>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

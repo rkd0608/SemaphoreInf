@@ -83,12 +83,11 @@ export function Team() {
                         <td>
                           {editable ? (
                             <select
-                              className="select"
+                              className="select select-sm"
                               aria-label={`Role for ${m.email}`}
                               value={m.role}
                               disabled={setRole.isPending}
                               onChange={(e) => setRole.mutate({ subject: m.subject, role: e.target.value }, { onSuccess: () => toast.ok(`${m.email} is now ${e.target.value}.`), onError: toast.fail })}
-                              style={{ height: 30 }}
                             >
                               {roles.map((r) => (
                                 <option key={r} value={r}>
