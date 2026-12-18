@@ -1,0 +1,213 @@
+{
+    "_id": "698201dfab7b5b58466f133c",
+    "id": "openbmb/MiniCPM-o-4_5",
+    "sha": "fb09628e98b1f55d8d5b863e0eccfcdd11bff499",
+    "likes": 1217,
+    "downloads": 144125,
+    "cardData": {
+        "license": "apache-2.0",
+        "pipeline_tag": "any-to-any",
+        "library_name": "transformers",
+        "tags": [
+            "minicpm-o",
+            "minicpm-v",
+            "multimodal",
+            "full-duplex"
+        ]
+    },
+    "pipeline_tag": "any-to-any",
+    "tags": [
+        "transformers",
+        "onnx",
+        "safetensors",
+        "minicpmo",
+        "feature-extraction",
+        "minicpm-o",
+        "minicpm-v",
+        "multimodal",
+        "full-duplex",
+        "any-to-any",
+        "custom_code",
+        "arxiv:2604.27393",
+        "arxiv:2408.01800",
+        "license:apache-2.0",
+        "eval-results",
+        "region:us"
+    ],
+    "gated": false,
+    "lastModified": "2026-11-09T08:13:19.000Z",
+    "author": "openbmb",
+    "library_name": "transformers",
+    "siblings": [
+        {
+            "rfilename": ".gitattributes"
+        },
+        {
+            "rfilename": ".gitignore"
+        },
+        {
+            "rfilename": "README.md"
+        },
+        {
+            "rfilename": "added_tokens.json"
+        },
+        {
+            "rfilename": "assets/HT_ref_audio.wav"
+        },
+        {
+            "rfilename": "assets/Skiing.mp4"
+        },
+        {
+            "rfilename": "assets/Trump_WEF_2018_10s.mp3"
+        },
+        {
+            "rfilename": "assets/audio_cases/assistant_ref.mp4"
+        },
+        {
+            "rfilename": "assets/audio_cases/assistant_response.mp4"
+        },
+        {
+            "rfilename": "assets/audio_cases/elon_musk__000_assistant_audio.wav"
+        },
+        {
+            "rfilename": "assets/audio_cases/elon_musk__system_ref_audio.wav"
+        },
+        {
+            "rfilename": "assets/audio_cases/elon_musk_ref.mp4"
+        },
+        {
+            "rfilename": "assets/audio_cases/elon_musk_response.mp4"
+        },
+        {
+            "rfilename": "assets/audio_cases/hermione__000_assistant_audio.wav"
+        },
+        {
+            "rfilename": "assets/audio_cases/hermione__system_ref_audio.wav"
+        },
+        {
+            "rfilename": "assets/audio_cases/minicpm_assistant__000_assistant_audio.wav"
+        },
+        {
+            "rfilename": "assets/audio_cases/minicpm_assistant__system_ref_audio.wav"
+        },
+        {
+            "rfilename": "assets/audio_cases/paimon__000_assistant_audio.wav"
+        },
+        {
+            "rfilename": "assets/audio_cases/paimon__system_ref_audio.wav"
+        },
+        {
+            "rfilename": "assets/audio_cases/readme.txt"
+        },
+        {
+            "rfilename": "assets/bajie.wav"
+        },
+        {
+            "rfilename": "assets/fossil.png"
+        },
+        {
+            "rfilename": "assets/haimianbaobao.wav"
+        },
+        {
+            "rfilename": "assets/highway.png"
+        },
+        {
+            "rfilename": "assets/nezha.wav"
+        },
+        {
+            "rfilename": "assets/omni_duplex1.mp4"
+        },
+        {
+            "rfilename": "assets/omni_duplex2.mp4"
+        },
+        {
+            "rfilename": "assets/sunwukong.wav"
+        },
+        {
+            "rfilename": "assets/system_ref_audio.wav"
+        },
+        {
+            "rfilename": "assets/system_ref_audio_2.wav"
+        },
+        {
+            "rfilename": "assets/token2wav/campplus.onnx"
+        },
+        {
+            "rfilename": "assets/token2wav/flow.pt"
+        },
+        {
+            "rfilename": "assets/token2wav/flow.yaml"
+        },
+        {
+            "rfilename": "assets/token2wav/hift.pt"
+        },
+        {
+            "rfilename": "assets/token2wav/speech_tokenizer_v2_25hz.onnx"
+        },
+        {
+            "rfilename": "config.json"
+        },
+        {
+            "rfilename": "configuration_minicpmo.py"
+        },
+        {
+            "rfilename": "generation_config.json"
+        },
+        {
+            "rfilename": "merges.txt"
+        },
+        {
+            "rfilename": "model-00001-of-00004.safetensors"
+        },
+        {
+            "rfilename": "model-00002-of-00004.safetensors"
+        },
+        {
+            "rfilename": "model-00003-of-00004.safetensors"
+        },
+        {
+            "rfilename": "model-00004-of-00004.safetensors"
+        },
+        {
+            "rfilename": "model.safetensors.index.json"
+        },
+        {
+            "rfilename": "modeling_minicpmo.py"
+        },
+        {
+            "rfilename": "modeling_navit_siglip.py"
+        },
+        {
+            "rfilename": "preprocessor_config.json"
+        },
+        {
+            "rfilename": "processing_minicpmo.py"
+        },
+        {
+            "rfilename": "special_tokens_map.json"
+        },
+        {
+            "rfilename": "tokenization_minicpmo_fast.py"
+        },
+        {
+            "rfilename": "tokenizer.json"
+        },
+        {
+            "rfilename": "tokenizer_config.json"
+        },
+        {
+            "rfilename": "utils.py"
+        },
+        {
+            "rfilename": "vocab.json"
+        }
+    ],
+    "createdAt": "2026-02-03T14:10:39.000Z",
+    "safetensors": {
+        "parameters": {
+            "BF16": 9371787666
+        },
+        "total": 9371787666,
+        "totalFileSize": 18743854430
+    }
+}

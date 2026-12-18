@@ -1,0 +1,20 @@
+{
+    "_id": "66e1b92e6493b247f3543457",
+    "id": "kyutai/moshiko-pytorch-bf16",
+    "sha": "2bfc9ae6e89079a5cc7ed2a68436010d91a3d289",
+    "cardData": {
+        "license": "cc-by-4.0",
+        "language": [
+            "en"
+        ],
+        "library_name": "moshi"
+    },
+    "gated": false,
+    "tags": [
+        "moshi",
+        "safetensors",
+        "en",
+        "license:cc-by-4.0",
+        "region:us"
+    ]
+}

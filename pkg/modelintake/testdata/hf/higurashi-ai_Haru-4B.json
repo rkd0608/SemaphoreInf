@@ -1,0 +1,82 @@
+{
+    "_id": "6af59d978821ec19d207687e",
+    "id": "higurashi-ai/Haru-4B",
+    "sha": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "likes": 1475,
+    "downloads": 19234,
+    "cardData": {
+        "license": "apache-2.0",
+        "language": [
+            "en",
+            "es",
+            "pt",
+            "de",
+            "fr",
+            "zh",
+            "ja",
+            "ru",
+            "ko"
+        ],
+        "pipeline_tag": "audio-to-audio",
+        "tags": [
+            "speech",
+            "full-duplex",
+            "speech-to-speech",
+            "haru"
+        ]
+    },
+    "pipeline_tag": "audio-to-audio",
+    "tags": [
+        "safetensors",
+        "haru",
+        "speech",
+        "full-duplex",
+        "speech-to-speech",
+        "audio-to-audio",
+        "en",
+        "es",
+        "pt",
+        "de",
+        "fr",
+        "zh",
+        "ja",
+        "ru",
+        "ko",
+        "license:apache-2.0",
+        "region:us"
+    ],
+    "gated": false,
+    "lastModified": "2026-11-13T01:22:38.000Z",
+    "author": "higurashi-ai",
+    "siblings": [
+        {
+            "rfilename": ".gitattributes"
+        },
+        {
+            "rfilename": "README.md"
+        },
+        {
+            "rfilename": "assets/architecture.svg"
+        },
+        {
+            "rfilename": "config.json"
+        },
+        {
+            "rfilename": "model.safetensors"
+        },
+        {
+            "rfilename": "tokenizer.json"
+        },
+        {
+            "rfilename": "tokenizer_config.json"
+        }
+    ],
+    "createdAt": "2026-11-12T11:05:59.000Z",
+    "safetensors": {
+        "parameters": {
+            "BF16": 5270000897
+        },
+        "total": 5270000897,
+        "totalFileSize": 10540113510
+    }
+}
