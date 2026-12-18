@@ -128,10 +128,10 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	return &Store{pool: pool, liveness: liveness}, nil
 }
 
-// Close releases the pools.
 // Ping checks that the database answers (the API's /readyz).
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
+// Close releases the pools.
 func (s *Store) Close() {
 	s.pool.Close()
 	if s.liveness != nil {
@@ -321,8 +321,11 @@ func (s *Store) Leave(ctx context.Context, m Member) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM app_members WHERE member_id=$1 AND epoch=$2 FOR UPDATE`, m.ID, m.Epoch); err != nil {
 		return err
 	}
+	// A clean stop expires the lease past the outage grace, so it settles now and a renewal
+	// still in flight cannot revive it.
 	if _, err := tx.Exec(ctx, `
-UPDATE app_members SET expires_at = now() WHERE member_id=$1 AND epoch=$2 AND expires_at > now()`, m.ID, m.Epoch); err != nil {
+UPDATE app_members SET expires_at = now() - make_interval(secs => $3::float8) - interval '1 millisecond'
+WHERE member_id=$1 AND epoch=$2 AND expires_at > now() - make_interval(secs => $3::float8)`, m.ID, m.Epoch, s.memberGrace.Seconds()); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

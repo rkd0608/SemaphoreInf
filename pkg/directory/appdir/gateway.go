@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/realtime"
@@ -439,8 +441,10 @@ func (g *Gateway) admitMember(ctx context.Context, tenant, app string, claim *gr
 			admitted = true
 			return lease, member, nil
 		}
-		if databaseFailure(err) && wait.ridingFailover() && !wait.failoverSpent() && wait.expired() == nil {
-			// A connection lost to a failover: retry within the ride bound (hardening F20).
+		if databaseFailure(err) && pgconn.SafeToRetry(err) && wait.ridingFailover() && !wait.failoverSpent() && wait.expired() == nil {
+			// A connection lost to a failover before the admission was sent: retry within the
+			// ride bound (hardening F20). An error after sending (a lost COMMIT) may have admitted,
+			// so it is not retried: a retry would leave the first session held with no client.
 			g.counters.failoverRetries.Add(1)
 			select {
 			case <-ctx.Done():

@@ -30,6 +30,10 @@ func runComputeMeter(ctx context.Context, store *appdir.Store) {
 		if _, err := store.PruneRateBuckets(ctx, rateBucketIdle); err != nil && ctx.Err() == nil {
 			slog.Warn("rate bucket prune failed", "error", err)
 		}
+		// Refusal scores idle a day have decayed to nothing (half-lives are seconds to minutes).
+		if _, err := store.PruneRefusalDemand(ctx, rateBucketIdle); err != nil && ctx.Err() == nil {
+			slog.Warn("refusal demand prune failed", "error", err)
+		}
 		if report.Charges > 0 || report.Suspended > 0 || report.Warned > 0 || settled > 0 {
 			slog.Info("compute meter", "charges", report.Charges, "charged_micros", report.ChargedMicros,
 				"warned", report.Warned, "suspended", report.Suspended, "sessions_settled", settled)

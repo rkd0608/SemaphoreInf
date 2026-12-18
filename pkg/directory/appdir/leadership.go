@@ -8,8 +8,10 @@ import (
 )
 
 // AcquireLeadership takes or renews the lease on scope for holder. Another holder's lease is
-// taken only once it has lapsed by the member outage grace, the same bound sweeps use, so a
-// controller riding a database failover keeps its place. It reports whether holder now leads.
+// taken only once it has lapsed by a further ttl plus the member outage grace. The leader
+// stops acting within 5/3 ttl of its last successful renewal started (lead), while a takeover
+// needs at least 2 ttl plus the grace, so the two never overlap even with the grace at 0. It
+// reports whether holder now leads. Holders must be unique per host (--leader-id).
 func (s *Store) AcquireLeadership(ctx context.Context, scope, holder string, ttl time.Duration) (bool, error) {
 	if scope == "" || holder == "" || ttl <= 0 {
 		return false, errors.New("appdir: leadership needs a scope, a holder and a ttl")
@@ -20,7 +22,7 @@ VALUES ($1, $2, now(), now() + make_interval(secs => $3::float8))
 ON CONFLICT (scope) DO UPDATE
 SET holder = EXCLUDED.holder, renewed_at = EXCLUDED.renewed_at, expires_at = EXCLUDED.expires_at
 WHERE l.holder = EXCLUDED.holder OR l.expires_at <= now() - make_interval(secs => $4::float8)`,
-		scope, holder, secs(ttl), s.memberGrace.Seconds())
+		scope, holder, secs(ttl), s.memberGrace.Seconds()+secs(ttl))
 	if err != nil {
 		return false, err
 	}
@@ -39,6 +41,7 @@ func HoldLeadership(ctx context.Context, s *Store, scope, holder string, ttl tim
 	every := ttl / 3
 	standby := false
 	for {
+		attempt := time.Now()
 		ok, err := s.AcquireLeadership(ctx, scope, holder, ttl)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -48,7 +51,7 @@ func HoldLeadership(ctx context.Context, s *Store, scope, holder string, ttl tim
 				log.Info("controller took leadership", "scope", scope, "holder", holder)
 			}
 			standby = false
-			err := lead(ctx, s, scope, holder, ttl, log, fn)
+			err := lead(ctx, s, scope, holder, ttl, attempt, log, fn)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -70,25 +73,26 @@ func HoldLeadership(ctx context.Context, s *Store, scope, holder string, ttl tim
 }
 
 // lead runs fn under a renewed lease and returns when fn returns or leadership is lost.
-func lead(ctx context.Context, s *Store, scope, holder string, ttl time.Duration, log *slog.Logger, fn func(context.Context) error) error {
+func lead(ctx context.Context, s *Store, scope, holder string, ttl time.Duration, lastOK time.Time, log *slog.Logger, fn func(context.Context) error) error {
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- fn(run) }()
 	ticker := time.NewTicker(ttl / 3)
 	defer ticker.Stop()
-	lastOK := time.Now()
 	for {
 		select {
 		case err := <-done:
 			return err
 		case <-ticker.C:
+			// The lease starts no earlier than the call, so time it from before the call.
+			attempt := time.Now()
 			call, stop := context.WithTimeout(ctx, ttl/3)
 			ok, err := s.AcquireLeadership(call, scope, holder, ttl)
 			stop()
 			switch {
 			case err == nil && ok:
-				lastOK = time.Now()
+				lastOK = attempt
 				continue
 			case err == nil:
 				log.Warn("controller leadership taken by another holder", "scope", scope)

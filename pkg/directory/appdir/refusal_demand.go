@@ -148,7 +148,8 @@ func (s *Store) refusalScores(ctx context.Context, halfLife time.Duration) (map[
 	}
 	rows, err := s.pool.Query(ctx, `
 SELECT org_id, app, score * power(0.5, GREATEST(0, extract(epoch FROM clock_timestamp() - updated_at)) / $1)
-FROM app_refusal_demand`, halfLife.Seconds())
+FROM app_refusal_demand
+WHERE updated_at > clock_timestamp() - make_interval(secs => $1 * 20)`, halfLife.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("read refusal demand: %w", err)
 	}
@@ -261,4 +262,14 @@ func desiredReplicas(d preparedDemand, signals demandSignals, p DemandPolicy, re
 		replicas = max(replicas, (wanted+capacity-1)/capacity)
 	}
 	return max(minWarm, replicas) + replacing
+}
+
+// PruneRefusalDemand deletes refusal scores untouched for idle (decayed to nothing, or the app
+// is gone) and answers how many it removed.
+func (s *Store) PruneRefusalDemand(ctx context.Context, idle time.Duration) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM app_refusal_demand WHERE updated_at <= clock_timestamp()-make_interval(secs=>$1)`, idle.Seconds())
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }

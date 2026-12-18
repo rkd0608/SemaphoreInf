@@ -6,6 +6,6 @@ CREATE TABLE IF NOT EXISTS app_rate_buckets (
     bucket     TEXT PRIMARY KEY CHECK (length(bucket) BETWEEN 1 AND 200),
     tokens     DOUBLE PRECISION NOT NULL CHECK (tokens >= 0),
     updated_at TIMESTAMPTZ NOT NULL
-);
--- Idle buckets are full again and can be pruned.
-CREATE INDEX IF NOT EXISTS app_rate_buckets_updated ON app_rate_buckets (updated_at);
+-- No index on updated_at: every take rewrites it, and an indexed column would rule out HOT
+-- updates on the hottest rows. The daily prune scans this small table instead.
+) WITH (fillfactor = 50, autovacuum_vacuum_scale_factor = 0.01);

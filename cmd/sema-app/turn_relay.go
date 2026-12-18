@@ -14,8 +14,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/semaphoreinf/platform/pkg/metrics"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/metrics"
 	"github.com/semaphoreinf/platform/pkg/turnrelay"
 )
 

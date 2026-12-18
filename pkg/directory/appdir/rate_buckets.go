@@ -37,9 +37,14 @@ RETURNING tokens`, bucket, perSecond, burst).Scan(&left)
 		return false, 0, err
 	}
 	// Refused: read what is left to say when the next token comes.
-	if err := s.pool.QueryRow(ctx, `
+	err = s.pool.QueryRow(ctx, `
 SELECT LEAST($2::float8, tokens+EXTRACT(epoch FROM clock_timestamp()-updated_at)*$3::float8)
-FROM app_rate_buckets WHERE bucket=$1`, bucket, burst, perSecond).Scan(&left); err != nil {
+FROM app_rate_buckets WHERE bucket=$1`, bucket, burst, perSecond).Scan(&left)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Pruned between the two statements: the bucket is full again, so the caller may retry.
+		return false, time.Second, nil
+	}
+	if err != nil {
 		return false, 0, err
 	}
 	wait := time.Duration(math.Ceil(math.Max(1-left, 0)/perSecond*1000)) * time.Millisecond

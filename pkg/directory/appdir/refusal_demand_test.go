@@ -57,10 +57,10 @@ func TestCapacityRefusalClassification(t *testing.T) {
 		&appcontrol.CapacityRefusal{Code: appcontrol.CapacityBusy}:        true,
 		&appcontrol.CapacityRefusal{Code: appcontrol.CapacityStarting}:    true,
 		&appcontrol.CapacityRefusal{Code: appcontrol.AdmissionOverloaded}: false,
-		appcontrol.ErrQueueFull:    true,
-		appcontrol.ErrSessionQuota: false,
-		appcontrol.ErrOverloaded:   false,
-		appcontrol.ErrAppPaused:    false,
+		appcontrol.ErrQueueFull:     true,
+		appcontrol.ErrSessionQuota:  false,
+		appcontrol.ErrOverloaded:    false,
+		appcontrol.ErrAppPaused:     false,
 		errors.New("database down"): false,
 	} {
 		if got := capacityRefusal(err); got != want {

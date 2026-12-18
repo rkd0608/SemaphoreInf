@@ -41,7 +41,7 @@ func TestPgLeadershipAcquire(t *testing.T) {
 	if ok, err := s.AcquireLeadership(ctx, "controller:c", "a", ttl); err != nil || !ok {
 		t.Fatalf("holder could not renew its own lapsed lease: %v %v", ok, err)
 	}
-	time.Sleep(ttl + 400*time.Millisecond)
+	time.Sleep(2*ttl + 400*time.Millisecond) // past ttl + the grace beyond expiry
 	if ok, err := s.AcquireLeadership(ctx, "controller:c", "b", ttl); err != nil || !ok {
 		t.Fatalf("standby did not take over a lapsed lease: %v %v", ok, err)
 	}

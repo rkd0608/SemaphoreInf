@@ -41,3 +41,10 @@ Preview models stay scale-to-zero. Warm capacity is opt-in:
 
 A warm replica is billed GPU time with no customer behind it; count it against the pilot's
 budget (docs: pricing margin rule).
+
+## The tail of an outage longer than the grace
+
+When a member's lease lapses past `SEMA_GATEWAY_DB_OUTAGE_GRACE`, its sessions are settled to
+its **last successful renewal**, as before the grace existed. Service delivered between that
+renewal and the close (at most the grace, 180 s by default) is not charged. Within the grace
+nothing is lost: the member renews when the database returns and its sessions bill on.

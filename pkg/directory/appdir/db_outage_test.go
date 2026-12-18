@@ -307,3 +307,37 @@ func TestMemberOutageGraceFromEnv(t *testing.T) {
 		}
 	}
 }
+
+// A clean stop settles at once even with an outage grace, and a renewal still in flight
+// cannot revive the member that left (database review, 2026-12-17).
+func TestPgLeaveSettlesDespiteOutageGrace(t *testing.T) {
+	f := newHarnessFixture(t, t.Context(), 1, 4)
+	ctx := t.Context()
+	f.admin.SetMemberOutageGrace(time.Minute)
+	g := f.gateway(t, ctx, f.admin, "leave-gw", 10*time.Second)
+	token, err := f.grant(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := g.AcquireGrant(ctx, token, f.app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Connected(ctx, lease); err != nil {
+		t.Fatal(err)
+	}
+	member, _ := g.current()
+	if err := f.admin.Leave(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err := f.admin.pool.QueryRow(ctx, `SELECT state FROM app_sessions WHERE session_id=$1`, lease.SessionID).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "ended" {
+		t.Fatalf("leave did not settle the session: %s", state)
+	}
+	if err := f.admin.Renew(ctx, member); !errors.Is(err, ErrFenced) {
+		t.Fatalf("a left member renewed: %v", err)
+	}
+}

@@ -69,4 +69,3 @@ func TestAPIReadiness(t *testing.T) {
 		t.Fatalf("stopping: %d", got)
 	}
 }
-
