@@ -1,6 +1,8 @@
 // The app Test tab's realtime playground (mockup 07h): the shared playground on model=<app-name>,
 // for apps that declare session.realtime_adapter. Sessions on a dedicated app are not charged per
 // minute; the replicas are billed per second, so the meter shows time, not cost.
+// Realtime styles load with the realtime pages only (they are lazy chunks).
+import "../../styles/playground.css";
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { mintPlaygroundSecret, useRealtimeBilling } from "../../api/realtimeHooks";

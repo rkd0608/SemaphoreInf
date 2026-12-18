@@ -2,6 +2,8 @@
 // Signed in: /:org/catalog, /:org/catalog/:owner/:name/:tab?, …/deploy and /:org/test-mode.
 // Public: /explore and /explore/:owner/:name (samples, benchmarks, price, licence; no talking),
 // and /go/models/:owner/:name, where sign-up returns to land in the playground.
+// Realtime styles load with the realtime pages only (they are lazy chunks).
+import "../../styles/playground.css";
 import type { ReactNode } from "react";
 import { Link, Navigate, useParams } from "react-router";
 import { ApiError } from "../../api/client";

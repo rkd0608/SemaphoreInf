@@ -5,7 +5,8 @@ import type { Control, ControlSchema } from "../../api/realtimeSchemas";
 export type ControlValues = Readonly<Record<string, unknown>>;
 
 export function initialValues(schema: ControlSchema | null | undefined): ControlValues {
-  const out: Record<string, unknown> = {};
+  // No prototype: a control id such as "__proto__" stays an ordinary key.
+  const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const c of schema?.controls ?? []) out[c.id] = c.default ?? (c.type === "toggle" ? false : c.type === "text" ? "" : null);
   return out;
 }

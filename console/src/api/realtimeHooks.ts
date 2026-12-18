@@ -74,7 +74,8 @@ export interface DedicatedRequest {
 export function useDeployDedicated(org: string) {
   const queries = useQueryClient();
   return useMutation({
-    mutationFn: (body: DedicatedRequest) => client.send("POST", `${base(org)}/apps:from-catalog`, rs.dedicatedApp, { body, idempotencyKey: crypto.randomUUID() }),
+    // The caller's key names one intent (one app name and size), so a retry cannot create a second app.
+    mutationFn: ({ intent, ...body }: DedicatedRequest & { readonly intent: string }) => client.send("POST", `${base(org)}/apps:from-catalog`, rs.dedicatedApp, { body, idempotencyKey: intent }),
     onSettled: () => void queries.invalidateQueries({ queryKey: ["apps", org] }),
   });
 }

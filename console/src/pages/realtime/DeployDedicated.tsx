@@ -1,7 +1,9 @@
 // Deploy a dedicated copy (mockups 07f, 07g): copy the catalog revision into the org as an app,
 // then call it by app name. The copy route is proposed (gap D1), so a deployment without it
 // says so instead of pretending.
-import { useState } from "react";
+// Realtime styles load with the realtime pages only (they are lazy chunks).
+import "../../styles/playground.css";
+import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError } from "../../api/client";
 import { useCatalogModel, useDeployDedicated, useRealtimeBilling } from "../../api/realtimeHooks";
@@ -22,6 +24,8 @@ export function DeployDedicated() {
   const deploy = useDeployDedicated(org.id);
   const [appName, setAppName] = useState<string | null>(null);
   const [replicas, setReplicas] = useState(1);
+  // One idempotency key per intent: it changes only when the name or size does.
+  const intent = useMemo(() => crypto.randomUUID(), [appName, replicas]);
   if (model.isPending) return <Skeleton width={260} height={28} />;
   if (model.isError) return <LoadError error={model.error} retry={() => void model.refetch()} />;
   const detail = model.data;
@@ -82,7 +86,7 @@ export function DeployDedicated() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!nameOk || strict) return;
-                deploy.mutate({ ref: pinnedRef(detail), app_name: appValue, replicas }, { onSuccess: () => funnel("dedicated_deployed", org.id, detail.id) });
+                deploy.mutate({ ref: pinnedRef(detail), app_name: appValue, replicas, intent }, { onSuccess: () => funnel("dedicated_deployed", org.id, detail.id) });
               }}
             >
               <label className="field">

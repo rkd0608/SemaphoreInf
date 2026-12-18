@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { isDemo } from "../../api/runtime";
 import { gatewayOrigin } from "../../lib/tryApp";
-import { refusalCopy, waitingPhase } from "../../lib/realtime/reasons";
+import { REFUSALS, refusalCopy, waitingPhase } from "../../lib/realtime/reasons";
 import { initialSession, isActive, sessionReducer, type SessionState } from "../../lib/realtime/session";
 import { connectWebRTC, connectWebSocket, RealtimeRefusal, type Connection, type Handlers } from "../../lib/realtime/transport";
 
@@ -38,8 +38,14 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
   });
 
+interface Mic {
+  readonly stream: MediaStream;
+  /** Stops the tracks and frees whatever made them. */
+  readonly release: () => void;
+}
+
 /** A silent stream for text-only sessions, so WebRTC still has an audio track to negotiate. */
-function silentStream(): MediaStream {
+function silentMic(): Mic {
   const ctx = new AudioContext();
   const dest = ctx.createMediaStreamDestination();
   const osc = ctx.createOscillator();
@@ -47,7 +53,28 @@ function silentStream(): MediaStream {
   gain.gain.value = 0;
   osc.connect(gain).connect(dest);
   osc.start();
-  return dest.stream;
+  return {
+    stream: dest.stream,
+    release: () => {
+      dest.stream.getTracks().forEach((t) => t.stop());
+      osc.stop();
+      void ctx.close();
+    },
+  };
+}
+
+async function openMic(): Promise<Mic> {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  return { stream, release: () => stream.getTracks().forEach((t) => t.stop()) };
+}
+
+/**
+ * A WebRTC refusal the WebSocket can try past: the /calls route missing (a 404 that is not one
+ * of the realtime API's typed refusals, such as model_not_found) or no answer at all.
+ */
+function webSocketMayHelp(error: unknown): boolean {
+  if (!(error instanceof RealtimeRefusal)) return true;
+  return error.status === 0 || (error.status === 404 && !(error.code in REFUSALS));
 }
 
 export interface Playground {
@@ -74,7 +101,10 @@ export function usePlayground(target: PlaygroundTarget): Playground {
   const [recording, setRecording] = useState<Blob | null>(null);
   const conn = useRef<Connection | null>(null);
   const abort = useRef<AbortController | null>(null);
-  const mic = useRef<MediaStream | null>(null);
+  const mic = useRef<Mic | null>(null);
+  /** Bumped by every start and end; callbacks from an older session check it and do nothing. */
+  const generation = useRef(0);
+  const talkingRef = useRef(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const ptt = useRef(false);
   const liveFired = useRef(false);
@@ -97,19 +127,29 @@ export function usePlayground(target: PlaygroundTarget): Playground {
   }, [state.phase]);
 
   const releaseMic = useCallback(() => {
-    mic.current?.getTracks().forEach((t) => t.stop());
+    mic.current?.release();
     mic.current = null;
     if (recorder.current?.state === "recording") recorder.current.stop();
   }, []);
 
-  useEffect(() => () => {
+  /** Stops the current session's work, connection and microphone without telling the reducer. */
+  const stopCurrent = useCallback(() => {
+    generation.current += 1;
     abort.current?.abort();
-    conn.current?.close();
+    const live = conn.current;
+    conn.current = null;
+    live?.close();
     releaseMic();
+    talkingRef.current = false;
+    setTalking(false);
+    return live;
   }, [releaseMic]);
 
-  const handlers = (): Handlers => ({
+  useEffect(() => () => void stopCurrent(), [stopCurrent]);
+
+  const handlers = (gen: number): Handlers => ({
     onEvent: (event) => {
+      if (gen !== generation.current) return;
       dispatch({ type: "server", at: Date.now(), event });
       if (typeof event === "object" && event !== null && (event as { type?: unknown }).type === "session.created") {
         if (!liveFired.current) {
@@ -120,6 +160,7 @@ export function usePlayground(target: PlaygroundTarget): Playground {
       }
     },
     onClose: (code, reason) => {
+      if (gen !== generation.current) return;
       dispatch({ type: "closed", at: Date.now(), code, reason });
       conn.current = null;
       releaseMic();
@@ -137,32 +178,33 @@ export function usePlayground(target: PlaygroundTarget): Playground {
     recorder.current = r;
   }
 
-  async function connect(grant: Grant, stream: MediaStream, preset: Record<string, unknown>): Promise<Connection> {
+  async function connect(gen: number, grant: Grant, stream: MediaStream, preset: Record<string, unknown>, signal: AbortSignal): Promise<Connection> {
     const model = targetRef.current.model;
     if (isDemo) {
       const { demoConnection } = await import("../../api/mock/realtimeConnection");
       dispatch({ type: "connecting", at: Date.now(), transport: "webrtc", note: "demo: scripted model" });
-      return demoConnection(handlers(), grant.maxSessionSeconds);
+      return demoConnection(handlers(gen), grant.maxSessionSeconds);
     }
     const gateway = gatewayOrigin(import.meta.env.VITE_SEMA_GATEWAY_URL, window.location.origin);
     if (typeof RTCPeerConnection !== "undefined") {
       dispatch({ type: "connecting", at: Date.now(), transport: "webrtc", note: "SDP offer" });
       try {
-        return await connectWebRTC(gateway, model, grant.secret, stream, handlers());
+        return await connectWebRTC(gateway, model, grant.secret, stream, handlers(gen));
       } catch (error) {
-        if (error instanceof RealtimeRefusal && error.status !== 404 && error.status !== 0) throw error;
+        if (signal.aborted || !webSocketMayHelp(error)) throw error;
         dispatch({ type: "note", at: Date.now(), text: "WebRTC unavailable; falling back to WebSocket", tone: "warn" });
       }
       // The WebRTC attempt may have spent the one-use secret: mint another for the socket.
-      const again = await targetRef.current.mint(preset, abort.current?.signal ?? new AbortController().signal);
+      const again = await targetRef.current.mint(preset, signal);
       grant = { ...grant, secret: again.secret };
     }
     dispatch({ type: "connecting", at: Date.now(), transport: "websocket", note: "pcm16 24 kHz" });
-    return connectWebSocket(gateway, model, grant.secret, stream, handlers());
+    return connectWebSocket(gateway, model, grant.secret, stream, handlers(gen));
   }
 
   const start = useCallback((options: StartOptions) => {
-    abort.current?.abort();
+    stopCurrent();
+    const gen = generation.current;
     const controller = new AbortController();
     abort.current = controller;
     liveFired.current = false;
@@ -171,20 +213,26 @@ export function usePlayground(target: PlaygroundTarget): Playground {
     ptt.current = options.pushToTalk;
     dispatch({ type: "start", at: Date.now() });
     void (async () => {
-      let stream: MediaStream;
+      let opened: Mic;
       try {
-        stream = options.textOnly || isDemo ? silentStream() : await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        opened = options.textOnly || isDemo ? silentMic() : await openMic();
       } catch (error) {
-        dispatch({ type: "mic_blocked", at: Date.now(), error: error instanceof DOMException ? error.name : "the microphone could not be opened" });
+        if (gen === generation.current) dispatch({ type: "mic_blocked", at: Date.now(), error: error instanceof DOMException ? error.name : "the microphone could not be opened" });
         return;
       }
-      mic.current = stream;
+      if (gen !== generation.current) {
+        opened.release();
+        return;
+      }
+      mic.current = opened;
+      const stream = opened.stream;
       for (let attempt = 0; attempt < MAX_WAITS && !controller.signal.aborted; attempt += 1) {
         try {
           const grant = await targetRef.current.mint(options.preset, controller.signal);
           dispatch({ type: "granted", at: Date.now(), resolvedModel: grant.resolvedModel, maxSessionSeconds: grant.maxSessionSeconds, idleTimeoutSeconds: grant.idleTimeoutSeconds });
-          const c = await connect(grant, stream, options.preset);
-          if (controller.signal.aborted) {
+          const c = await connect(gen, grant, stream, options.preset, controller.signal);
+          if (gen !== generation.current) {
+            // A newer start or an end came first: this connection's callbacks are already muted.
             c.close();
             return;
           }
@@ -204,26 +252,23 @@ export function usePlayground(target: PlaygroundTarget): Playground {
           } else {
             dispatch({ type: "refused", at: Date.now(), refusal: { code: "client_error", message: error instanceof Error ? error.message : "The session could not start.", status: 0, retryAfterS: null } });
           }
-          releaseMic();
+          if (gen === generation.current) releaseMic();
           return;
         }
       }
-      if (!controller.signal.aborted) dispatch({ type: "refused", at: Date.now(), refusal: { code: "wait_gave_up", message: "No capacity came free in time. Nothing was charged.", status: 0, retryAfterS: null } });
+      if (gen !== generation.current) return;
+      dispatch({ type: "refused", at: Date.now(), refusal: { code: "wait_gave_up", message: "No capacity came free in time. Nothing was charged.", status: 0, retryAfterS: null } });
       releaseMic();
     })();
-  }, [releaseMic]);
+  }, [releaseMic, stopCurrent]);
 
   const end = useCallback(() => {
-    abort.current?.abort();
-    const live = conn.current;
-    conn.current = null;
     // Ending is the user's word: the session ends here at once, without waiting for the server
-    // to confirm the close (a hung gateway must not keep the playground live). A later close
-    // event from the transport is ignored by the reducer.
-    live?.close();
+    // to confirm the close (a hung gateway must not keep the playground live). The transport's
+    // own close callback belongs to the old generation and is ignored.
+    const live = stopCurrent();
     dispatch({ type: "closed", at: Date.now(), code: live ? 1000 : null, reason: live ? "closed" : "cancelled" });
-    releaseMic();
-  }, [releaseMic]);
+  }, [stopCurrent]);
 
   const reset = useCallback(() => {
     end();
@@ -247,7 +292,9 @@ export function usePlayground(target: PlaygroundTarget): Playground {
 
   const pushToTalk = useCallback((down: boolean) => {
     const c = conn.current;
-    if (!c || !ptt.current) return;
+    // Only a release that follows a press commits a turn.
+    if (!c || !ptt.current || talkingRef.current === down) return;
+    talkingRef.current = down;
     setTalking(down);
     c.setMicLive(down);
     if (!down) {

@@ -59,14 +59,19 @@ export function PlaygroundSession(p: PlaygroundSessionProps) {
 
   const onLiveChange = p.onLiveChange;
   useEffect(() => onLiveChange?.(live), [live, onLiveChange]);
+  // The balance when this session began: taken once per session, the first time billing is known,
+  // so later refetches (which already include accrued charges) are not subtracted from twice.
+  const balance = p.billing?.balance_micros ?? null;
   useEffect(() => {
-    if (state.phase === "checking") setStartBalance(p.billing?.balance_micros ?? null);
-  }, [state.phase, p.billing?.balance_micros]);
+    if (state.phase === "checking") setStartBalance(balance);
+    else if (busy || live) setStartBalance((b) => b ?? balance);
+  }, [state.phase, balance, busy, live]);
 
   // Space is push-to-talk while a session is live in that mode.
   useEffect(() => {
     if (!live || mode !== "push_to_talk") return;
     const down = (e: KeyboardEvent) => e.code === "Space" && !e.repeat && !(e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) && (e.preventDefault(), pg.pushToTalk(true));
+    // The hook ignores a release that did not follow a press, so a space typed in a text box is safe.
     const up = (e: KeyboardEvent) => e.code === "Space" && pg.pushToTalk(false);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
@@ -87,7 +92,7 @@ export function PlaygroundSession(p: PlaygroundSessionProps) {
   const view = meterView({
     connectedS: connected,
     perMinuteMicros: p.perMinuteMicros,
-    startBalanceMicros: p.host === "app" ? null : (startBalance ?? p.billing?.balance_micros ?? null),
+    startBalanceMicros: p.host === "app" ? null : (startBalance ?? (busy || live ? null : balance)),
     floorMicros: floor,
     maxSessionSeconds: maxS,
     charged,

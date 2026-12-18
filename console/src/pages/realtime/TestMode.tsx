@@ -1,6 +1,8 @@
 // Test mode (mockups 06a, 06b): a svc_test_ key opens only the semafore/* CPU fakes, free and
 // never on a GPU, and test grants can force an outcome with simulate. The key lives in this tab's
 // memory only; reload and it is gone.
+// Realtime styles load with the realtime pages only (they are lazy chunks).
+import "../../styles/playground.css";
 import { useMemo, useState } from "react";
 import { mintTestSecret, useCatalog } from "../../api/realtimeHooks";
 import { CreateKeyModal, GetCodeDrawer } from "../../components/realtime/GetCode";

@@ -77,7 +77,9 @@ export function realtimeSnippet(language: CodeLanguage, input: CodeInput): strin
         `    url = "${origin.replace(/^http/, "ws")}/v1/realtime?model=${model}"`,
         `    headers = {"Authorization": f"Bearer {os.environ['${keyVar}']}"}`,
         "    async with websockets.connect(url, additional_headers=headers) as ws:",
-        `        await ws.send(json.dumps({"type": "session.update", "session": ${JSON.stringify(input.preset)}}))`,
+        // JSON's true/false/null are not Python literals, so the preset is parsed, not pasted.
+        `        session = json.loads(${pyString(JSON.stringify(input.preset))})`,
+        '        await ws.send(json.dumps({"type": "session.update", "session": session}))',
         "        async for message in ws:",
         "            event = json.loads(message)",
         '            print(event["type"])',
@@ -85,6 +87,11 @@ export function realtimeSnippet(language: CodeLanguage, input: CodeInput): strin
         "asyncio.run(main())",
       ].join("\n");
   }
+}
+
+/** A single-quoted Python string literal. */
+export function pyString(text: string): string {
+  return `'${text.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\n/g, "\\n")}'`;
 }
 
 export const CODE_LANGUAGES: readonly { id: CodeLanguage; label: string }[] = [

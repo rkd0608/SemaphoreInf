@@ -295,7 +295,7 @@ function ControlInput({ control, value, disabled, onChange }: { control: Control
       return <textarea className="input" rows={control.multiline ? 3 : 1} disabled={disabled} value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value.slice(0, 4000))} aria-label={control.label} />;
     case "toggle":
       return (
-        <label className="check" style={{ padding: "6px 10px" }}>
+        <label className="check pg-check" style={{ padding: "6px 10px" }}>
           <input type="checkbox" disabled={disabled} checked={value === true} onChange={(e) => onChange(e.target.checked)} />
           <span>{value === true ? "On" : "Off"}</span>
         </label>

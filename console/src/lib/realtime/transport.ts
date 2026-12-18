@@ -72,10 +72,20 @@ export async function connectWebRTC(gateway: URL, model: string, secret: string,
   const mix = mixer(ctx, mic);
   const audio = new Audio();
   audio.autoplay = true;
+  const channel = pc.createDataChannel("oai-events");
   let closed = false;
+  const teardown = () => {
+    channel.close();
+    pc.close();
+    void ctx.close();
+    audio.srcObject = null;
+  };
+  // Any end, the server's or ours, releases the peer connection, the audio context and the
+  // player before telling the session.
   const finish = (code: number | null, reason: string) => {
     if (closed) return;
     closed = true;
+    teardown();
     handlers.onClose(code, reason);
   };
   pc.ontrack = (e) => {
@@ -85,7 +95,6 @@ export async function connectWebRTC(gateway: URL, model: string, secret: string,
     mix.addRemote(stream);
   };
   for (const track of mic.getAudioTracks()) pc.addTrack(track, mic);
-  const channel = pc.createDataChannel("oai-events");
   channel.onmessage = (e) => {
     try {
       handlers.onEvent(JSON.parse(String(e.data)));
@@ -97,12 +106,6 @@ export async function connectWebRTC(gateway: URL, model: string, secret: string,
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === "failed") finish(null, "client_disconnected");
   };
-  const teardown = () => {
-    channel.close();
-    pc.close();
-    void ctx.close();
-    audio.srcObject = null;
-  };
   try {
     await pc.setLocalDescription(await pc.createOffer());
     const response = await fetch(realtimeURL(gateway, model, "calls"), {
@@ -110,6 +113,7 @@ export async function connectWebRTC(gateway: URL, model: string, secret: string,
       headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/sdp" },
       body: pc.localDescription?.sdp ?? "",
       credentials: "omit",
+      signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
     });
     if (!response.ok) {
       let body: unknown = null;
@@ -141,10 +145,7 @@ export async function connectWebRTC(gateway: URL, model: string, secret: string,
       return rtt;
     },
     recordStream: mix.dest.stream,
-    close: () => {
-      finish(1000, "closed");
-      teardown();
-    },
+    close: () => finish(1000, "closed"),
   };
 }
 
@@ -153,6 +154,25 @@ function toBase64(pcm: Int16Array): string {
   let text = "";
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(text);
+}
+
+/** How long the SDP exchange or the WebSocket handshake may take before the attempt fails. */
+export const CONNECT_TIMEOUT_MS = 15_000;
+
+/** Linear resampling of mono float samples, for the WebSocket's 24 kHz pcm16 input. */
+export function resample(input: Float32Array, fromRate: number, toRate: number): Float32Array {
+  if (fromRate === toRate || input.length === 0) return input;
+  const length = Math.max(1, Math.round((input.length * toRate) / fromRate));
+  const out = new Float32Array(length);
+  const step = fromRate / toRate;
+  for (let i = 0; i < length; i += 1) {
+    const at = i * step;
+    const lo = Math.floor(at);
+    const hi = Math.min(lo + 1, input.length - 1);
+    const a = input[lo] ?? 0;
+    out[i] = a + ((input[hi] ?? 0) - a) * (at - lo);
+  }
+  return out;
 }
 
 /** Float samples to little-endian pcm16. */
@@ -182,7 +202,9 @@ export function pcm16ToFloat(base64: string): Float32Array<ArrayBuffer> {
 export async function connectWebSocket(gateway: URL, model: string, secret: string, mic: MediaStream, handlers: Handlers): Promise<Connection> {
   checkSecret(secret);
   const socket = new WebSocket(realtimeURL(gateway, model, "socket"), ["realtime", `openai-insecure-api-key.${secret}`]);
-  const ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
+  // The context runs at the device rate (Firefox refuses to connect a mic to a context at another
+  // rate); input is resampled to 24 kHz before it is sent, and output buffers are 24 kHz.
+  const ctx = new AudioContext();
   const mix = mixer(ctx, mic);
   const out = ctx.createGain();
   out.connect(ctx.destination);
@@ -194,7 +216,7 @@ export async function connectWebSocket(gateway: URL, model: string, secret: stri
   const proc = ctx.createScriptProcessor(4096, 1, 1);
   proc.onaudioprocess = (e) => {
     if (!micLive || socket.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({ type: "input_audio_buffer.append", audio: toBase64(floatToPcm16(e.inputBuffer.getChannelData(0))) }));
+    socket.send(JSON.stringify({ type: "input_audio_buffer.append", audio: toBase64(floatToPcm16(resample(e.inputBuffer.getChannelData(0), ctx.sampleRate, SAMPLE_RATE))) }));
   };
   source.connect(proc);
   proc.connect(ctx.destination);
@@ -222,9 +244,11 @@ export async function connectWebSocket(gateway: URL, model: string, secret: stri
     void ctx.close();
   };
   await new Promise<void>((resolve, reject) => {
-    socket.onopen = () => resolve();
+    const timer = setTimeout(() => socket.close(), CONNECT_TIMEOUT_MS);
+    socket.onopen = () => (clearTimeout(timer), resolve());
     socket.onerror = () => undefined;
     socket.onclose = (e) => {
+      clearTimeout(timer);
       teardown();
       // A browser can't read an HTTP refusal before the upgrade, so it arrives as a bare close.
       reject(new RealtimeRefusal(0, "websocket_refused", e.reason || "The gateway refused the WebSocket. Browsers cannot read why; the WebRTC path reports the code.", null));

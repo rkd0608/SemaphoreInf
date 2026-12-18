@@ -47,7 +47,7 @@ export function browserSink(beaconUrl: string | undefined): FunnelSink {
     send: (record) => {
       if (typeof window === "undefined") return;
       window.dispatchEvent(new CustomEvent("semafore:funnel", { detail: record }));
-      if (beaconUrl && beaconUrl.startsWith("/") && typeof navigator.sendBeacon === "function") {
+      if (beaconUrl && beaconUrl.startsWith("/") && !beaconUrl.startsWith("//") && typeof navigator.sendBeacon === "function") {
         navigator.sendBeacon(beaconUrl, new Blob([JSON.stringify(record)], { type: "application/json" }));
       }
     },

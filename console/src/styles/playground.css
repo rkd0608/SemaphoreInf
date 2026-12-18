@@ -1149,10 +1149,6 @@
   }
 }
 
-.segmented button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
 .pg-sim {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr) minmax(0, 1fr);
@@ -1167,11 +1163,8 @@
 .pg-drawer-foot > .pg-mini:first-child {
   flex-basis: 100%;
 }
-body:has(.pg-drawer) .pg-drawer-foot {
-  padding-bottom: 46px;
-}
-.check span span,
-.check span a {
+.pg-check span span,
+.pg-check span a {
   display: inline;
 }
 
