@@ -16,8 +16,10 @@ type StatusInputs struct {
 	Tier     string
 	Revision string
 	Licence  string
-	TestMode bool
-	Replica  string
+	// LicenceOpen is whether the revision opens to the API (APIOpen).
+	LicenceOpen bool
+	TestMode    bool
+	Replica     string
 }
 
 // StatusLine is the one line every model card, playground header and code snippet carries
@@ -36,7 +38,7 @@ func StatusLine(in StatusInputs) string {
 		parts = []string{"Preview", "stock engine", "no SLA", "revision " + in.Revision, "may be withdrawn with 30 days' notice"}
 	}
 	if in.Licence != "" && in.Licence != LicenceCommercial {
-		parts = append(parts, LicenceBadge(in.Licence))
+		parts = append(parts, LicenceBadge(in.Licence, in.LicenceOpen))
 	}
 	if in.Replica == ReplicaCold {
 		parts = append(parts, ColdStartNote)
@@ -44,13 +46,23 @@ func StatusLine(in StatusInputs) string {
 	return strings.Join(parts, " · ")
 }
 
-// LicenceBadge is the licence badge text for a class; "" when there is none.
-func LicenceBadge(class string) string {
+// LicenceBadge is the licence badge text for a class; "" when there is none. open is whether
+// the revision opens to the API (APIOpen).
+func LicenceBadge(class string, open bool) string {
 	switch class {
 	case "":
 		return ""
 	case LicenceCommercial:
 		return "Commercial"
+	case LicenceCommercialConditions:
+		return "Commercial, with conditions"
+	case LicenceNeedsAgreement:
+		if open {
+			return "Commercial, under a hosting agreement"
+		}
+		return "Playground and benchmarks only until a hosting agreement is signed"
+	case LicenceNeedsReview:
+		return "Licence under review: playground and benchmarks only"
 	default:
 		return "Non-commercial: playground and benchmarks only"
 	}

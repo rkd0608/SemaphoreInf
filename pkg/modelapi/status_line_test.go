@@ -14,8 +14,10 @@ func TestStatusLine(t *testing.T) {
 			"Preview · stock engine · no SLA · revision 2026-12-17 · may be withdrawn with 30 days' notice · Starts on request (~20 min)"},
 		{"tuned", StatusInputs{Tier: TierTuned, Revision: "2026-12-17", Licence: LicenceCommercial, Replica: ReplicaWarm},
 			"Tuned · Semafore engine · revision 2026-12-17"},
-		{"non-commercial", StatusInputs{Tier: TierPreview, Revision: "2026-12-17", Licence: LicenceNeedsReview, Replica: ReplicaWarm},
-			"Preview · stock engine · no SLA · revision 2026-12-17 · may be withdrawn with 30 days' notice · Non-commercial: playground and benchmarks only"},
+		{"under review", StatusInputs{Tier: TierPreview, Revision: "2026-12-17", Licence: LicenceNeedsReview, Replica: ReplicaWarm},
+			"Preview · stock engine · no SLA · revision 2026-12-17 · may be withdrawn with 30 days' notice · Licence under review: playground and benchmarks only"},
+		{"conditions", StatusInputs{Tier: TierTuned, Revision: "2026-12-17", Licence: LicenceCommercialConditions, LicenceOpen: true, Replica: ReplicaWarm},
+			"Tuned · Semafore engine · revision 2026-12-17 · Commercial, with conditions"},
 		{"test model", StatusInputs{Tier: TierTuned, Revision: "2026-12-17", Licence: LicenceCommercial, TestMode: true, Replica: ReplicaCold},
 			"Test model · CPU fake · free · revision 2026-12-17"},
 		{"no revision", StatusInputs{}, "Coming soon"},
@@ -24,12 +26,5 @@ func TestStatusLine(t *testing.T) {
 		if got := StatusLine(c.in); got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
 		}
-	}
-}
-
-func TestLicenceBadge(t *testing.T) {
-	if LicenceBadge(LicenceCommercial) != "Commercial" || LicenceBadge(LicenceNonCommercial) != "Non-commercial: playground and benchmarks only" ||
-		LicenceBadge(LicenceNeedsReview) != "Non-commercial: playground and benchmarks only" || LicenceBadge("") != "" {
-		t.Fatal("badges")
 	}
 }

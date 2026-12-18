@@ -110,7 +110,7 @@ func TestPgCatalogConsoleFields(t *testing.T) {
 		qwen.StatusLine != "Preview · stock engine · no SLA · revision 2026-12-17 · may be withdrawn with 30 days' notice · Starts on request (~20 min)" {
 		t.Fatalf("qwen: %+v", qwen)
 	}
-	if !pp.PlaygroundAllowed || !strings.Contains(pp.StatusLine, "Non-commercial: playground and benchmarks only") || pp.Samples == nil {
+	if !pp.PlaygroundAllowed || !strings.Contains(pp.StatusLine, "Licence under review: playground and benchmarks only") || pp.Samples == nil {
 		t.Fatalf("personaplex: %+v", pp)
 	}
 	f.runningReplica(t, app)

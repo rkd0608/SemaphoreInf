@@ -29,7 +29,7 @@ func newCatalogFixture(t *testing.T) *catalogFixture {
 	cf := newCostFixture(t, ctx)
 	if err := cf.Migrate(ctx, catalogMigrations+"0096_model_api_credit.sql", catalogMigrations+"0107_compute_billing.sql",
 		catalogMigrations+"0110_model_catalog.sql", catalogMigrations+"0111_catalog_prices.sql",
-		catalogMigrations+"0112_catalog_loss_cap.sql"); err != nil {
+		catalogMigrations+"0112_catalog_loss_cap.sql", catalogMigrations+"0115_catalog_licence_classes.sql"); err != nil {
 		t.Fatal(err)
 	}
 	if err := cf.SetCatalogOwnerOrg(ctx, CatalogOperator, cf.org); err != nil {
@@ -246,7 +246,11 @@ func TestPgCatalogLicenceReview(t *testing.T) {
 	if _, err := f.UpdateCatalogRelease(ctx, CatalogOperator, rel.ID, CatalogReleasePatch{LicenceClass: &commercial}); !errors.Is(err, ErrCatalogInvalid) {
 		t.Fatalf("unreviewed class change: %v", err)
 	}
-	got, err := f.UpdateCatalogRelease(ctx, CatalogOperator, rel.ID, CatalogReleasePatch{LicenceClass: &commercial, Reviewer: "rakshit", Reason: "licence review 2027-01"})
+	if _, err := f.UpdateCatalogRelease(ctx, CatalogOperator, rel.ID, CatalogReleasePatch{LicenceClass: &commercial, Reviewer: "rakshit",
+		Reason: "x"}); !errors.Is(err, ErrLicenceApprovalRequired) {
+		t.Fatalf("loosening review without the approval token: %v", err)
+	}
+	got, err := f.UpdateCatalogRelease(ctx, CatalogOperator, rel.ID, CatalogReleasePatch{LicenceClass: &commercial, Reviewer: "rakshit", Reason: "licence review 2027-01", ApprovedWithToken: true})
 	if err != nil || got.LicenceClass != commercial || got.LicenceReviewedBy != "rakshit" || got.LicenceReviewedAt == nil {
 		t.Fatalf("review: %+v %v", got, err)
 	}

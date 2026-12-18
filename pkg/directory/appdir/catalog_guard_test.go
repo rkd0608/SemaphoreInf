@@ -19,7 +19,7 @@ func TestPgCatalogGuards(t *testing.T) {
 
 	// Migrations re-run cleanly on a live schema and keep every guard.
 	if err := f.Migrate(ctx, catalogMigrations+"0110_model_catalog.sql", catalogMigrations+"0111_catalog_prices.sql",
-		catalogMigrations+"0112_catalog_loss_cap.sql"); err != nil {
+		catalogMigrations+"0112_catalog_loss_cap.sql", catalogMigrations+"0115_catalog_licence_classes.sql"); err != nil {
 		t.Fatalf("re-run: %v", err)
 	}
 	for _, sql := range []string{
