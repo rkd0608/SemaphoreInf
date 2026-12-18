@@ -225,7 +225,7 @@ func weightsDigest(tree []TreeEntry) (string, int) {
 		if e.Type != "file" || !slices.Contains(weightExt, strings.ToLower(path.Ext(e.Path))) {
 			continue
 		}
-		oid := e.OID
+		oid := e.OID // a gated repo's anonymous tree masks LFS ids: path and size still count
 		if e.LFS != nil && e.LFS.OID != "" {
 			oid = e.LFS.OID
 		}

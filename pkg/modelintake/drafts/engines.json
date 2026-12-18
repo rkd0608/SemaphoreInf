@@ -1,0 +1,22 @@
+{
+  "_comment": "Stock engines per repo pattern for draft wrappers (Plan 39 R6). vLLM-Omni 0.34.0 is the version R2's adapter binds (engines/realtime/src/semafore_realtime/engines/vllm_omni.py); its image digest is pinned at build (PIN_AT_BUILD). adapter_engine is the adapter's --engine value; empty means R2 has no binding yet.",
+  "profiles": [
+    {"match": "Qwen/Qwen3-Omni-*", "engine": "vllm-omni", "version": "0.34.0", "image": "docker.io/vllm/vllm-omni:v0.34.0",
+     "adapter_engine": "vllm-omni-qwen3-omni", "mode": "turn", "gpus": 2,
+     "serve_args": ["--tensor-parallel-size", "2"],
+     "notes": ["Turn-based; vLLM-Omni 0.34 has no input transcription for Qwen3-Omni (R2 hand-over)."]},
+    {"match": "nvidia/personaplex-*", "engine": "vllm-omni", "version": "0.34.0", "image": "docker.io/vllm/vllm-omni:v0.34.0",
+     "adapter_engine": "vllm-omni-personaplex", "mode": "duplex",
+     "notes": ["vLLM-Omni 0.34 docs disagree on PersonaPlex duplex: check session.created.capabilities from the real server before listing it (R2 hand-over)."]},
+    {"match": "openbmb/MiniCPM-o-*", "engine": "vllm-omni", "version": "0.34.0", "image": "docker.io/vllm/vllm-omni:v0.34.0",
+     "adapter_engine": "", "mode": "duplex",
+     "notes": ["vLLM-Omni supports MiniCPM-o 4.5 duplex (121 ms median at 8 sessions on one H100, vLLM blog 2026-11-26)."]},
+    {"match": "higurashi-ai/Haru-*", "engine": "vllm-omni", "version": "0.34.0", "image": "docker.io/vllm/vllm-omni:v0.34.0",
+     "adapter_engine": "", "mode": "duplex",
+     "plugin": "the lab's vLLM-Omni plugin from its GitHub repo, pinned at the licence evidence commit",
+     "notes": ["About 12 GB of GPU memory per the card; served through the lab's vLLM-Omni plugin."]}
+  ],
+  "fallback": {"engine": "reference", "version": "", "image": "",
+               "adapter_engine": "", "mode": "",
+               "notes": ["No stock engine profile matches: package the lab's reference code from its GitHub repo at a pinned commit."]}
+}
