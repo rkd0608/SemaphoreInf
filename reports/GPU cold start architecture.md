@@ -8,6 +8,15 @@
 4. [04 Platform cold-start path](../research_notes/GPU%20cold%20start%20architecture/04-platform-cold-start-path.md): SemaphoreInf end to end, with file:line references.
 5. [05 Engine startup](../research_notes/GPU%20cold%20start%20architecture/05-engines-startup.md): semafore-engines per-engine phases, caches, pins and packaging.
 6. [06 Budget arithmetic](../research_notes/GPU%20cold%20start%20architecture/06-budget-arithmetic.md): the projections and cost figures used below, with their inputs.
+7. [07 Hyperscaler GPU facts](../research_notes/GPU%20cold%20start%20architecture/07-hyperscaler-gpu-facts.md): AWS, GCP, Azure and OCI. Smallest H100 unit, local NVMe, disk caps, stop billing, capacity, billing unit, egress.
+8. [08 GPU cloud facts](../research_notes/GPU%20cold%20start%20architecture/08-neocloud-gpu-facts.md): Nebius, Crusoe, CoreWeave, Lambda, Scaleway, DigitalOcean, Vultr, Hyperstack, RunPod and Voltage Park, on the same items plus H100 prices.
+9. [09 Serverless business models](../research_notes/GPU%20cold%20start%20architecture/09-serverless-models-multicloud.md): how serverless GPU companies source capacity across clouds, and what they bill for.
+10. [10 Our provider adapters](../research_notes/GPU%20cold%20start%20architecture/10-our-provider-adapters.md): what each SemaphoreInf adapter controls today.
+
+*Update, same day.* §11 answers two follow-up questions. Is Semafore's hosting serverless? Does the recommendation hold when we run on several clouds instead of RunPod? Short answers:
+- **Serverless:** yes, in the product sense, on capacity we rent from several clouds.
+- **Across clouds:** the architecture holds, and the shared-host part matters *more* there. Making it hold needs six pieces of per-provider work, listed in §11.4.
+- **Costs:** they now show Nebius's $4.50 per GPU-hour on-demand list price beside the ~$3.0 planning figure.
 
 ## 1. Recommendation in one page
 
@@ -39,6 +48,8 @@
 | Warm machine, fresh process: vLLM vision app (stage) | 97 s app startup | **≤ 45 s** | same | ≤ 10 s |
 | Full scale from zero, 1 GPU, ~17.5 GB weights (stage case) | 557 s (one sample); 1162 s on prod 17 Dec | **≤ 4 min p50, ≤ 5 min p95** | **≤ 75 s** on a pool hit | ≤ 20 s on a pool hit |
 | Full scale from zero, 2 GPUs, Qwen3-Omni (~65–70 GB) | not measured on the platform | **≤ 6 min p95** (disk sized for weights) | ≤ 2 min on a pool hit | ≤ 30 s on a pool hit |
+
+Fresh-VM figures are for Nebius, the only cloud measured so far. Other clouds differ by their own boot time and disk, which must be measured per provider SKU (§11.3). Warm-machine and pool-hit figures depend only on the engine and the host's scratch disk.
 
 *Scale from zero* means a fresh provider VM. It still pays roughly 100–150 s of provisioning and boot that no software layer removes. Only a pool or warm capacity removes it.
 
@@ -262,10 +273,13 @@ phase 5 (gated): pool hosts hold sleeping engines (wake ≤5 s) or restore CUDA 
   - Our fleet is quota-limited to about 8 Nebius workers per region, and the placement copy sits in region. P2P (ModelExpress, BDN peer cache, Dragonfly) pays off with dozens of hosts; revisit then.
   - Non-replicated Nebius SSD scales per 93 GiB unit: 82 MiB/s write and 110 MiB/s read (ADR-150). A 930 GiB disk is about 820/1,100 MiB/s for about $0.07 an hour. Linear scaling past 5 units is **unverified**; measure it.
 - **A pool of warm machines, not per-model warm processes, for previews.**
-  - A warm H100 replica per preview model costs about $2,200 a month: Plan 39 puts one idle 2×H100 pilot at about $4,400 a month, which is about $3.0 per GPU-hour.
+  - A warm H100 replica per preview model costs about $2,200 a month at Plan 39's ~$3.0 per GPU-hour, and about $3,285 at Nebius's $4.50 list price.
   - One shared pool host gives every single-GPU preview on that class a sub-minute start. It also removes provisioning, the image and weights for a hit.
   - This is Modal's model at our scale. The retained-host path already exists in code with a defined qualification packet (`cmd/sema-app/host_qualification.go`: identity, GPU reuse, isolation, cleanup fault, controller restart), all still `pending`.
-- **Snapshots last, behind a spike.** They are the only way to single-digit seconds without a warm process. But they:
+- **Snapshots last, behind a spike.**
+  - **Relation to ADR-127.** This keeps ADR-127's go/no-go spike and its safety rules (per-org encryption; same GPU model, driver and CUDA; snapshot taken before any session). It moves the spike behind the cache, image and pool work instead of making snapshots the first cold-start lever.
+  - **Why the order changed.** ADR-127 assumed a warm pool was beyond our means. Two facts change that. Many clouds rent H100s only as 8-GPU hosts (§11), so a shared host is the unit anyway. And the measured engine time is mostly compiling, which caches remove.
+  - **What snapshots offer.** They are the only way to single-digit seconds without a warm process. But they:
   - are pinned to GPU model and driver;
   - capture tenant memory (secrets included), so they must be tenant-scoped like caches;
   - require the KV cache freed first;
@@ -293,7 +307,12 @@ That makes a 2-GPU Omni fresh start about 5–6 min. On a pool hit with weights 
 
 ## 8. Roadmap
 
-Effort is engineer-weeks for one person. GPU prices: Nebius about $3.0 per GPU-hour (derived from Plan 39's pilot estimate; no reviewed H100 price exists yet, B8 §9.3); RunPod H100 SXM observed at $4.39/h. **Nothing below is approved or run; each paid check needs the user's fresh approval** (repository rule).
+Effort is engineer-weeks for one person. GPU prices:
+- **Nebius planning figure:** about $3.0 per GPU-hour, from Plan 39's pilot estimate. No reviewed H100 price exists yet (B8 §9.3).
+- **Nebius on-demand list price:** [$4.50 per GPU-hour](https://docs.nebius.com/compute/resources/pricing), checked 2026-12-18. That is 1.5× the planning figure, which only a commitment discount reaches.
+- **RunPod H100 SXM:** observed at $4.39/h.
+
+Short checks are quoted at list price below. Standing costs are given at both rates in §9 and §11.5. **Nothing below is approved or run; each paid check needs the user's fresh approval** (repository rule).
 
 | Phase | What | Owner | Effort | Risk | Paid GPU check (rough) | Exit criterion |
 |---|---|---|---|---|---|---|
@@ -301,7 +320,7 @@ Effort is engineer-weeks for one person. GPU prices: Nebius about $3.0 per GPU-h
 | **1. Hermetic engines** | Venv in the image, `.pyc`, FlashInfer AOT wheels pinned, one cache root, single parallel weight read, graph sizes bounded, early bind with `/ready` 503, SGLang-Omni MoE backend that needs no JIT | engines | 1–1.5 wk | low | RunPod 1×H100, about 3 h ≈ **$13** (3 engines, cold vs cache) | TTS ≤ 30 s; Omni ≤ 90 s (on 2×H100/H200 add about $9) |
 | **2. Startup cache and contract** | App spec `startup` block, key, capture after ready, store and fetch through the weights path, env defaults, split budgets, progress extension, phases on the timeline, prepare start for catalog revisions, measured `CatalogColdStartSeconds`; ADR | platform | 2 wk | medium (archive size, capture timing, trust) | stage plus 1 Nebius H100, about 3 h ≈ **$10** GPU (stage hosts extra) | 2nd fresh start shows `startup_cache=hit` and no JIT; app startup ≤ 45 s for the vision app |
 | **3. Image and disk** | ADR-150 item 3 bake (catalog base layers, pigz, 6 concurrent downloads); disk sized per revision weight bytes; verification during download (ADR) | platform | 1 wk | low–medium (bigger boot image may slow provisioning) | bake ≈ **$10** (ADR-150's quote); disk throughput test about 1 h ≈ **$5** | fresh 1-GPU start ≤ 4 min p50, ≤ 5 min p95 over ≥ 5 samples (≈ **$10** more) |
-| **4. Pooled hosts for previews** | Run the retained-host qualification; a shared pool per GPU class; LRU of images, weights and caches on the host; placement prefers a host with files; also test *parked* (stopped) Nebius VMs that keep their disk as a cheaper middle tier (stopped-VM billing and restart capacity **unverified**) | platform | 2–3 wk | medium–high (isolation and cleanup between tenants) | qualification about 6 h ≈ **$20**; parked-VM test ≈ **$5**; then the pool itself ≈ **$2,200/mo per H100 host** (a budget decision) | pool-hit start ≤ 75 s p95; qualification cases pass |
+| **4. Pooled hosts for previews** | Run the retained-host qualification; a shared pool per GPU class; LRU of images, weights and caches on the host; placement prefers a host with files; also test *parked* (stopped) Nebius VMs that keep their disk as a cheaper middle tier (stopped-VM billing and restart capacity **unverified**) | platform | 2–3 wk | medium–high (isolation and cleanup between tenants) | qualification about 6 h ≈ **$20**; parked-VM test ≈ **$5**; then the pool itself ≈ **$2,200–3,285/mo per H100** (committed vs list price; a budget decision) | pool-hit start ≤ 75 s p95; qualification cases pass |
 | **5. Seconds (gated)** | Spike: (a) sleep-mode engines held asleep on pool hosts, woken on demand; (b) cuda-checkpoint + CRIU restore under Docker on one H100 (R595 driver ≥ 570) | both | spike 1–2 wk; build 3–4 wk after | high (pinning, Docker plus CRIU, memory-image secrets) | spike about 1 day on 1×H100 ≈ **$25–75** | restore or wake ≤ 15 s with correct output and clean isolation; else stop |
 
 **Sequencing:**
@@ -325,7 +344,7 @@ The ADR-152 rule is `cost_per_session_minute = gpu_hourly × gpus ÷ (60 × sess
 
 **What faster starts change:**
 
-1. **Loss per start (1 GPU, $3.0/h):**
+1. **Loss per start (1 GPU, at the $3.0/h planning figure; multiply by 1.5 for Nebius's $4.50 list price):**
 
    | Start | Duration | Loss |
    |---|---|---:|
@@ -345,7 +364,7 @@ The ADR-152 rule is `cost_per_session_minute = gpu_hourly × gpus ÷ (60 × sess
 
    So 50% for previews is only credible with pool hits or with traffic dense enough that starts are rare. The monthly review in ADR-152 should take its input from the new start timelines, and the illustration should be replaced with measured cost attribution. Note 06 has the arithmetic.
 3. **Warm floors get cheaper per model.**
-   - A dedicated warm floor is about $2,200 a month per H100, and Plan 39 puts one idle 2×H100 pilot at about $4,400.
+   - A dedicated warm floor is about $2,200 a month per H100 at $3.0/h, or about $3,285 at Nebius's list price. Plan 39 puts one idle 2×H100 pilot at about $4,400.
    - One shared pool host per GPU class spreads that over every preview on the class. With 5 single-GPU previews that is about $440 per model per month, for a ≤ 75 s start rather than an instant one.
    - Paid pilots keep dedicated `min_warm` replicas: they need instant, and their warm cost is approved per pilot outside the cap. The planned 40% stays right for them.
    - **Decision needed:** whether the pool host's cost is platform overhead or charged pro rata to each preview's loss cap.
@@ -361,6 +380,129 @@ The ADR-152 rule is `cost_per_session_minute = gpu_hourly × gpus ÷ (60 × sess
 2. **Approve the phase 1 and phase 3 paid checks** when they are ready: about $13 on RunPod, and about $25 on Nebius stage, plus the phase 2 check of about $10.
 3. **Allow catalog startup caches** produced by Semafore prepare starts to be used across orgs for exact catalog image digests. Customer caches stay org-scoped.
 4. **Decide on the preview pool budget** (about $2,200 a month per H100 host) and whether it counts against the preview loss caps.
+
+## 11. Serverless hosting across many clouds
+
+### 11.1 Will Semafore's hosting be serverless?
+
+**Yes, in the product sense, and on rented capacity from several clouds.** That is what the companies Semafore is compared with do:
+- **Modal** has no data centres, runs on "17 cloud providers" and mixes one- and three-year reservations ([Latent Space, 2026-07](https://www.latent.space/p/modal2026)).
+- **Baseten** schedules over "20+ clouds".
+- **Fireworks** runs across "dozens of cloud providers" (note 09).
+
+Serverless means:
+- the customer never chooses or holds a machine;
+- usage is billed per second;
+- capacity scales to zero by default;
+- warm capacity is an option the customer pays for.
+
+It does not mean we own GPUs. The platform turns rented VMs into that experience.
+
+**One API, three offerings.** Together, Fireworks, Baseten and Replicate all offer serverless and dedicated side by side, and so does Plan 39:
+
+| Offering | Who runs the container | Billed | Scale to zero | Who pays for cold start and idle |
+|---|---|---|---|---|
+| **Model APIs** (catalog, ADR-151/152) | Semafore engines | per connected minute, per second | yes (previews); warm for pilots and tuned models | **Semafore**: pooled across all tenants and priced in through `planned_utilisation` |
+| **Serverless deployments** (customer container) | customer | per replica-second | yes, by default | idle up to the scale-down window and any `min_warm`: customer. Cold start: today from replica ready (B8 Q2), so ours |
+| **Dedicated** | either | per GPU-hour, reserved | no | customer |
+
+**What competitors charge for cold start, and what we should do:**
+
+| What is billed | Who does it |
+|---|---|
+| The whole start, from container or replica start | Modal and Baseten bill application load time; RunPod serverless bills from worker start |
+| Model load only, not machine boot or image pull | fal, Cerebrium, Beam |
+| Nothing at start-up | Fireworks: "No charge for On Demand start-up time" ([pricing](https://fireworks.ai/pricing), verified) |
+
+- **Model APIs and catalog engines: keep billing from ready.** We control those starts, and the rule forces us to make them fast.
+- **Customer containers: consider billing from container start** (the app's own load), as fal, Cerebrium and Beam do. Machine boot and image pull stay ours. Otherwise a customer image that compiles for 20 minutes is a loss we can't control. **Decision for the user;** it changes B8 Q2 for customer containers only.
+
+**Scale-down window.** Ours is 1 minute (`--idle-after`). Realtime work needs longer: Beam gives realtime endpoints 180 s against 10 s for queues, Modal defaults to 60 s and Baseten to 900 s. The window should follow start time:
+- **While a fresh start is 4–5 minutes:** keep idle preview replicas 3–5 minutes.
+- **On pool hits of about a minute:** 60 s is enough.
+
+Either way, the window is an explicit price input to ADR-152's utilisation figure.
+
+### 11.2 Where the capacity comes from
+
+The capacity broker (ADR-007) and adapter contract (ADR-104/137) already treat providers as interchangeable supply. The serverless companies add three habits:
+
+1. **A reserved baseline, on-demand for peaks, spot only for work that can be interrupted.**
+   - The pool hosts and pilots sit on committed capacity. That is where the ~$3.0/h planning figure has to come from: the Nebius list price is $4.50.
+   - On-demand covers scale-out.
+   - Preemptible or spot is right for prepare starts, cache capture, benchmarks and bakes (Nebius preemptible H100 from $0.79/h), never for live sessions. Modal charges 3× for non-preemptible and Cerebrium 2×.
+2. **Placement by observed supply and price.** Modal's solver records a failed launch as that provider's capacity limit. Our scaler should keep the same per-placement record of launch success, measured start time and price, and route new starts by expected start time within the customer's geography.
+3. **Standardise the host, not the cloud.**
+   - Modal runs one NVIDIA driver (620.70.10) on every GPU machine ([docs](https://modal.com/docs/guide/cuda), verified).
+   - Every SemaphoreInf GPU adapter already boots our own baked image, so we can do the same. We should adopt **one driver branch fleet-wide** (R595, ADR-148) and refuse placement on a mismatched host.
+   - This is also what makes startup caches reusable across clouds (§11.3).
+
+### 11.3 Does the cold-start recommendation hold across clouds?
+
+**RunPod and production clouds measure different things:**
+- **RunPod tests stand in for the engine-internal phases:** imports, JIT, weight-load method, graph capture. Those conclusions transfer to any cloud.
+- **They do not stand in for the platform phases.** RunPod pods are containers on RunPod's host driver over a MooseFS volume: no VM boot, no image of ours, no Docker pull of ours. Platform phases (provisioning, image, disk, weights, pool behaviour) must be measured on each target cloud. Only Nebius has been (102–147 s to enrolled, 557 s to admittable).
+
+Element by element, from notes 07, 08 and 10:
+
+| Element | Holds across clouds? | What changes per provider | Gap today |
+|---|---|---|---|
+| Hermetic engine images | **Yes**, cloud-independent | nothing; the container carries its CUDA runtime | none |
+| One driver fleet-wide | **Yes**, every adapter boots our baked image | one bake per provider × GPU type (~$10 each) | only Nebius H100 R575 exists; AWS GPU AMIs, Scaleway, DigitalOcean and Crusoe images are unbuilt; R595 is pending |
+| Startup cache key | **Yes**, and shareable across clouds for the same SKU and driver | H100 **SXM** (132 SMs: Nebius, AWS p5, Crusoe, GCP A3, Lambda SXM) shares one cache. H100 **PCIe** (114 SMs: Scaleway 1-GPU, Hyperstack, Lambda PCIe) and **NVL** (Azure NC, 94 GB) get their own | the agent doesn't report compute capability or SM count (`pkg/agent/gpu.go:44`); add both |
+| Cache, weights and image delivery | **Yes**, through placement copies (ADR-112) | each placement needs an in-region store and registry; egress is paid once per revision per placement (AWS ~$0.09/GB, GCP $0.12/GiB; free at Crusoe, CoreWeave, Lambda and on Nebius networking) | only Nebius has a placement store and mirror; AWS reads platform S3/ECR; Scaleway and DigitalOcean have none |
+| Base layers in the boot image | **Yes** | part of each provider's bake | only planned for Nebius |
+| Disk sized for bytes | **Changes**: becomes "use the fastest scratch the machine has" | **local NVMe** where it exists (AWS p5 3.84 TB per GPU, GCP A3 6 TB, Azure ND/NC, Lambda 2.75 TiB, Crusoe 8×960 GB, Scaleway local SSD, DigitalOcean scratch). **Network disk sized by bytes** where it doesn't (Nebius H100: ~110/82 MiB/s per 93 GiB unit, capped at ~2 GiB/s around 2,325 GiB). Watch provider caps (Azure ND: 612 MBps uncached) | **AWS adapter sets no block-device mapping**, so a GPU worker would get the AMI's default root volume. A gp3 volume without a throughput setting runs at a 125 MiB/s baseline, which would repeat the 19-minute problem. It must use instance store or set gp3 throughput (up to 2,000 MiB/s) |
+| Pooled warm hosts | **Holds, and becomes necessary** | H100s come **only as 8-GPU machines** on Crusoe, CoreWeave, Vultr and OCI, on GCP on demand, and for H200 everywhere. The smallest warm machine there costs $35–65 an hour, so one host must carry several replicas (ADR-131/138): an 8-GPU host *is* a pool. 1-GPU units exist on Nebius, DigitalOcean, Lambda, Hyperstack (PCIe), Scaleway (PCIe), Azure NC (NVL) and AWS p5.4xlarge (outside US on-demand regions) | host sharing is built only as code (Crusoe host adapter not wired, Nebius retained hosts operator-registered); cross-org sharing needs the ADR-131 isolation gates |
+| Parked (stopped) hosts | **Per provider only; never relied on** | GPU released and disk-only billing on Nebius, Crusoe, Scaleway, AWS, GCP, Azure and Hyperstack (hibernate). **Billed in full** on DigitalOcean, Vultr and OCI; no stop at all on Lambda. Local NVMe is wiped on stop everywhere, and no provider guarantees capacity on restart | not built (EC2 even sets terminate-on-shutdown). Add a provider-profile capability flag and treat a parked host as a speed-up when it resumes, not a promise |
+| Snapshots | **Holds worse** | pinned to GPU model, driver and host CPU features (Modal needs several snapshots per deployment); multi-GPU is unsolved even at Modal | strengthens "last and gated": artifacts multiply per provider instance type |
+| Provisioning time | **Varies; must be measured** | general VMs: ~34 s AWS, 72–86 s Azure, ~100 s GCP (third-party, non-GPU); Modal reports 2–3 min GPU boots on one cloud; our Nebius 102–147 s. No provider publishes GPU boot times | one timed create per provider SKU with our image (~$2–5 each) feeds the scaler's expected start time and the loss-cap estimate |
+
+**Verdict.**
+- **Holds as is:** hermetic engines and the startup cache. They improve in a multi-cloud fleet, because one cache serves the same SKU on every cloud with our driver.
+- **Changes:**
+  - The disk rule becomes a per-provider "scratch tier" capability.
+  - The warm pool moves from "nice to have for previews" to "the way we use 8-GPU clouds at all".
+  - Parked hosts become an opportunistic per-provider flag.
+  - Snapshots become even more clearly last.
+
+### 11.4 Work needed for multi-cloud parity
+
+These are additions to the §8 roadmap. Each is per provider when that provider is enabled, and none is approved:
+
+1. **One driver branch, baked per provider and GPU:** Docker, toolkit and Fabric Manager for 8-GPU HGX, plus catalog engine base layers. About $10 per bake. The agent refuses work on a host whose driver differs from the placement's.
+2. **Agent reports compute capability and SM count** alongside name and driver, for the cache key and for routing. Small, no paid check.
+3. **Scratch-tier capability in provider profiles.**
+   - Use local NVMe if present; otherwise a network disk sized by bytes.
+   - Fix AWS first: an instance-store or gp3-throughput block-device mapping.
+   - Offline tests plus one timed start per provider.
+4. **Placement store and registry per enabled provider** (ADR-112), with copies at catalog publish for active placements and on first use otherwise.
+5. **Timed create per provider SKU** with our image, recorded on the timeline. About $2–5 each. This feeds placement by expected start.
+6. **Capability flags:** `park` (stop/start with disk-only billing) and `gpu_unit` (1 vs 8). The pool and scaler read them; nothing assumes a provider can park.
+
+**Order of providers.**
+- **Previews:** keep Nebius 1×H100 SXM first, since it is qualified.
+- **8-GPU pools:** add Crusoe or a hyperscaler reservation once host sharing passes the ADR-131 gates.
+- **AWS GPU** needs the disk fix before any paid test.
+
+### 11.5 Costs at list and committed prices
+
+| Item | At $3.0/GPU-h (planning, needs commitment) | At $4.50/GPU-h (Nebius list) |
+|---|---:|---:|
+| Loss per fresh 1-GPU start, today (557 s) | $0.46 | $0.70 |
+| Loss per fresh 1-GPU start, after phase 3 (~270 s) | $0.22 | $0.34 |
+| Dedicated warm H100, a month | $2,190 | $3,285 |
+| Shared 1-GPU pool host, per preview, 5 previews | $440 | $660 |
+| 8-GPU host as a pool (Crusoe list $36/h), a month | — | ~$26,300; pays only with several GPUs busy most of the time |
+
+**The pricing consequence.** ADR-152's cost-plus prices are 1.5× higher at list price than at the planning figure. A reviewed H100 price (B8 §9.3) must say which one we actually pay, and the warm pool should be bought as committed capacity if it is bought at all.
+
+### 11.6 Decisions added by this section
+
+5. **Billing line for customer containers:** from container start (their own load) or, as today, from ready.
+6. **Supply mix:** commit a reserved baseline for the pool and pilots, on-demand for peaks, spot only for prepare, capture, benchmarks and bakes.
+7. **One fleet-wide driver branch (R595)** on every provider image.
+8. **Provider order:** Nebius 1-GPU for previews now, then one 8-GPU provider for pools after the isolation gates. AWS GPU only after the disk fix.
 
 ## Sources
 

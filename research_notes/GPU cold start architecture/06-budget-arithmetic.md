@@ -6,7 +6,8 @@ The report's projections and cost figures come from the inputs below. Everything
 
 | Input | Value | Source |
 |---|---|---|
-| Nebius H100 cost | ~$3.0 per GPU-hour | Plan 39 (`docs/plan/39-open-model-releases.md:255`: one idle 2×H100 is about $4,400 a month at about $3/GPU-hour). No reviewed price exists yet (B8 §9.3). |
+| Nebius H100 cost (planning) | ~$3.0 per GPU-hour | Plan 39 (`docs/plan/39-open-model-releases.md:255`: one idle 2×H100 is about $4,400 a month at about $3/GPU-hour). No reviewed price exists yet (B8 §9.3). |
+| Nebius H100 on-demand list price | $4.50 per GPU-hour; preemptible from $0.79 | https://docs.nebius.com/compute/resources/pricing (checked 2026-12-18). Multiply every $3.0 figure below by 1.5 for list price. |
 | RunPod H100 SXM (secure) | $4.39/h observed | `semafore-engines/docs/CONTINUATION.md` (pod rows, 2026-12-18) |
 | Stage fresh start | 557.353 s; provisioning 147.059, weights 52.535 (334 MB/s), image 292.444 (239.869 after weights), verify 13.874, create 3.484, app 97.371, probe 0.256 | `docs/verification/coldstart-baseline-20261218.md` |
 | Worker disk | 465 GiB non-replicated: 5 units × (82 MiB/s write, 110 MiB/s read) ≈ 410 / 550 MiB/s; $0.053 per GiB-month | ADR-150 |
