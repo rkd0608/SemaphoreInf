@@ -48,7 +48,7 @@ func (c CatalogResolver) Resolve(ctx context.Context, ref realtime.ModelRef, cal
 		Licence: realtime.LicenceClass(res.LicenceClass), Metered: res.MicrosPerMinute > 0,
 		PriceMicrosPerMinute: res.MicrosPerMinute, MaxSessionSeconds: res.MaxSessionSeconds,
 		IdleTimeoutSeconds: res.IdleTimeoutSeconds, AdapterVersion: res.AdapterVersion, Capabilities: res.Capabilities,
-		StartOnRequest: res.StartOnRequest,
+		StartOnRequest: res.StartOnRequest, TestMode: res.TestMode,
 	}, nil
 }
 

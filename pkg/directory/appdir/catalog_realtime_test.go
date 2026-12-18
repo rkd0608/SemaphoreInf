@@ -33,7 +33,7 @@ func TestPgCatalogResolverImplementsContract(t *testing.T) {
 	if err != nil || got.ResolvedModel != "qwen/qwen3-omni@2026-12-17" || got.App != "catalog-qwen-omni-20261217" ||
 		got.OwnerOrgID != f.org || got.Licence != realtime.LicenceCommercial || !got.Metered ||
 		got.PriceMicrosPerMinute != 20_000 || got.MaxSessionSeconds != 3600 || got.IdleTimeoutSeconds != 120 ||
-		got.AdapterVersion != "2026-12-17" || got.Ref.Raw != "qwen/qwen3-omni" {
+		got.AdapterVersion != "2026-12-17" || got.Ref.Raw != "qwen/qwen3-omni" || got.TestMode {
 		t.Fatalf("catalog: %+v %v", got, err)
 	}
 	if got, err := r.Resolve(ctx, ref("nvidia/personaplex"), play); err != nil || got.Metered || got.Licence != realtime.LicenceNeedsReview {
@@ -125,7 +125,8 @@ WHERE model_id='qwen/a'`, CatalogModelLossCapMicros)
 	// The resolver reports start-on-request for the month the cap was passed.
 	f.exec(t, `UPDATE catalog_models SET start_on_request_period=to_char(now() AT TIME ZONE 'UTC','YYYY-MM') WHERE model_id='qwen/b'`)
 	ref, _ := realtime.ParseModelRef("qwen/b")
-	if got, err := r.Resolve(ctx, ref, realtime.Caller{OrgID: "org_free", Purpose: realtime.PurposePlayground}); err != nil || !got.StartOnRequest {
+	f.exec(t, `UPDATE catalog_models SET test_mode=TRUE WHERE model_id='qwen/b'`) // as the seeder sets it
+	if got, err := r.Resolve(ctx, ref, realtime.Caller{OrgID: "org_free", Purpose: realtime.PurposePlayground}); err != nil || !got.StartOnRequest || !got.TestMode {
 		t.Fatalf("start on request: %+v %v", got, err)
 	}
 }
