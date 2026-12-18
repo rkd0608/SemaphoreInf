@@ -58,3 +58,43 @@ func TestPgRealtimeBillingImplementsTheGatewayContract(t *testing.T) {
 		t.Fatalf("cap: %v", err)
 	}
 }
+
+// The gateway relies on Admit for both playground limits: one live playground session per user,
+// and playground sessions counting toward the payer's cap of 20 (the adapter's default).
+func TestPgRealtimePlaygroundCountsTowardThePayerCap(t *testing.T) {
+	f := newSessionFixture(t)
+	f.payingGrant(t, 100_000_000)
+	var billing realtime.SessionBilling = f.RealtimeBilling()
+	admission := func(id string, playground bool) realtime.BillingAdmission {
+		a := realtime.BillingAdmission{SessionID: id, PayerOrgID: f.org, OwnerOrgID: "org_semafore", App: f.app,
+			ModelRef: "semafore/voice-preview", Revision: "2026-12-01", PriceMicrosPerMinute: sessionPrice,
+			MaxSessionSeconds: 600, Purpose: realtime.PurposeAPI}
+		if playground {
+			a.Purpose, a.PlaygroundUserID = realtime.PurposePlayground, f.owner
+		}
+		return a
+	}
+	if _, err := billing.Admit(f.ctx, admission(f.session(t), true)); err != nil {
+		t.Fatalf("playground session: %v", err)
+	}
+	var api []string
+	for range SessionConcurrencyDefault - 1 {
+		id := f.session(t)
+		if _, err := billing.Admit(f.ctx, admission(id, false)); err != nil {
+			t.Fatalf("api session %d: %v", len(api)+1, err)
+		}
+		api = append(api, id)
+	}
+	var rerr *realtime.Error
+	if _, err := billing.Admit(f.ctx, admission(f.session(t), false)); !errors.Is(err, realtime.ErrConcurrencyLimit) || !errors.As(err, &rerr) || rerr.Status != 429 {
+		t.Fatalf("21st session with one playground live: %v", err)
+	}
+	// A slot frees: the same user still may not open a second playground session.
+	f.end(t, api[0], "client_closed", 0)
+	if _, err := billing.Admit(f.ctx, admission(f.session(t), true)); !errors.Is(err, realtime.ErrConcurrencyLimit) {
+		t.Fatalf("second playground session for the user: %v", err)
+	}
+	if _, err := billing.Admit(f.ctx, admission(f.session(t), false)); err != nil {
+		t.Fatalf("api session into the freed slot: %v", err)
+	}
+}
