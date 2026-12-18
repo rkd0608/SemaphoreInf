@@ -22,7 +22,7 @@ func TestPgOrganizationServiceKeyPermissions(t *testing.T) {
 	const migrations = "../../infra/migrations/"
 	if err := store.Migrate(ctx, migrations+"0010_app_organizations.sql", migrations+"0011_app_deployment_revisions.sql", migrations+"0074_org_app_delete.sql", migrations+"0075_service_key_creator.sql", migrations+"0076_org_registry_limit.sql", migrations+"0077_app_incarnations.sql", migrations+"0024_app_revision_image_identity.sql",
 		migrations+"0012_local_rollout_workers.sql", migrations+"0030_app_replica_ingress.sql", migrations+"0056_session_reroute.sql", migrations+"0059_event_outbox.sql", migrations+"0060_console_reads.sql", migrations+"0061_event_stream.sql", migrations+"0062_app_log_batches.sql", migrations+"0064_session_measures.sql", migrations+"0025_local_startup_reports.sql", migrations+"0013_local_rollback.sql", migrations+"0014_local_traffic_controls.sql",
-		migrations+"0017_app_session_grants.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql",
+		migrations+"0017_app_session_grants.sql", migrations+"0108_realtime_grants.sql", migrations+"0019_app_organization_archive.sql", migrations+"0021_app_service_key_rotation_audit.sql",
 		migrations+"0039_app_output_opt_in.sql"); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ VALUES ($1,$2,$3,'original status reader',ARRAY['apps:read'],clock_timestamp()+i
 	issue("", "org:archive", http.StatusBadRequest)
 	usageToken, logToken := usage["token"].(string), logs["token"].(string)
 	statusToken := status["token"].(string)
-	if err := store.Migrate(ctx, migrations+"0017_app_session_grants.sql", migrations+"0022_app_service_key_permissions.sql"); err != nil {
+	if err := store.Migrate(ctx, migrations+"0017_app_session_grants.sql", migrations+"0108_realtime_grants.sql", migrations+"0022_app_service_key_permissions.sql"); err != nil {
 		t.Fatal(err)
 	}
 

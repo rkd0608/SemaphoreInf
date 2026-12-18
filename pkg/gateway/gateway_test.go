@@ -168,12 +168,12 @@ func TestMeteringFencedAndNotSentToClient(t *testing.T) {
 func TestWebSocketRelay(t *testing.T) {
 	h, _, mesh := fixture(t, Config{})
 	mux := http.NewServeMux()
-	mux.Handle("/v1/realtime/{session}", NewTerminus(h, slog.Default()))
+	mux.Handle(LegacyRealtimeRoute, NewTerminus(h, slog.Default()))
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+server.URL[4:]+"/v1/realtime/s", nil)
+	conn, _, err := websocket.Dial(ctx, "ws"+server.URL[4:]+"/v1/legacy-realtime/s", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -137,7 +137,7 @@ SELECT 'diagnostic-'||lpad(n::text,4,'0'),$1,'echo','reporting-replica',1,'repor
 func TestPgUsageExportCarriesRevisionDiagnosticsAndIsIdempotent(t *testing.T) {
 	s := newOrgRolloutTestStore(t)
 	ctx := t.Context()
-	if err := s.Migrate(ctx, "../../../infra/migrations/0016_org_usage_window.sql", "../../../infra/migrations/0017_app_session_grants.sql",
+	if err := s.Migrate(ctx, "../../../infra/migrations/0016_org_usage_window.sql", "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0108_realtime_grants.sql",
 		"../../../infra/migrations/0041_usage_export.sql"); err != nil {
 		t.Fatal(err)
 	}

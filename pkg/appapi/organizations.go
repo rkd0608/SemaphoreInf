@@ -436,7 +436,8 @@ func (s *Server) redeemOrgInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) issueOrgKey(w http.ResponseWriter, r *http.Request) {
-	allowed := []string{appdir.OrgReadApps, appdir.OrgWriteDeploy, appdir.OrgBindSecrets, appdir.OrgReadLogs, appdir.OrgReadUsage, appdir.OrgInvokeModels}
+	allowed := []string{appdir.OrgReadApps, appdir.OrgWriteDeploy, appdir.OrgBindSecrets, appdir.OrgReadLogs, appdir.OrgReadUsage, appdir.OrgInvokeModels,
+		appdir.OrgRealtimeMint, appdir.OrgRealtimeTest}
 	var body struct {
 		Name       string   `json:"name"`
 		App        string   `json:"app"`
@@ -470,6 +471,10 @@ func (s *Server) issueOrgKey(w http.ResponseWriter, r *http.Request) {
 		}
 		key, err := s.orgs.IssueOrgAppSessionEndKey(r.Context(), bearer(r), r.PathValue("org"), body.App, body.Name, body.TTLSeconds)
 		s.orgReply(w, http.StatusCreated, key, err)
+		return
+	}
+	if (slices.Contains(body.Scopes, appdir.OrgRealtimeMint) || slices.Contains(body.Scopes, appdir.OrgRealtimeTest)) && (len(body.Scopes) != 1 || body.App != "") {
+		reply(w, http.StatusBadRequest, nil, "realtime:mint and realtime:test keys take that one scope and no app")
 		return
 	}
 	slices.Sort(body.Scopes)

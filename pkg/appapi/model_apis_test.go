@@ -44,7 +44,10 @@ func newModelAPIFixture(t *testing.T) *modelAPIFixture {
 	const migrations = "../../infra/migrations/"
 	if err := store.Migrate(t.Context(), migrations+"0010_app_organizations.sql", migrations+"0019_app_organization_archive.sql",
 		migrations+"0021_app_service_key_rotation_audit.sql", migrations+"0022_app_service_key_permissions.sql",
-		migrations+"0075_service_key_creator.sql", migrations+"0096_model_api_credit.sql"); err != nil {
+		migrations+"0075_service_key_creator.sql", migrations+"0011_app_deployment_revisions.sql", migrations+"0027_app_artifact_preparation.sql", migrations+"0103_artifact_preparation_attempts.sql",
+		migrations+"0104_allocation_weight_progress.sql", migrations+"0028_app_worker_enrollment.sql", migrations+"0031_allocation_intent.sql",
+		migrations+"0032_allocation_children.sql", migrations+"0096_model_api_credit.sql",
+		migrations+"0107_compute_billing.sql", migrations+"0113_realtime_session_billing.sql", migrations+"0114_unified_credit_floor.sql"); err != nil {
 		t.Fatal(err)
 	}
 	f := &modelAPIFixture{dsn: dsn}

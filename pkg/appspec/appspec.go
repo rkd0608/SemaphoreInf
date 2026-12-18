@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -84,6 +85,11 @@ type Session struct {
 	// PlaybackAccounting counts audio playback toward the session; it requires WebSocket
 	// resident reconnect.
 	PlaybackAccounting bool `json:"playback_accounting,omitempty"`
+	// RealtimeAdapter declares that the app speaks the realtime adapter contract of this
+	// protocol version (a YYYY-MM-DD date), so it is reachable through /v1/realtime, receives
+	// session claims and control messages, and its idle timer counts client frames only.
+	// WebSocket or WebRTC apps only. Omit it for every other app.
+	RealtimeAdapter string `json:"realtime_adapter,omitempty"`
 }
 
 // Scaling bounds the number of replicas.
@@ -318,6 +324,11 @@ func (s Spec) Validate() error {
 	}
 	if s.Session.PlaybackAccounting && (!s.Session.ResidentReconnect || s.Protocol != "websocket") {
 		return errors.New("app spec: playback accounting requires resident WebSocket reconnect")
+	}
+	if s.Session.RealtimeAdapter != "" {
+		if _, err := time.Parse(time.DateOnly, s.Session.RealtimeAdapter); err != nil || s.Protocol == "http_stream" {
+			return errors.New("app spec: session.realtime_adapter must be a YYYY-MM-DD protocol version on a websocket or webrtc app")
+		}
 	}
 	if s.Scaling.MaxReplicas < 1 || s.Scaling.MaxReplicas > 64 || s.Scaling.MinWarm < 0 || s.Scaling.MinWarm > s.Scaling.MaxReplicas {
 		return errors.New("app spec: scaling requires 0 <= min_warm <= max_replicas and max_replicas of 1-64")

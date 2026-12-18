@@ -37,6 +37,9 @@ type Caller struct {
 	OrgID string
 	// Purpose is api for API keys and API grants, playground for console-minted grants.
 	Purpose Purpose
+	// Test is set for a test key or a grant it minted (Plan 39 §9a): the gateway admits it
+	// only to a Resolution with TestMode, and meters it only through the optional test ledger.
+	Test bool
 }
 
 // Resolution is one model reference resolved for one caller (ADR-151 §3, ADR-152).

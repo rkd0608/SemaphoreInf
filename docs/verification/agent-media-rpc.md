@@ -77,7 +77,7 @@ The CI process test exercises the extended path automatically.
 
 For a manual local pair, follow the mTLS setup in that document and run sema-cp --dev-agent plus
 sema-agent --dev-python. Create model fake through POST /v1/sessions, then connect to
-ws://127.0.0.1:8090/v1/realtime/{public_id} with the same tenant Authorization header. Media JSON and
+ws://127.0.0.1:8090/v1/legacy-realtime/{public_id} with the same tenant Authorization header. Media JSON and
 resume usage are the same as [managed resident resume](managed-resume.md#local-use).
 
 ## Remaining limits

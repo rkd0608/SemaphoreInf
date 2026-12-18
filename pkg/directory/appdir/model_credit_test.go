@@ -18,7 +18,10 @@ func newCreditFixture(t *testing.T) *creditFixture {
 	t.Helper()
 	ctx := t.Context()
 	s := newOrgRolloutTestStore(t)
-	if err := s.Migrate(ctx, "../../../infra/migrations/0096_model_api_credit.sql"); err != nil {
+	const m = "../../../infra/migrations/"
+	if err := s.Migrate(ctx, m+"0027_app_artifact_preparation.sql", m+"0103_artifact_preparation_attempts.sql", m+"0104_allocation_weight_progress.sql",
+		m+"0028_app_worker_enrollment.sql", m+"0031_allocation_intent.sql", m+"0032_allocation_children.sql", "../../../infra/migrations/0096_model_api_credit.sql", "../../../infra/migrations/0107_compute_billing.sql",
+		"../../../infra/migrations/0113_realtime_session_billing.sql", "../../../infra/migrations/0114_unified_credit_floor.sql"); err != nil {
 		t.Fatal(err)
 	}
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)

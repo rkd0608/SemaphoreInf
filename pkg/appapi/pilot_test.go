@@ -89,7 +89,7 @@ func pilotTestStoreWithDSN(t *testing.T) (*appdir.Store, string) {
 		t.Fatal(err)
 	}
 	if mode := os.Getenv("SEMA_TEST_ADMISSION_MODE"); mode != "" {
-		if err := store.Migrate(t.Context(), migrations+"0010_app_organizations.sql", migrations+"0011_app_deployment_revisions.sql", migrations+"0017_app_session_grants.sql", migrations+"0023_app_session_duration_policy.sql", migrations+"0042_org_queue_limits.sql", migrations+"0097_function_admission.sql"); err != nil {
+		if err := store.Migrate(t.Context(), migrations+"0010_app_organizations.sql", migrations+"0011_app_deployment_revisions.sql", migrations+"0017_app_session_grants.sql", migrations+"0108_realtime_grants.sql", migrations+"0023_app_session_duration_policy.sql", migrations+"0042_org_queue_limits.sql", migrations+"0097_function_admission.sql"); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.SetAdmissionMode(mode); err != nil {

@@ -271,7 +271,7 @@ func mediaSpec(t *testing.T, image string, idle int) appspec.Spec {
 func mediaOrg(t *testing.T, ctx context.Context, spec appspec.Spec) (*Store, string, string, string) {
 	t.Helper()
 	s := newOrgRolloutTestStore(t)
-	if err := s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0023_app_session_duration_policy.sql"); err != nil {
+	if err := s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0108_realtime_grants.sql", "../../../infra/migrations/0023_app_session_duration_policy.sql"); err != nil {
 		t.Fatal(err)
 	}
 	owner, _, err := s.IssueLocalIdentity(ctx, "media-owner", "media-owner@example.test")

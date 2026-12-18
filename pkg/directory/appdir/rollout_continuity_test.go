@@ -31,7 +31,7 @@ func TestPgPreparedFleetKeepsOneWebSocketThroughPromotionAndRollback(t *testing.
 	f := newPreparedFleet(t)
 	ctx, cancel := context.WithTimeout(f.ctx, 30*time.Second)
 	defer cancel()
-	if err := f.s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql",
+	if err := f.s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0108_realtime_grants.sql",
 		"../../../infra/migrations/0023_app_session_duration_policy.sql"); err != nil {
 		t.Fatal(err)
 	}

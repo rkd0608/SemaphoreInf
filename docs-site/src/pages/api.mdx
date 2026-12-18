@@ -218,6 +218,7 @@ See [Weights & artifacts](/weights).
 
 | Route | Auth | What it does | Errors |
 | --- | --- | --- | --- |
+| `POST /v1/orgs/{org}/realtime/playground_secrets` | try apps (signed-in owner, admin or developer) | Mints a playground client secret for `/v1/realtime`: body `{"session": {"model": ..., ...preset}}`. Free, 300 s, idle 60 s, never queued; one live playground session per user. Off unless the deployment enables it. | [`invalid_request`](/errors#invalid_request) |
 | `POST /v1/orgs/{org}/apps/{app}/session-grants` | mint sessions | Mints a grant for one session. Optional body `{"max_duration_s": 1–86400}`. `sema-app session grant`. | [`invalid_request`](/errors#invalid_request) |
 | `POST /v1/orgs/{org}/apps/{app}/sessions/{session}/end` | end sessions | Ends a session. Answers `202` with `Retry-After` while it is ending. `sema-app session end`. | [`invalid_request`](/errors#invalid_request) |
 | `GET /v1/orgs/{org}/sessions` | read apps | Lists sessions. | |

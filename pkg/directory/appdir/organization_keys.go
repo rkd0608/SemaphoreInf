@@ -59,6 +59,10 @@ func (s *Store) issueOrgServiceKey(ctx context.Context, token, org, app, name st
 
 func insertOrgServiceKey(ctx context.Context, tx pgx.Tx, org string, key OrgServiceKey, ttlSeconds int) (OrgServiceKey, error) {
 	key.ID, key.Token = newOrgID("key_"), newOrgID("svc_")
+	if slices.Equal(key.Scopes, []string{OrgRealtimeTest}) {
+		// A test key is visibly not a live one (realtime.TestKeyPrefix).
+		key.Token = newOrgID("svc_test_")
+	}
 	mint := slices.Contains(key.Scopes, OrgMintSessions)
 	readApp := key.App
 	if mint {

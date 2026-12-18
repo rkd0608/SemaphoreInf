@@ -1,6 +1,7 @@
 package gateway
 
-// Client WS terminus (plan 02 §7 `WS /v1/realtime/{session}`; ADR-013 §1 outer wall).
+// Client WS terminus (plan 02 §7 `WS /v1/realtime/{session}`, now served at
+// LegacyRealtimeRoute; ADR-013 §1 outer wall).
 //
 // Library choice: github.com/coder/websocket — maintained, context-native (every Read/Write
 // honors ctx: required by the plan 08 §3 hygiene rule "context in every I/O path"), and the
@@ -19,6 +20,10 @@ import (
 
 	"github.com/semaphoreinf/platform/pkg/protocol/sessionpb"
 )
+
+// LegacyRealtimeRoute is the terminus's route. It moved from /v1/realtime/{session} so that
+// path can serve the OpenAI-shaped front door (ADR-151 §12).
+const LegacyRealtimeRoute = "/v1/legacy-realtime/{session}"
 
 // Wire boundary knobs (application close codes must sit in 4xxx; upgrades are plain).
 const (

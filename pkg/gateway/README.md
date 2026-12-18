@@ -1,6 +1,6 @@
 # Gateway (Wave 2)
 
-Client WebSocket: `/v1/realtime/{session}`. Internal authority is `directory.Ledger`; runner output
+Client WebSocket: `/v1/legacy-realtime/{session}`. Internal authority is `directory.Ledger`; runner output
 cannot create epochs. Local `InMemMesh` and `ProcessMesh` use the generated Envelope contract.
 
 | JSON type | Internal payload |
