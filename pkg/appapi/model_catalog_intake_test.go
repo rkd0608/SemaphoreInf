@@ -15,8 +15,9 @@ import (
 	"github.com/semaphoreinf/platform/pkg/modelintake/intaketest"
 )
 
-// Plan 39 R6: the Hugging Face watcher writes release records, intake readings and licence
-// proposals through the operator API, idempotently, and an operator confirms a proposal.
+// Plan 39 R6: the Hugging Face watcher writes release records and intake readings through the
+// operator API and proposes licence records through R4's routes (0115), idempotently, with the
+// catalog's licence families; an operator confirms a proposal.
 func TestPgCatalogIntakeThroughTheOperatorAPI(t *testing.T) {
 	store, dsn := pilotTestStoreWithDSN(t)
 	ctx := t.Context()
@@ -62,7 +63,7 @@ func TestPgCatalogIntakeThroughTheOperatorAPI(t *testing.T) {
 		Pages: modelintake.NewPages(fx.Client(), inf),
 		Now:   func() time.Time { return time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC) },
 	}
-	w := &modelintake.Watcher{Clients: clients, Store: op, Families: modelintake.StaticFamilies(modelintake.DefaultFamilies()),
+	w := &modelintake.Watcher{Clients: clients, Store: op, Families: op,
 		Config: modelintake.Config{Repos: []string{
 			"Qwen/Qwen3-Omni-30B-A3B-Instruct", "openbmb/MiniCPM-o-4_5", "higurashi-ai/Haru-4B", "nvidia/personaplex-7b-v1"}}}
 	first, err := w.RunOnce(ctx)
@@ -89,26 +90,42 @@ func TestPgCatalogIntakeThroughTheOperatorAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	for table, want := range map[string]int{"catalog_releases": 4, "catalog_licence_proposals": 4, "catalog_release_popularity": 4, "catalog_release_intake": 4} {
+	for query, want := range map[string]int{
+		`SELECT count(*) FROM catalog_releases`: 4,
+		`SELECT count(*) FROM catalog_licence_records WHERE status='proposed' AND decided_by='hf-watcher'`: 4,
+		`SELECT count(*) FROM catalog_release_popularity`:                                                  4,
+		`SELECT count(*) FROM catalog_release_intake`:                                                      4,
+	} {
 		var n int
-		if err := conn.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != want {
-			t.Fatalf("%s rows = %d, %v", table, n, err)
+		if err := conn.QueryRow(ctx, query).Scan(&n); err != nil || n != want {
+			t.Fatalf("%s = %d, %v", query, n, err)
 		}
 	}
-
-	// The operator confirms Qwen3-Omni's proposal: the release becomes commercial, reviewed.
-	if _, err := op.Decide(ctx, first[0].Recorded, true, "", "", "no reviewer"); err == nil {
-		t.Fatal("decision without a reviewer accepted")
+	var family, class string
+	if err := conn.QueryRow(ctx, `SELECT COALESCE(family_id,''), licence_class FROM catalog_licence_records WHERE record_id=$1`,
+		first[3].Recorded).Scan(&family, &class); err != nil || family != "nvidia-open-model-license" || class != "commercial_conditions" {
+		t.Fatalf("PersonaPlex proposal = %s/%s, %v", class, family, err)
 	}
-	got, err := op.Decide(ctx, first[0].Recorded, true, "", "operator", "GitHub QwenLM/Qwen3-Omni LICENSE Apache-2.0 at a pinned commit")
-	if err != nil || got["state"] != "confirmed" || got["applied"] != true {
+
+	// The operator confirms Qwen3-Omni's proposal (evidence-based commercial needs no approval
+	// token): the release becomes commercial. The watcher itself never decides.
+	if _, err := op.Decide(ctx, "lp_old_style", true, "operator", "x", ""); err == nil {
+		t.Fatal("a non-numeric record id was accepted")
+	}
+	got, err := op.Decide(ctx, first[0].Recorded, true, "operator", "GitHub QwenLM/Qwen3-Omni LICENSE Apache-2.0 at a pinned commit", "")
+	if err != nil || got["status"] != "decided" || got["class"] != "commercial" {
 		t.Fatalf("decide = %v, %v", got, err)
 	}
 	m, err := op.FindRelease(ctx, "Qwen/Qwen3-Omni-30B-A3B-Instruct", first[0].Revision, "")
 	if err != nil || m.Release.LicenceClass != "commercial" {
 		t.Fatalf("release = %+v, %v", m, err)
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/operator/catalog/releases/"+first[3].ReleaseID+"/licence-proposals", nil)
+	// A rerun after the decision proposes nothing new for the same evidence.
+	third, err := w.RunOnce(ctx)
+	if err != nil || third[0].Recorded != first[0].Recorded || third[0].Class != "commercial" {
+		t.Fatalf("after decision = %+v, %v", third, err)
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/operator/catalog/licence-proposals", nil)
 	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)

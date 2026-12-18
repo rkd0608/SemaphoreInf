@@ -105,10 +105,12 @@ type Family struct {
 	Approved    bool     `json:"approved"`
 }
 
-// DefaultFamilies are the families ADR-152 §5 names, none yet approved.
+// DefaultFamilies are the families ADR-152 §5 names, none yet approved. Their ids follow R4's
+// catalog_licence_families (0115); the catalog's own list decides which exist and which are
+// approved, these add the marker text and official URLs the evidence collector matches.
 func DefaultFamilies() []Family {
 	return []Family{
-		{ID: "nvidia-open-model", Name: "NVIDIA Open Model License", Class: ClassCommercialConditions,
+		{ID: "nvidia-open-model-license", Name: "NVIDIA Open Model License", Class: ClassCommercialConditions,
 			Names:       []string{"nvidia-open-model-license", "nvidia-open-model-license-agreement", "nvidia-oml"},
 			URLPrefixes: []string{"https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license"},
 			Marker:      "NVIDIA Open Model License"},

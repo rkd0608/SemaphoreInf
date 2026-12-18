@@ -95,7 +95,7 @@ func TestDryRunModelsGetTheExpectedProposals(t *testing.T) {
 		{qwenRepo, ClassCommercial, "", "github.com/QwenLM/Qwen3-Omni"},
 		{minicpm, ClassCommercial, "", "github.com/OpenBMB/MiniCPM-V"},
 		{haruRepo, ClassNeedsReview, "", "released for research"},
-		{ppRepo, ClassCommercialConditions, "nvidia-open-model", "nvidia-open-model-license"},
+		{ppRepo, ClassCommercialConditions, "nvidia-open-model-license", "nvidia-open-model-license"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.repo, func(t *testing.T) {
@@ -162,7 +162,7 @@ func TestPersonaPlexEvidenceRecordsTheLabPageAndTheBaseModel(t *testing.T) {
 		t.Fatalf("card readable %v problems %q", ev.CardReadable, ev.Problems)
 	}
 	p := Propose(ev, DefaultFamilies())
-	if !slices.Equal(p.Families, []string{"nvidia-open-model", "cc-by-4.0"}) {
+	if !slices.Equal(p.Families, []string{"nvidia-open-model-license", "cc-by-4.0"}) {
 		t.Fatalf("families = %q", p.Families)
 	}
 }

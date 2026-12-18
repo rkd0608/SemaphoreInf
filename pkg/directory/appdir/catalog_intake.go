@@ -207,10 +207,11 @@ func (s *Store) FindCatalogRelease(ctx context.Context, q CatalogReleaseLookup) 
 WHERE source=$1 AND repo=$2 AND revision=$3`, q.Source, q.Repo, q.Revision))
 	if errors.Is(err, ErrNotFound) && q.WeightsDigest != "" {
 		m.Match = "weights"
-		m.Release, err = scanRelease(s.pool.QueryRow(ctx, `SELECT `+prefixed("r.", releaseColumns)+`
-FROM catalog_releases r JOIN catalog_release_intake i USING (release_id)
-WHERE r.source=$1 AND r.repo=$2 AND i.weights_digest=$3 AND r.state <> 'rejected'
-ORDER BY r.intake_at DESC LIMIT 1`, q.Source, q.Repo, q.WeightsDigest))
+		// A subquery keeps releaseColumns (which holds expressions) unqualified.
+		m.Release, err = scanRelease(s.pool.QueryRow(ctx, `SELECT `+releaseColumns+` FROM catalog_releases
+WHERE release_id = (SELECT r.release_id FROM catalog_releases r JOIN catalog_release_intake i USING (release_id)
+  WHERE r.source=$1 AND r.repo=$2 AND i.weights_digest=$3 AND r.state <> 'rejected'
+  ORDER BY r.intake_at DESC LIMIT 1)`, q.Source, q.Repo, q.WeightsDigest))
 	}
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -226,24 +227,6 @@ ORDER BY r.intake_at DESC LIMIT 1`, q.Source, q.Repo, q.WeightsDigest))
 		return CatalogReleaseMatch{}, fmt.Errorf("find release intake: %w", err)
 	}
 	return m, nil
-}
-
-// prefixed qualifies a comma-separated column list with a table alias.
-func prefixed(alias, cols string) string {
-	out := make([]byte, 0, len(cols)*2)
-	start := true
-	for i := 0; i < len(cols); i++ {
-		c := cols[i]
-		if start && c != ' ' && c != '\n' {
-			out = append(out, alias...)
-			start = false
-		}
-		out = append(out, c)
-		if c == ',' {
-			start = true
-		}
-	}
-	return string(out)
 }
 
 var (

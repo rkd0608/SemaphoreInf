@@ -1,9 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -26,8 +27,8 @@ import (
 func runCatalogIntake(args []string, out io.Writer) error {
 	const usage = "usage: sema-app catalog-intake run [--repo OWNER/NAME]... [--filter pipeline:TAG|author:ORG]... [--default-filters] " +
 		"[--min-likes N] [--first-run DUR] [--max-repos N] [--draft-dir DIR --adapter-commit SHA] [--watch DUR] [--json]\n" +
-		"       sema-app catalog-intake proposals --release REL_ID\n" +
-		"       sema-app catalog-intake decide --proposal LP_ID (--confirm [--class CLASS] | --reject) --reviewer NAME --reason TEXT"
+		"       sema-app catalog-intake proposals [--release REL_ID]\n" +
+		"       sema-app catalog-intake decide --proposal RECORD_ID (--confirm | --reject) --reviewer NAME --reason TEXT"
 	if len(args) == 0 {
 		return usageError(usage)
 	}
@@ -96,7 +97,7 @@ func runIntakeWatcher(args []string, out io.Writer, usage string) error {
 	if *watch != 0 && *watch < 5*time.Minute {
 		return usageError("--watch must be at least 5m (the Hub's anonymous rate limit)")
 	}
-	w := &modelintake.Watcher{Families: modelintake.StaticFamilies(modelintake.DefaultFamilies()), Config: cfg}
+	w := &modelintake.Watcher{Config: cfg}
 	if *draftDir != "" {
 		if len(*adapter) != 40 {
 			return usageError("--draft-dir needs --adapter-commit, the full semafore-engines commit")
@@ -108,6 +109,7 @@ func runIntakeWatcher(args []string, out io.Writer, usage string) error {
 		return err
 	}
 	w.Store = store
+	w.Families = store // the catalog's licence families (0115), with our marker templates
 	client := &http.Client{Timeout: 60 * time.Second}
 	w.Clients = modelintake.Clients{
 		HF: modelintake.NewHF("", client, nil), GitHub: modelintake.NewGitHub("", client, nil, os.Getenv("GITHUB_TOKEN")),
@@ -178,54 +180,63 @@ func printIntakeResults(out io.Writer, res []modelintake.Result, asJSON bool) er
 
 func runIntakeProposals(args []string, out io.Writer, usage string) error {
 	flags := flag.NewFlagSet("sema-app catalog-intake proposals", flag.ContinueOnError)
-	release := flags.String("release", "", "release id (rel_…)")
+	release := flags.String("release", "", "list one release's licence records (default: every open proposal)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *release == "" || flags.NArg() != 0 {
+	if flags.NArg() != 0 {
 		return usageError(usage)
 	}
-	return intakeCall(out, http.MethodGet, "/v1/operator/catalog/releases/"+url.PathEscape(*release)+"/licence-proposals", nil)
+	if *release != "" {
+		return intakeCall(out, http.MethodGet, "/v1/operator/catalog/releases/"+url.PathEscape(*release)+"/licence-records", nil, "")
+	}
+	return intakeCall(out, http.MethodGet, "/v1/operator/catalog/licence-proposals", nil, "")
 }
 
+// runIntakeDecide confirms or rejects a proposed licence record (R4's routes, 0115). It is the
+// operator's step: the watcher never decides. A decision that loosens a class also needs the
+// user-held SEMA_LICENCE_APPROVAL_TOKEN in the process environment; to decide a different
+// class than proposed, record it with the operator's licence-records route instead.
 func runIntakeDecide(args []string, out io.Writer, usage string) error {
 	flags := flag.NewFlagSet("sema-app catalog-intake decide", flag.ContinueOnError)
-	proposal := flags.String("proposal", "", "proposal id (lp_…)")
-	confirm := flags.Bool("confirm", false, "confirm the proposed class (or --class)")
-	reject := flags.Bool("reject", false, "reject the proposal")
-	class := flags.String("class", "", "with --confirm: the class decided after review, overriding the proposal")
-	reviewer := flags.String("reviewer", "", "who decided, kept in the audit trail")
-	reason := flags.String("reason", "", "why, kept in the audit trail")
+	proposal := flags.String("proposal", "", "the proposed licence record's id")
+	confirm := flags.Bool("confirm", false, "confirm the proposed record")
+	reject := flags.Bool("reject", false, "reject the proposed record")
+	reviewer := flags.String("reviewer", "", "who decided, kept in the record and the audit trail")
+	reason := flags.String("reason", "", "why, kept in the record and the audit trail")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *proposal == "" || *confirm == *reject || flags.NArg() != 0 || strings.TrimSpace(*reviewer) == "" || strings.TrimSpace(*reason) == "" {
 		return usageError(usage)
 	}
-	return intakeCall(out, http.MethodPost, "/v1/operator/catalog/licence-proposals/"+url.PathEscape(*proposal)+"/decision",
-		map[string]any{"confirm": *confirm, "class": *class, "reviewer": *reviewer, "reason": *reason})
+	if _, err := strconv.ParseInt(*proposal, 10, 64); err != nil {
+		return usageError("--proposal is the licence record id (a number)")
+	}
+	action := "reject"
+	if *confirm {
+		action = "confirm"
+	}
+	return intakeCall(out, http.MethodPost, "/v1/operator/catalog/licence-proposals/"+*proposal+"/"+action,
+		map[string]any{"decided_by": *reviewer, "note": *reason}, os.Getenv("SEMA_LICENCE_APPROVAL_TOKEN"))
 }
 
-func intakeCall(out io.Writer, method, path string, body any) error {
-	base, token := apiBase(), os.Getenv("SEMA_APP_ADMIN_TOKEN")
-	if base == "" || token == "" {
-		return usageError("SEMA_API_URL and SEMA_APP_ADMIN_TOKEN are required in the process environment")
-	}
-	// The same rule as the watcher: https, or plain http only to loopback.
-	if _, err := modelintake.NewOperatorAPI(base, token, nil); err != nil {
+func intakeCall(out io.Writer, method, path string, body any, approval string) error {
+	api, err := intakeOperatorAPI() // https, or plain http only to loopback
+	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	data, err := requestCLIAPI(ctx, &http.Client{Timeout: 30 * time.Second}, method, strings.TrimRight(base, "/")+path, token, body, "", false)
+	data, err := api.Call(ctx, method, path, body, approval)
 	if err != nil {
-		if detail := strings.TrimSpace(string(data)); detail != "" {
-			return fmt.Errorf("%w: %s", err, detail)
-		}
 		return err
 	}
-	if len(data) == 0 {
-		return errors.New("catalog-intake: empty response")
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, data, "", "  "); err != nil {
+		return fmt.Errorf("catalog-intake: response: %w", err)
 	}
-	return printCLIResultTo(out, data)
+	pretty.WriteByte('\n')
+	_, err = out.Write(pretty.Bytes())
+	return err
 }

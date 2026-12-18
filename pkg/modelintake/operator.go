@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -52,6 +54,13 @@ type apiError struct {
 func (e *apiError) Error() string { return fmt.Sprintf("operator API: HTTP %d: %s", e.Status, e.Msg) }
 
 func (o *OperatorAPI) do(ctx context.Context, method, path string, body, out any) (int, error) {
+	return o.doWith(ctx, method, path, body, out, "")
+}
+
+// licenceApprovalHeader carries R4's user-held licence approval token.
+const licenceApprovalHeader = "X-Sema-Licence-Approval"
+
+func (o *OperatorAPI) doWith(ctx context.Context, method, path string, body, out any, approval string) (int, error) {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -65,6 +74,9 @@ func (o *OperatorAPI) do(ctx context.Context, method, path string, body, out any
 		return 0, fmt.Errorf("operator API %s %s: %w", method, path, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+o.token)
+	if approval != "" {
+		req.Header.Set(licenceApprovalHeader, approval)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -183,29 +195,173 @@ func cursorPath(watcher, filter string) string {
 	return "/v1/operator/catalog/intake/cursors/" + url.PathEscape(watcher) + "/" + url.PathEscape(filter)
 }
 
-// ProposeLicence implements Store.
+// intakeTag marks a licence record proposed by intake with the evidence it rests on, so a
+// re-run finds its own proposal instead of proposing again (R4's records do not dedupe).
+func intakeTag(sha string) string { return "intake evidence sha256 " + sha }
+
+// licenceRecord is the part of R4's catalog licence record (0115) the watcher reads.
+type licenceRecord struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
+	Class  string `json:"class"`
+	Note   string `json:"note"`
+}
+
+// ProposeLicence implements Store: it proposes a licence record through R4's route (0115),
+// once per evidence hash. Intake only proposes; an operator confirms or rejects.
 func (o *OperatorAPI) ProposeLicence(ctx context.Context, releaseID string, p Proposal) (StoredProposal, error) {
-	body := map[string]any{
-		"proposed_class": p.Class, "family": p.Family, "families": p.Families, "reasons": p.Reasons,
-		"conflicts": p.Conflicts, "evidence": p.Evidence, "evidence_sha256": p.EvidenceSHA256,
-		"collected_at": p.Evidence.CollectedAt, "proposed_by": IntakeActor,
+	base := "/v1/operator/catalog/releases/" + url.PathEscape(releaseID)
+	var have struct {
+		Records []licenceRecord `json:"records"`
 	}
-	var out StoredProposal
-	status, err := o.do(ctx, http.MethodPost, "/v1/operator/catalog/releases/"+url.PathEscape(releaseID)+"/licence-proposals", body, &out)
+	if _, err := o.do(ctx, http.MethodGet, base+"/licence-records", nil, &have); err != nil {
+		return StoredProposal{}, err
+	}
+	tag := intakeTag(p.EvidenceSHA256)
+	for _, r := range have.Records {
+		if r.Status == "proposed" && strings.Contains(r.Note, tag) {
+			return StoredProposal{ID: strconv.FormatInt(r.ID, 10), Class: r.Class, State: r.Status}, nil
+		}
+	}
+	var out licenceRecord
+	status, err := o.do(ctx, http.MethodPost, base+"/licence-proposals", LicenceProposalBody(p), &out)
 	if err != nil {
-		return out, err
+		return StoredProposal{}, err
 	}
-	if out.ID == "" {
-		return out, errors.New("operator API: proposal recorded without an id")
+	if out.ID <= 0 {
+		return StoredProposal{}, errors.New("operator API: proposal recorded without an id")
 	}
-	out.Created = status == http.StatusCreated
+	return StoredProposal{ID: strconv.FormatInt(out.ID, 10), Class: out.Class, State: out.Status, Created: status == http.StatusCreated}, nil
+}
+
+// LicenceProposalBody maps a proposal onto R4's LicenceProposal: one text source, one base
+// model, narrowing phrases; the evidence hash, reasons, conflicts and further families go in
+// the note.
+func LicenceProposalBody(p Proposal) map[string]any {
+	ev := p.Evidence
+	declared := ev.Declared
+	if declared == "" {
+		declared = ev.DeclaredTag
+	}
+	if declared == "" {
+		declared = "unknown"
+	}
+	body := map[string]any{
+		"declared_tag": declared, "proposed_class": p.Class, "family": p.Family, "proposed_by": IntakeActor,
+		"narrowing": narrowingPhrases(ev.Narrowing),
+	}
+	if src := ev.TextSource; src.Kind != "" && strings.HasPrefix(src.URL, "https://") {
+		kind := src.Kind
+		if kind == SourceHFFile {
+			kind = "hf_file"
+		}
+		body["text_source"] = map[string]any{"kind": kind, "url": src.URL, "pinned_ref": src.PinnedRef,
+			"sha256": src.SHA256, "licence": src.SPDX}
+	}
+	if len(ev.BaseModels) > 0 {
+		b := ev.BaseModels[0]
+		lic := b.Declared
+		if lic == "" {
+			lic = "unknown"
+		}
+		body["base_model"], body["base_licence"] = b.Repo, lic
+	}
+	note := []string{intakeTag(p.EvidenceSHA256)}
+	for _, r := range p.Reasons {
+		note = append(note, "reason: "+r)
+	}
+	for _, c := range p.Conflicts {
+		note = append(note, "conflict: "+c)
+	}
+	if len(p.Families) > 1 {
+		note = append(note, "families: "+strings.Join(p.Families, ", "))
+	}
+	for _, b := range ev.BaseModels[min(len(ev.BaseModels), 1):] {
+		note = append(note, "base model: "+b.Repo+" ("+b.Declared+")")
+	}
+	for _, pr := range ev.Problems {
+		note = append(note, "problem: "+pr)
+	}
+	body["note"] = truncateRunes(strings.Join(note, "\n"), 4000)
+	return body
+}
+
+func narrowingPhrases(ns []Narrowing) []string {
+	out := []string{}
+	for _, n := range ns {
+		if len(out) == 20 {
+			break
+		}
+		out = append(out, truncateRunes(n.Phrase+": "+n.Excerpt, 500))
+	}
+	return out
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+// Families implements Families from R4's catalog_licence_families: the catalog decides which
+// families exist and which are approved; DefaultFamilies adds the marker text and official
+// URLs of the ones it knows.
+func (o *OperatorAPI) Families(ctx context.Context) ([]Family, error) {
+	var resp struct {
+		Families []struct {
+			ID          string     `json:"id"`
+			DisplayName string     `json:"display_name"`
+			LicenceIDs  []string   `json:"licence_ids"`
+			ApprovedAt  *time.Time `json:"approved_at"`
+		} `json:"families"`
+	}
+	if _, err := o.do(ctx, http.MethodGet, "/v1/operator/catalog/licence-families", nil, &resp); err != nil {
+		return nil, err
+	}
+	local := map[string]Family{}
+	for _, f := range DefaultFamilies() {
+		local[f.ID] = f
+	}
+	out := make([]Family, 0, len(resp.Families))
+	for _, rf := range resp.Families {
+		f, ok := local[rf.ID]
+		if !ok {
+			f = Family{ID: rf.ID, Name: rf.DisplayName, Class: ClassCommercialConditions}
+		}
+		for _, id := range rf.LicenceIDs {
+			if !slices.Contains(f.Names, id) {
+				f.Names = append(slices.Clone(f.Names), id)
+			}
+		}
+		f.Approved = rf.ApprovedAt != nil
+		out = append(out, f)
+	}
 	return out, nil
 }
 
-// Decide confirms or rejects a proposal (the operator's step; not used by the watcher).
-func (o *OperatorAPI) Decide(ctx context.Context, proposalID string, confirm bool, class, reviewer, reason string) (map[string]any, error) {
+// Call sends one operator request and returns the envelope's data: for the operator's own CLI
+// commands. approval, when set, is the user-held licence approval token.
+func (o *OperatorAPI) Call(ctx context.Context, method, path string, body any, approval string) (json.RawMessage, error) {
+	var out json.RawMessage
+	_, err := o.doWith(ctx, method, path, body, &out, approval)
+	return out, err
+}
+
+// Decide confirms or rejects a proposal through R4's routes: the operator's step, never the
+// watcher's. approvalToken (the user-held licence approval token, from the operator's own
+// environment) is sent only when set; R4 asks for it where a decision loosens a class.
+func (o *OperatorAPI) Decide(ctx context.Context, recordID string, confirm bool, decidedBy, note, approvalToken string) (map[string]any, error) {
+	if _, err := strconv.ParseInt(recordID, 10, 64); err != nil {
+		return nil, fmt.Errorf("proposal %q: want the record id", recordID)
+	}
+	action := "reject"
+	if confirm {
+		action = "confirm"
+	}
 	var out map[string]any
-	_, err := o.do(ctx, http.MethodPost, "/v1/operator/catalog/licence-proposals/"+url.PathEscape(proposalID)+"/decision",
-		map[string]any{"confirm": confirm, "class": class, "reviewer": reviewer, "reason": reason}, &out)
+	_, err := o.doWith(ctx, http.MethodPost, "/v1/operator/catalog/licence-proposals/"+recordID+"/"+action,
+		map[string]any{"decided_by": decidedBy, "note": note}, &out, approvalToken)
 	return out, err
 }
