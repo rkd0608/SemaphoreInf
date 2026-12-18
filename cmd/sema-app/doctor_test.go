@@ -100,3 +100,22 @@ func TestDoctorChecksLocalAndHostedPreflight(t *testing.T) {
 	}
 	_ = rebound.Close()
 }
+
+func TestDoctorIdentityNamesRealtimeTestKeys(t *testing.T) {
+	for key, want := range map[string]string{
+		"svc_" + strings.Repeat("a", 64):      "scoped service key configured",
+		"svc_test_" + strings.Repeat("b", 64): "realtime test key",
+		"svc_test_" + strings.Repeat("b", 63): "",
+	} {
+		check := checkDoctorIdentity(t.Context(), nil, nil, "", key)
+		if want == "" {
+			if check.Status != "fail" {
+				t.Fatalf("%q: %+v", key, check)
+			}
+			continue
+		}
+		if check.Status != "skip" || !strings.HasPrefix(check.Detail, want) {
+			t.Fatalf("%q: %+v", key, check)
+		}
+	}
+}
