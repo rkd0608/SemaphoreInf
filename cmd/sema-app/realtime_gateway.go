@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 
+	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/gateway"
 	"github.com/semaphoreinf/platform/pkg/realtime"
@@ -28,9 +30,45 @@ func newRealtimeFrontDoor(store *appdir.Store, proxy *gateway.AppProxy) (*gatewa
 		return nil, fmt.Errorf("realtime services: %w", err)
 	}
 	creds := appdir.RealtimeCredentials{Store: store}
-	return gateway.NewRealtimeProxy(gateway.RealtimeConfig{
-		Proxy: proxy, Credentials: creds, Grants: creds, Resolver: resolver, Billing: billing,
-	})
+	cfg := gateway.RealtimeConfig{
+		Proxy: proxy, Credentials: creds, Grants: creds, Resolver: resolver, Billing: billing, Readiness: creds,
+	}
+	// The per-network playground limit needs the client's address from the trusted load
+	// balancer in front of the gateway (an ALB appends it to X-Forwarded-For). Unset, the
+	// limit is off: every peer would be the balancer.
+	if header := os.Getenv("SEMA_REALTIME_CLIENT_IP_HEADER"); header != "" {
+		cfg.ClientIP = gateway.ForwardedClientIP(header)
+	}
+	// Optional R4 pieces, found on what realtimeServices returns: the start ledger (R4-catalog)
+	// and the test-mode ledger (R4-billing). Without them cold models admit as capacity allows
+	// and test sessions are unmetered.
+	for _, part := range []any{resolver, billing} {
+		if starts, ok := part.(realtime.StartRequests); ok && cfg.Starts == nil {
+			cfg.Starts = starts
+		}
+	}
+	if test, ok := billing.(interface {
+		TestModeBilling() realtime.SessionBilling
+	}); ok {
+		cfg.TestBilling = test.TestModeBilling()
+	}
+	return gateway.NewRealtimeProxy(cfg)
+}
+
+// enableRealtimePlayground turns on the console's playground secrets when
+// SEMA_REALTIME_PLAYGROUND=1 (off by default). It needs the same R4 resolver as --realtime.
+func enableRealtimePlayground(server *appapi.Server, store *appdir.Store, getenv func(string) string) error {
+	if getenv("SEMA_REALTIME_PLAYGROUND") != "1" {
+		return nil
+	}
+	if realtimeServices == nil {
+		return errors.New("SEMA_REALTIME_PLAYGROUND needs the model resolver (Plan 39 R4), which this build does not include")
+	}
+	resolver, _, err := realtimeServices(store)
+	if err != nil {
+		return fmt.Errorf("realtime services: %w", err)
+	}
+	return server.EnableRealtimePlayground(appapi.RealtimePlayground{Resolver: resolver})
 }
 
 // realtimeRouter sends /v1/realtime paths to the front door and everything else to the app

@@ -1,9 +1,11 @@
 package appdir
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -220,11 +222,11 @@ func TestPgRealtimeInvokeKey(t *testing.T) {
 	f := newRealtimeGrantFixture(t, false)
 	ctx := t.Context()
 	creds := RealtimeCredentials{Store: f.s}
-	if org, err := creds.InvokeKey(ctx, f.invoke); err != nil || org != f.org {
-		t.Fatalf("invoke key: %q %v", org, err)
+	if org, test, err := creds.InvokeKey(ctx, f.invoke); err != nil || org != f.org || test {
+		t.Fatalf("invoke key: %q %v %v", org, test, err)
 	}
 	for _, token := range []string{f.mint, f.issuer, f.owner, "svc_x"} {
-		if _, err := creds.InvokeKey(ctx, token); !errors.Is(err, realtime.ErrInvalidAPIKey) {
+		if _, _, err := creds.InvokeKey(ctx, token); !errors.Is(err, realtime.ErrInvalidAPIKey) {
 			t.Fatalf("InvokeKey(%.8s): err = %v", token, err)
 		}
 	}
@@ -335,5 +337,115 @@ func TestPgRealtimeGrantFromBoundKeyNeverRedeemsNatively(t *testing.T) {
 				t.Fatalf("realtime redemption of a bound-key secret: %v", err)
 			}
 		})
+	}
+}
+
+var _ gateway.RealtimeReadiness = RealtimeCredentials{}
+
+// A realtime:test key is prefixed svc_test_, opens sessions as a test key, and mints test
+// grants only: they carry simulate, and an ordinary grant never does.
+func TestPgRealtimeTestKey(t *testing.T) {
+	f := newRealtimeGrantFixture(t, false)
+	ctx := t.Context()
+	key, err := f.s.IssueOrgServiceKey(ctx, f.owner, f.org, "test", []string{OrgRealtimeTest}, 600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(key.Token, realtime.TestKeyPrefix) || len(key.Token) != 73 {
+		t.Fatalf("test key %.12s… (%d)", key.Token, len(key.Token))
+	}
+	creds := RealtimeCredentials{Store: f.s}
+	if org, test, err := creds.InvokeKey(ctx, key.Token); err != nil || org != f.org || !test {
+		t.Fatalf("test key opens: %q %v %v", org, test, err)
+	}
+	minter, err := creds.Minter(ctx, key.Token)
+	if err != nil || !minter.Test {
+		t.Fatalf("minter %+v %v", minter, err)
+	}
+	live := f.request()
+	if _, err := f.s.IssueRealtimeGrant(ctx, key.Token, live); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("test key minted a live grant: %v", err)
+	}
+	req := f.request()
+	req.Test, req.Simulate = true, json.RawMessage(`{"outcome":"model_error"}`)
+	if _, err := f.s.IssueRealtimeGrant(ctx, f.mint, req); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("live key minted a test grant: %v", err)
+	}
+	grant, err := f.s.IssueRealtimeGrant(ctx, key.Token, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terms, err := f.s.RealtimeGrantTerms(ctx, grant.Token)
+	if err != nil || !terms.Test || string(terms.Simulate) != `{"outcome": "model_error"}` {
+		t.Fatalf("terms %+v %v", terms, err)
+	}
+	plain, err := f.s.IssueRealtimeGrant(ctx, f.mint, f.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terms, err := f.s.RealtimeGrantTerms(ctx, plain.Token); err != nil || terms.Test || terms.Simulate != nil {
+		t.Fatalf("live terms %+v %v", terms, err)
+	}
+	if _, err := f.s.pool.Exec(ctx, `UPDATE app_session_grants SET simulate='{}' WHERE test=false AND payer_org_id IS NOT NULL`); err == nil {
+		t.Fatal("a live grant accepted simulate")
+	}
+}
+
+// A console user mints a playground secret: strict 300 s, attributed to the user, issued by a
+// short-lived key the user owns, and redeemed only on /v1/realtime.
+func TestPgRealtimePlaygroundGrant(t *testing.T) {
+	f := newRealtimeGrantFixture(t, false)
+	ctx := t.Context()
+	req := f.request()
+	req.EndUserID = ""
+	resolve := func(context.Context) (RealtimeGrantRequest, error) { return req, nil }
+	grant, err := f.s.IssuePlaygroundGrant(ctx, f.owner, f.org, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := time.Until(grant.ExpiresAt); left > PlaygroundConnectSeconds*time.Second+time.Second || left < 50*time.Second {
+		t.Fatalf("connect window %v", left)
+	}
+	terms, err := f.s.RealtimeGrantTerms(ctx, grant.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terms.Purpose != realtime.PurposePlayground || terms.PlaygroundUserID == "" || terms.MaxSessionSeconds != realtime.PlaygroundMaxSessionSeconds || terms.PayerOrgID != f.org {
+		t.Fatalf("terms %+v", terms)
+	}
+	var keyOwner string
+	var scopes []string
+	if err := f.s.pool.QueryRow(ctx, `SELECT k.created_by, k.scopes FROM app_session_grants g JOIN app_org_service_keys k ON k.key_id=g.issuer_key_id WHERE g.token_hash=$1`,
+		hashKey(grant.Token)).Scan(&keyOwner, &scopes); err != nil {
+		t.Fatal(err)
+	}
+	if keyOwner != terms.PlaygroundUserID || strings.Join(scopes, ",") != OrgRealtimeMint {
+		t.Fatalf("issuer %q %v", keyOwner, scopes)
+	}
+	if _, err := f.a.AcquireGrant(ctx, grant.Token, f.app); !errors.Is(err, appcontrol.ErrSessionGrant) {
+		t.Fatalf("native redemption of a playground secret: %v", err)
+	}
+	if _, err := f.a.AcquireGrant(realtime.WithGrantRedemption(ctx), grant.Token, f.app); err != nil {
+		t.Fatalf("realtime redemption: %v", err)
+	}
+	if _, err := f.s.IssuePlaygroundGrant(ctx, f.invoke, f.org, resolve); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a service key minted a playground secret: %v", err)
+	}
+}
+
+func TestPgRealtimeReadyReplicas(t *testing.T) {
+	f := newRealtimeGrantFixture(t, false)
+	ctx := t.Context()
+	if n, err := f.s.ReadyReplicas(ctx, f.org, f.app); err != nil || n != 1 {
+		t.Fatalf("ready %d %v", n, err)
+	}
+	if n, err := f.s.ReadyReplicas(ctx, "org-other", f.app); err != nil || n != 0 {
+		t.Fatalf("another org's app: %d %v", n, err)
+	}
+	if _, err := f.s.pool.Exec(ctx, `UPDATE app_replicas SET state='starting' WHERE replica_id=$1`, f.replica); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.s.ReadyReplicas(ctx, f.org, f.app); err != nil || n != 0 {
+		t.Fatalf("starting replica counted: %d %v", n, err)
 	}
 }

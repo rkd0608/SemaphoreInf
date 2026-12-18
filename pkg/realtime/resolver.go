@@ -37,6 +37,9 @@ type Caller struct {
 	OrgID string
 	// Purpose is api for API keys and API grants, playground for console-minted grants.
 	Purpose Purpose
+	// Test is set for a test key or a grant it minted (Plan 39 §9a): the gateway admits it
+	// only to a Resolution with TestMode, and meters it only through the optional test ledger.
+	Test bool
 }
 
 // Resolution is one model reference resolved for one caller (ADR-151 §3, ADR-152).
@@ -76,6 +79,11 @@ type Resolution struct {
 	// ready, the gateway records the start with StartRequests before the admission that
 	// starts one.
 	StartOnRequest bool
+	// TestMode marks a CPU fake served for test keys (semafore/echo, semafore/fake-turn,
+	// semafore/fake-duplex), set by the catalog, never inferred from the owner. A test key is
+	// refused on any model without it; a live key on a model with it is admitted and is free
+	// (never metered).
+	TestMode bool
 }
 
 // Resolver resolves a model reference for a caller (ADR-151 §3, ADR-152). R4-catalog

@@ -46,6 +46,9 @@ type appHandshake struct {
 	// upstreamHeaders are platform headers set on the upstream dial (ADR-151 §9.1 claims).
 	// Client headers are never copied upstream, so a client cannot supply these.
 	upstreamHeaders http.Header
+	// keepRefusal keeps the app's own pre-upgrade 402/429 for the client (/v1/realtime test
+	// sessions only); every other dial reads no refusal body.
+	keepRefusal bool
 }
 
 const (

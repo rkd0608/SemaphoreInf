@@ -418,6 +418,7 @@ func (p *AppProxy) serveAdmitted(ctx, admit context.Context, w http.ResponseWrit
 		if rt != nil {
 			// Claims name the session, so a moved session keeps them; only the lease changes.
 			handshake.upstreamHeaders = rt.upstreamHeaders()
+			handshake.keepRefusal = rt.test
 		}
 		upstream, upstreamElapsed, failure = p.dialUpstream(admit, r, handshake, lease, &touched, setup)
 		if failure == nil {
@@ -429,6 +430,10 @@ func (p *AppProxy) serveAdmitted(ctx, admit context.Context, w http.ResponseWrit
 		next, moved := p.reroute(ctx, admit, route, lease, failure, rerouted)
 		if !moved {
 			p.cfg.Metrics.setupFailed(failure.stage)
+			if rt != nil && rt.test && failure.refusal != nil {
+				failure.refusal.write(w)
+				return
+			}
 			if rt != nil {
 				// /v1/realtime answers every refusal in OpenAI's error shape (ADR-151 §7.1).
 				writeRealtimeError(w, &realtime.Error{Status: failure.status, Code: "server_error", Message: failure.message, RetryAfter: time.Second})
@@ -917,6 +922,38 @@ type upstreamFailure struct {
 	// reason, when set, is the release reason for a failure with its own platform code
 	// (a streaming request body that exceeded the bound).
 	reason string
+	// refusal is the app's own pre-upgrade 402 or 429 answer, which a /v1/realtime test
+	// session passes to the client (a simulated outcome, Plan 39 §9a).
+	refusal *appRefusal
+}
+
+// appRefusal is an app's bounded pre-upgrade refusal.
+type appRefusal struct {
+	status                  int
+	contentType, retryAfter string
+	body                    []byte
+}
+
+// maxAppRefusalBytes bounds a passed-through refusal body.
+const maxAppRefusalBytes = 4 << 10
+
+// appRefused reports a 402 or 429 the app itself answered (never a worker ingress refusal).
+func appRefused(response *http.Response) bool {
+	return response != nil && response.Header.Get(ingress.RefusalHeader) == "" &&
+		(response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusPaymentRequired)
+}
+
+// write answers with the app's refusal, unparsed.
+func (a *appRefusal) write(w http.ResponseWriter) {
+	if a.contentType != "" {
+		w.Header().Set("Content-Type", a.contentType)
+	}
+	if a.retryAfter != "" {
+		w.Header().Set("Retry-After", a.retryAfter)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(a.status)
+	_, _ = w.Write(a.body)
 }
 
 const (
@@ -1004,10 +1041,17 @@ func (p *AppProxy) dialUpstream(admit context.Context, r *http.Request, handshak
 		p.warmIngress(lease, true) // the upgrade keeps its connection; have one ready for the next
 		return upstream, elapsed, nil
 	}
+	var refusal *appRefusal
+	if handshake.keepRefusal && appRefused(response) {
+		refusal = &appRefusal{status: response.StatusCode, contentType: response.Header.Get("Content-Type"), retryAfter: response.Header.Get("Retry-After")}
+		if response.Body != nil {
+			refusal.body, _ = io.ReadAll(io.LimitReader(response.Body, maxAppRefusalBytes))
+		}
+	}
 	if response != nil && response.Body != nil {
 		_ = response.Body.Close()
 	}
-	failure := &upstreamFailure{status: http.StatusBadGateway, message: "app connection unavailable", stage: setupStageDial}
+	failure := &upstreamFailure{status: http.StatusBadGateway, message: "app connection unavailable", stage: setupStageDial, refusal: refusal}
 	if resuming {
 		failure.status, failure.message = http.StatusGone, appcontrol.ErrResidentStateLost.Error()
 	}

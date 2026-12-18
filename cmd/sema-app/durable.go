@@ -812,6 +812,9 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 	if err := enableModelAPIs(server, os.Getenv); err != nil {
 		return err
 	}
+	if err := enableRealtimePlayground(server, store, os.Getenv); err != nil {
+		return err
+	}
 	if artifacts != nil {
 		if err := server.EnableLocalArtifactUploads(artifacts); err != nil {
 			return err

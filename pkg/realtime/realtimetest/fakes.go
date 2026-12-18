@@ -24,6 +24,8 @@ type CatalogModel struct {
 	Revisions map[string]Revision
 	// App and OwnerOrgID serve every revision.
 	App, OwnerOrgID string
+	// TestMode marks a CPU fake for test keys.
+	TestMode bool
 }
 
 // Revision is one dated revision.
@@ -50,7 +52,9 @@ type Resolver struct {
 	Apps    map[string]App
 	// SemaforeOrgID owns catalog apps; they resolve by app name only for it.
 	SemaforeOrgID string
-	Calls         int
+	// StartOnRequest marks catalog apps kept cold until a session asks (by app name).
+	StartOnRequest map[string]bool
+	Calls          int
 }
 
 var _ realtime.Resolver = (*Resolver)(nil)
@@ -102,7 +106,9 @@ func (r *Resolver) Resolve(_ context.Context, ref realtime.ModelRef, caller real
 		OwnerOrgID: model.OwnerOrgID, App: model.App, Licence: revision.Licence,
 		Metered: true, PriceMicrosPerMinute: revision.PriceMicrosPerMinute,
 		MaxSessionSeconds: 3600, IdleTimeoutSeconds: 120, AdapterVersion: "2026-12-17",
-		Capabilities: json.RawMessage(`{"protocol_version":"2026-12-17","mode":"turn"}`),
+		Capabilities:   json.RawMessage(`{"protocol_version":"2026-12-17","mode":"turn"}`),
+		StartOnRequest: r.StartOnRequest[model.App],
+		TestMode:       model.TestMode,
 	}, nil
 }
 

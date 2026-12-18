@@ -24,6 +24,8 @@ const (
 	rtKey        = "sk_test_payer_key_0123456789abcdef"
 	rtStrictKey  = "sk_test_strict_key_0123456789abcd"
 	rtBoundKey   = "sk_test_bound_key_0123456789abcde"
+	rtTestKey    = "svc_test_0123456789abcdef0123456789"
+	rtFakeApp    = "fake-turn"
 	rtPayer      = "org-payer"
 	rtStrict     = "org-strict"
 	rtSemafore   = "org-semafore"
@@ -47,6 +49,7 @@ type rtAuthority struct {
 	grants    []string // grant|app
 	releases  map[string]string
 	connected int
+	lastWait  time.Duration // the capacity wait of the last grant admission
 	fail      error
 	billing   *realtimetest.Billing
 	ended     chan string
@@ -77,6 +80,7 @@ func (a *rtAuthority) AcquireGrant(ctx context.Context, grant, app string) (appc
 		return appcontrol.Lease{}, appcontrol.ErrSessionGrant
 	}
 	a.grants = append(a.grants, grant+"|"+app)
+	a.lastWait, _ = appcontrol.MaxWait(ctx)
 	return a.lease(app)
 }
 
@@ -134,20 +138,21 @@ func (a *rtAuthority) acquiredSnapshot() ([]string, []string) {
 
 // rtCredentials is an in-memory key and grant store.
 type rtCredentials struct {
-	mu     sync.Mutex
-	keys   map[string]string
-	grants map[string]realtime.GrantTerms
-	minted map[string]string // grant → minting key
-	issued int
+	mu       sync.Mutex
+	keys     map[string]string
+	testKeys map[string]bool
+	grants   map[string]realtime.GrantTerms
+	minted   map[string]string // grant → minting key
+	issued   int
 }
 
-func (c *rtCredentials) InvokeKey(_ context.Context, key string) (string, error) {
+func (c *rtCredentials) InvokeKey(_ context.Context, key string) (string, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if org, ok := c.keys[key]; ok {
-		return org, nil
+		return org, c.testKeys[key], nil
 	}
-	return "", realtime.ErrInvalidAPIKey
+	return "", false, realtime.ErrInvalidAPIKey
 }
 
 func (c *rtCredentials) GrantTerms(_ context.Context, grant string) (realtime.GrantTerms, error) {
@@ -168,7 +173,7 @@ func (c *rtCredentials) Minter(_ context.Context, key string) (realtime.Minter, 
 		return realtime.Minter{OrgID: rtPayer, App: rtOwnApp}, nil
 	}
 	if org, ok := c.keys[key]; ok {
-		return realtime.Minter{OrgID: org}, nil
+		return realtime.Minter{OrgID: org, Test: c.testKeys[key]}, nil
 	}
 	return realtime.Minter{}, realtime.ErrInvalidAPIKey
 }
@@ -203,15 +208,18 @@ func (c *rtCredentials) Revoke(_ context.Context, key, grant string) error {
 // rtAdapter is a local Go stand-in for the in-container adapter (R2): it records what the
 // gateway sent, opens with one opaque server frame, echoes, and records control messages.
 type rtAdapter struct {
-	t          *testing.T
-	mu         sync.Mutex
-	headers    []http.Header
-	queries    []string
-	controls   []realtime.ControlMessage
-	tokens     []string
-	silent     bool // send no first frame
-	chatter    time.Duration
-	closeWith  *websocket.CloseError
+	t         *testing.T
+	mu        sync.Mutex
+	headers   []http.Header
+	queries   []string
+	controls  []realtime.ControlMessage
+	tokens    []string
+	silent    bool // send no first frame
+	chatter   time.Duration
+	closeWith *websocket.CloseError
+	// refuse, when set, answers the upgrade with this status before accepting (a simulated
+	// pre-upgrade 402 or 429).
+	refuse     int
 	firstFrame []byte
 	control    chan realtime.ControlMessage
 	answer     []byte
@@ -242,8 +250,15 @@ func (a *rtAdapter) serve(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	a.headers = append(a.headers, r.Header.Clone())
 	a.queries = append(a.queries, r.URL.RawQuery)
-	silent, chatter, closeWith, first, answer := a.silent, a.chatter, a.closeWith, a.firstFrame, a.answer
+	silent, chatter, closeWith, first, answer, refuse := a.silent, a.chatter, a.closeWith, a.firstFrame, a.answer, a.refuse
 	a.mu.Unlock()
+	if refuse != 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(refuse)
+		_, _ = w.Write([]byte(`{"error":{"type":"simulated","code":"simulated_refusal","message":"simulated"}}`))
+		return
+	}
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"realtime"}})
 	if err != nil {
 		return
@@ -348,6 +363,10 @@ func newRTFixture(t *testing.T, tweak func(*RealtimeConfig)) *rtFixture {
 					"2026-12-17": {Licence: realtime.LicenceCommercial, PriceMicrosPerMinute: rtPrice},
 					"2026-11-01": {Licence: realtime.LicenceCommercial, PriceMicrosPerMinute: rtPrice, Retired: true, Replacement: "qwen/qwen3-omni@2026-12-17"},
 				}},
+			"semafore/fake-turn": {Owner: "semafore", Name: "fake-turn", Current: "2026-12-17", App: rtFakeApp, OwnerOrgID: rtSemafore, TestMode: true,
+				Revisions: map[string]realtimetest.Revision{"2026-12-17": {Licence: realtime.LicenceCommercial, PriceMicrosPerMinute: rtPrice}}},
+			"semafore/tuned-voice": {Owner: "semafore", Name: "tuned-voice", Current: "2026-12-17", App: rtCatalogApp, OwnerOrgID: rtSemafore,
+				Revisions: map[string]realtimetest.Revision{"2026-12-17": {Licence: realtime.LicenceCommercial, PriceMicrosPerMinute: rtPrice}}},
 			"nvidia/personaplex": {Owner: "nvidia", Name: "personaplex", Current: "2026-12-17", App: "personaplex-preview", OwnerOrgID: rtSemafore,
 				Revisions: map[string]realtimetest.Revision{"2026-12-17": {Licence: realtime.LicenceNeedsReview, PriceMicrosPerMinute: rtPrice}}},
 		},
@@ -356,9 +375,10 @@ func newRTFixture(t *testing.T, tweak func(*RealtimeConfig)) *rtFixture {
 			"plain-app":  {Name: "plain-app", OrgID: rtPayer, MaxDurationSeconds: 3600, IdleTimeoutSeconds: 120},
 			rtOtherApp:   {Name: rtOtherApp, OrgID: "org-other", AdapterVersion: "2026-12-17", MaxDurationSeconds: 3600, IdleTimeoutSeconds: 120},
 			rtCatalogApp: {Name: rtCatalogApp, OrgID: rtSemafore, AdapterVersion: "2026-12-17", MaxDurationSeconds: 3600, IdleTimeoutSeconds: 120},
+			rtFakeApp:    {Name: rtFakeApp, OrgID: rtSemafore, AdapterVersion: "2026-12-17", MaxDurationSeconds: 3600, IdleTimeoutSeconds: 120},
 		},
 	}
-	creds := &rtCredentials{keys: map[string]string{rtKey: rtPayer, rtStrictKey: rtStrict}, grants: map[string]realtime.GrantTerms{}}
+	creds := &rtCredentials{keys: map[string]string{rtKey: rtPayer, rtStrictKey: rtStrict, rtTestKey: rtPayer}, testKeys: map[string]bool{rtTestKey: true}, grants: map[string]realtime.GrantTerms{}}
 	proxy, err := NewAppProxy(AppProxyConfig{
 		Authority: authority, Authenticator: streamAuthenticator{}, GrantAuthority: authority, WebRTC: authority,
 		AllowedOrigins: []string{"http://app.test"}, MaxMessageBytes: 1 << 20, CloseHandshakeTimeout: 200 * time.Millisecond,

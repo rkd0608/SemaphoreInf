@@ -45,6 +45,7 @@ type Server struct {
 	store                      Store
 	agents                     AgentStore
 	orgs                       organizationStore
+	playground                 *realtimePlayground
 	orgKey                     []byte
 	managedDeployments         managedDeploymentStore
 	sourceUploads              buildSourceUploadStore
@@ -218,6 +219,9 @@ func (s *Server) Handler() http.Handler {
 		}
 		if logs, ok := s.store.(logStreamStore); ok {
 			s.logStreamRoutes(orgMux, logs)
+		}
+		if s.playground != nil {
+			s.playgroundRoutes(orgMux)
 		}
 		if s.models != nil {
 			s.modelOrgRoutes(orgMux)

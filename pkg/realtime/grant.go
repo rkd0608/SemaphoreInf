@@ -27,6 +27,10 @@ type GrantTerms struct {
 	Preset    json.RawMessage
 	Locked    []string
 	ExpiresAt time.Time
+	// Test marks a grant minted by a test key (Plan 39 §9a): TestMode models only, never
+	// metered. Simulate is its x_semafore.simulate, passed to the adapter in the claims.
+	Test     bool
+	Simulate json.RawMessage
 }
 
 // ConnectRef is the reference a grant opens: the catalog alias pinned to the resolved
@@ -51,13 +55,22 @@ var LockablePaths = []string{
 // AlwaysLocked are locked whatever x_semafore.locked says.
 var AlwaysLocked = []string{"model", "max_session_seconds", "max_spend_micros"}
 
-// Minter is the key that mints a client secret (ADR-151 §2): models:invoke, realtime:mint, or
-// an app-bound sessions:mint key.
+// Minter is the credential that mints a client secret (ADR-151 §2): models:invoke,
+// realtime:mint, an app-bound sessions:mint key, or a realtime:test key (Plan 39 §9a).
+// Console playground grants are minted by the user through appapi, not by a Minter.
 type Minter struct {
 	OrgID string
 	// App is set for an app-bound sessions:mint key: it mints only for its own app.
 	App string
+	// Test is set for a test key: test grants for TestMode models only.
+	Test bool
 }
+
+// TestKeyPrefix starts every test key, so a test credential is visibly not a live one.
+const TestKeyPrefix = "svc_test_"
+
+// KeyModeHeader echoes the credential's mode, "test" or "live", on /v1/realtime responses.
+const KeyModeHeader = "Semafore-Key-Mode"
 
 type grantRedemptionKey struct{}
 

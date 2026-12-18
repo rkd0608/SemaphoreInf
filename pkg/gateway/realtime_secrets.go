@@ -57,6 +57,8 @@ type xSemafore struct {
 	MaxSpendMicros    *int64   `json:"max_spend_micros"`
 	EndUserID         *string  `json:"end_user_id"`
 	Locked            []string `json:"locked"`
+	// Simulate is accepted from test keys only and passed to the adapter in the claims.
+	Simulate json.RawMessage `json:"simulate"`
 }
 
 type clientSecretRequest struct {
@@ -97,6 +99,12 @@ func (rp *RealtimeProxy) serveClientSecrets(w http.ResponseWriter, r *http.Reque
 	minter, err := rp.cfg.Grants.Minter(ctx, key)
 	if err != nil {
 		rp.writeError(w, credentialError(err, realtime.ErrInvalidAPIKey))
+		return
+	}
+	setKeyMode(w, minter.Test)
+	if minter.Test && r.URL.Path != "/v1/realtime/client_secrets/revoke" && !rp.allowTest(minter.OrgID) {
+		// Test mints share the test-session rate, so a test key cannot fill the grant table.
+		rp.writeError(w, realtime.ErrTestRateLimited)
 		return
 	}
 	if r.URL.Path == "/v1/realtime/client_secrets/revoke" {
@@ -178,7 +186,15 @@ func (rp *RealtimeProxy) mintClientSecret(ctx context.Context, key string, minte
 	if err != nil {
 		return clientSecretResponse{}, err
 	}
-	caller := realtime.Caller{OrgID: minter.OrgID, Purpose: realtime.PurposeAPI}
+	x := req.XSemafore
+	if x == nil {
+		x = &xSemafore{}
+	}
+	simulate, err := simulateTerms(x.Simulate, minter.Test)
+	if err != nil {
+		return clientSecretResponse{}, err
+	}
+	caller := realtime.Caller{OrgID: minter.OrgID, Purpose: realtime.PurposeAPI, Test: minter.Test}
 	res, err := rp.cfg.Resolver.Resolve(ctx, ref, caller)
 	if err != nil {
 		return clientSecretResponse{}, mintError(err)
@@ -190,13 +206,12 @@ func (rp *RealtimeProxy) mintClientSecret(ctx context.Context, key string, minte
 	if res.AdapterVersion == "" {
 		return clientSecretResponse{}, mintError(realtime.ErrModelNotRealtime)
 	}
-	x := req.XSemafore
-	if x == nil {
-		x = &xSemafore{}
+	if minter.Test && !res.TestMode {
+		return clientSecretResponse{}, mintError(realtime.ErrTestModelOnly)
 	}
 	terms := realtime.GrantTerms{
 		OwnerOrgID: res.OwnerOrgID, App: res.App, ModelRef: ref.Raw, Revision: res.Revision,
-		Purpose: realtime.PurposeAPI, Preset: preset,
+		Purpose: realtime.PurposeAPI, Preset: preset, Test: minter.Test, Simulate: simulate,
 	}
 	if !res.Metered {
 		terms.Revision = ""
@@ -238,6 +253,32 @@ func (rp *RealtimeProxy) mintClientSecret(ctx context.Context, key string, minte
 		}
 	}
 	return resp, nil
+}
+
+// simulateTerms accepts x_semafore.simulate on a test key's mint only: a JSON object, at most
+// MaxSimulateBytes, compacted. A live key naming it is refused, so a simulated outcome can
+// never reach a metered session.
+func simulateTerms(raw json.RawMessage, test bool) (json.RawMessage, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	if !test {
+		return nil, realtime.ErrUnsupportedParameter.With("x_semafore.simulate needs a test key", "x_semafore.simulate")
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err != nil || compact.Len() > realtime.MaxSimulateBytes || compact.Bytes()[0] != '{' {
+		return nil, realtime.ErrInvalidValue.With("x_semafore.simulate must be a JSON object of at most 2 KiB", "x_semafore.simulate")
+	}
+	return compact.Bytes(), nil
+}
+
+// setKeyMode echoes the credential's mode so a client can tell a test session from a live one.
+func setKeyMode(w http.ResponseWriter, test bool) {
+	mode := "live"
+	if test {
+		mode = "test"
+	}
+	w.Header().Set(realtime.KeyModeHeader, mode)
 }
 
 // mintError names session.model, where the mint request carries the model, in a model refusal.

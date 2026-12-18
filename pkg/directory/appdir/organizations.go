@@ -111,7 +111,7 @@ SELECT u.subject,u.email,u.oidc_issuer,u.oidc_subject FROM app_hosted_human_sess
 JOIN app_local_identities u ON u.subject=s.subject
 WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp()`, hashKey(token), pgInterval(CLIIdle), pgInterval(cliRenewAfter)).
 			Scan(&actor.id, &actor.email, &actor.issuer, &actor.providerSubject)
-	case len(token) == 68 && strings.HasPrefix(token, "svc_"):
+	case (len(token) == 68 && strings.HasPrefix(token, "svc_")) || (len(token) == 73 && strings.HasPrefix(token, "svc_test_")):
 		actor.kind = "service_key"
 		err = tx.QueryRow(ctx, `
 SELECT key_id,org_id,scopes,COALESCE(app,''),legacy_apps_read AND 'apps:read'=ANY(scopes) FROM app_org_service_keys

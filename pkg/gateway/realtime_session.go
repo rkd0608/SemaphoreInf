@@ -18,6 +18,7 @@ import (
 // a time; it never reads one.
 type realtimeSession struct {
 	rp           *RealtimeProxy
+	billing      realtime.SessionBilling // the payer's ledger, or the test ledger
 	resolution   realtime.Resolution
 	payer        string
 	metered      bool
@@ -31,6 +32,14 @@ type realtimeSession struct {
 	idle       time.Duration
 	// clientIdle: idle counts client frames only. /calls keeps the relay's own idle.
 	clientIdle bool
+	// playground sessions are shed first (§9a); shed is set, under rp.mu, once one is.
+	playground bool
+	shed       bool
+	// test sessions pass the adapter's own pre-upgrade 402/429 (a simulated outcome).
+	test    bool
+	created time.Time
+	// slot is the gate slot the session holds until it stops.
+	slot *gateSlot
 
 	lease    appcontrol.Lease
 	cancel   context.CancelFunc
@@ -38,7 +47,7 @@ type realtimeSession struct {
 	end      chan string
 	client   chan struct{}
 	upstream chan time.Time
-	urgent   chan struct{}
+	urgent   chan time.Duration
 	shutdown chan time.Duration
 	first    sync.Once
 	sequence atomic.Int64
@@ -73,12 +82,15 @@ func (s *realtimeSession) begin(ctx context.Context, lease appcontrol.Lease) *re
 	s.end = make(chan string, 1)
 	s.client = make(chan struct{}, 1)
 	s.upstream = make(chan time.Time, 1)
-	s.urgent = make(chan struct{}, 1)
+	s.urgent = make(chan time.Duration, 1)
 	s.shutdown = make(chan time.Duration, 1)
 	s.done = make(chan struct{})
 	run, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.cancel = cancel
 	s.controls, s.stopControls = context.WithCancel(context.WithoutCancel(ctx))
+	if s.slot != nil {
+		s.slot.kept.Store(true)
+	}
 	s.rp.track(s)
 	go s.run(run)
 	return &relayHooks{onFrame: s.frame, end: s.end, clientIdle: s.clientIdle, adapterReasons: true}
@@ -101,6 +113,7 @@ func (s *realtimeSession) stop() {
 	}
 	s.stopControls()
 	s.rp.untrack(s)
+	s.slot.Release()
 }
 
 // frame notes a message start without blocking the relay.
@@ -127,9 +140,12 @@ func (s *realtimeSession) finish(reason string) {
 	}
 }
 
-func (s *realtimeSession) urgentDrain() {
+func (s *realtimeSession) urgentDrain() { s.drainWithin(s.rp.cfg.DrainNotice) }
+
+// drainWithin gives the session a going-away notice and ends it as drain after notice.
+func (s *realtimeSession) drainWithin(notice time.Duration) {
 	select {
-	case s.urgent <- struct{}{}:
+	case s.urgent <- notice:
 	default:
 	}
 }
@@ -261,7 +277,7 @@ func (s *realtimeSession) run(ctx context.Context) {
 			s.recordStart(ctx)
 			cum := int64(time.Since(s.billableFrom) / time.Second)
 			call, done := context.WithTimeout(ctx, cfg.BillingTimeout)
-			account, err := s.rp.cfg.Billing.Accrue(call, s.lease.SessionID, cum)
+			account, err := s.billing.Accrue(call, s.lease.SessionID, cum)
 			done()
 			if err != nil {
 				// The last decision stands; the next tick charges the whole difference.
@@ -290,11 +306,11 @@ func (s *realtimeSession) run(ctx context.Context) {
 			return
 		case <-timerC(notice):
 			s.control(realtime.ControlGoingAway, realtime.ReasonMaxDuration, time.Until(maxEnd))
-		case <-s.urgent:
+		case notice := <-s.urgent:
 			if drain != nil {
 				continue
 			}
-			left := min(cfg.DrainNotice, time.Until(maxEnd))
+			left := min(notice, time.Until(maxEnd))
 			drain = time.NewTimer(left)
 			s.control(realtime.ControlGoingAway, realtime.ReasonDrain, left)
 		case left := <-s.shutdown:
@@ -310,7 +326,7 @@ func (s *realtimeSession) recordStart(ctx context.Context) {
 	}
 	call, done := context.WithTimeout(ctx, s.rp.cfg.BillingTimeout)
 	defer done()
-	if err := s.rp.cfg.Billing.Start(call, s.lease.SessionID, s.billableFrom); err != nil {
+	if err := s.billing.Start(call, s.lease.SessionID, s.billableFrom); err != nil {
 		s.rp.cfg.Logger.Error("realtime billing start not recorded; retrying", "session", s.lease.SessionID, "error", err)
 		return
 	}
@@ -324,7 +340,7 @@ func (s *realtimeSession) settle(ctx context.Context) {
 	}
 	// A start the ledger never recorded would leave the session uncharged.
 	s.recordStart(ctx)
-	if _, err := s.rp.cfg.Billing.Settle(ctx, s.lease.SessionID); err != nil {
+	if _, err := s.billing.Settle(ctx, s.lease.SessionID); err != nil {
 		// The directory's session-end path settles from the same record (ADR-151 §11.5).
 		s.rp.cfg.Logger.Error("realtime settlement deferred to the directory", "session", s.lease.SessionID, "error", err)
 	}

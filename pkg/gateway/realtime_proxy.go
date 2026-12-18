@@ -19,9 +19,9 @@ import (
 // RealtimeCredentials authenticates /v1/realtime credentials (ADR-151 §2). Legacy tenant keys
 // are never accepted here: they have no credit account.
 type RealtimeCredentials interface {
-	// InvokeKey resolves an organization service key with the models:invoke scope to its org.
-	// Any other key is realtime.ErrInvalidAPIKey.
-	InvokeKey(ctx context.Context, key string) (orgID string, err error)
+	// InvokeKey resolves an organization service key with the models:invoke scope (live) or
+	// realtime:test (test, Plan 39 §9a) to its org. Any other key is realtime.ErrInvalidAPIKey.
+	InvokeKey(ctx context.Context, key string) (orgID string, test bool, err error)
 	// GrantTerms reads an unused, unexpired, unrevoked realtime client secret without
 	// redeeming it; redemption is atomic with the capacity slot (AcquireGrant). Anything else is
 	// realtime.ErrInvalidGrant.
@@ -42,6 +42,23 @@ type RealtimeConfig struct {
 	ICE    RealtimeICE
 	Logger *slog.Logger
 
+	// TestBilling, when set, meters test sessions on catalog refs (R4-billing's test ledger);
+	// without it they are unmetered. A test session never touches Billing.
+	TestBilling realtime.SessionBilling
+	// Starts and Readiness, when both set, record a start for a cold start-on-request model
+	// before its admission (R4-catalog owns the daily start limit).
+	Starts    realtime.StartRequests
+	Readiness RealtimeReadiness
+	// ClientIP returns the client's address for the per-network playground limit (the trusted
+	// forwarded address behind a load balancer); nil or "" uses the peer address.
+	ClientIP func(*http.Request) string
+	// Gateway-local limits, NOT global across gateways: test sessions per minute per org (10,
+	// burst 5) and live playground sessions per client network (2).
+	TestSessionsPerMinute, TestBurst, PlaygroundPerIP int
+	// PlaygroundShedNotice is the going-away notice a playground session gets when a paying
+	// session needs its capacity (10 s).
+	PlaygroundShedNotice time.Duration
+
 	// Timing; zero values take ADR-151's.
 	FirstEventTimeout time.Duration // 10 s
 	AccrualInterval   time.Duration // 60 s
@@ -59,6 +76,7 @@ type RealtimeProxy struct {
 
 	mu       sync.Mutex
 	sessions map[*realtimeSession]struct{}
+	gate     *realtimeGate
 }
 
 // NewRealtimeProxy validates cfg and registers the proxy's drain notice.
@@ -73,6 +91,7 @@ func NewRealtimeProxy(cfg RealtimeConfig) (*RealtimeProxy, error) {
 		{&cfg.FirstEventTimeout, 10 * time.Second}, {&cfg.AccrualInterval, time.Minute},
 		{&cfg.DrainNotice, 120 * time.Second}, {&cfg.MaxDurationNotice, time.Minute},
 		{&cfg.ShutdownNotice, 30 * time.Second}, {&cfg.BillingTimeout, 5 * time.Second},
+		{&cfg.PlaygroundShedNotice, defaultPlaygroundShedNotice},
 	}
 	for _, d := range defaults {
 		if *d.value == 0 {
@@ -82,10 +101,21 @@ func NewRealtimeProxy(cfg RealtimeConfig) (*RealtimeProxy, error) {
 			return nil, errors.New("realtime proxy: timings must be positive")
 		}
 	}
+	for _, n := range []struct {
+		value *int
+		def   int
+	}{{&cfg.TestSessionsPerMinute, defaultTestSessionsPerMinute}, {&cfg.TestBurst, defaultTestBurst}, {&cfg.PlaygroundPerIP, defaultPlaygroundPerIP}} {
+		if *n.value == 0 {
+			*n.value = n.def
+		}
+		if *n.value < 0 {
+			return nil, errors.New("realtime proxy: limits must be positive")
+		}
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = cfg.Proxy.cfg.Logger
 	}
-	rp := &RealtimeProxy{cfg: cfg, proxy: cfg.Proxy, sessions: map[*realtimeSession]struct{}{}}
+	rp := &RealtimeProxy{cfg: cfg, proxy: cfg.Proxy, sessions: map[*realtimeSession]struct{}{}, gate: newRealtimeGate()}
 	cfg.Proxy.onDrain(func() { rp.notifyShutdown(cfg.ShutdownNotice) })
 	return rp, nil
 }
@@ -306,11 +336,11 @@ func (rp *RealtimeProxy) realtimeCaller(ctx context.Context, r *http.Request, ke
 		return realtime.Caller{}, realtime.ModelRef{}, nil, err
 	}
 	if grant == "" {
-		org, err := rp.cfg.Credentials.InvokeKey(ctx, key)
+		org, test, err := rp.cfg.Credentials.InvokeKey(ctx, key)
 		if err != nil {
 			return realtime.Caller{}, realtime.ModelRef{}, nil, credentialError(err, realtime.ErrInvalidAPIKey)
 		}
-		return realtime.Caller{OrgID: org, Purpose: realtime.PurposeAPI}, asked, nil, nil
+		return realtime.Caller{OrgID: org, Purpose: realtime.PurposeAPI, Test: test}, asked, nil, nil
 	}
 	terms, err := rp.cfg.Credentials.GrantTerms(ctx, grant)
 	if err != nil {
@@ -327,7 +357,7 @@ func (rp *RealtimeProxy) realtimeCaller(ctx context.Context, r *http.Request, ke
 	if purpose == "" {
 		purpose = realtime.PurposeAPI
 	}
-	return realtime.Caller{OrgID: terms.PayerOrgID, Purpose: purpose}, ref, &terms, nil
+	return realtime.Caller{OrgID: terms.PayerOrgID, Purpose: purpose, Test: terms.Test}, ref, &terms, nil
 }
 
 // credentialError keeps a typed credential refusal and hides every other failure.
@@ -354,10 +384,26 @@ func (rp *RealtimeProxy) resolve(ctx context.Context, ref realtime.ModelRef, cal
 	if terms != nil && (res.App != terms.App || res.OwnerOrgID != terms.OwnerOrgID) {
 		return realtime.Resolution{}, realtime.ErrInvalidGrant
 	}
-	if res.Metered && (res.PriceMicrosPerMinute <= 0 || rp.cfg.Billing == nil) {
+	if caller.Test && !res.TestMode {
+		return realtime.Resolution{}, realtime.ErrTestModelOnly
+	}
+	if res.TestMode && !(caller.Test && rp.cfg.TestBilling != nil) {
+		// Test models are free: a live key is never charged for one, and a test key is
+		// metered only on the test ledger when there is one.
+		res.Metered, res.PriceMicrosPerMinute = false, 0
+	}
+	if res.Metered && (res.PriceMicrosPerMinute <= 0 || rp.billingFor(caller) == nil) {
 		return realtime.Resolution{}, errRealtimeUnavailable
 	}
 	return res, nil
+}
+
+// billingFor is the ledger that meters caller's sessions.
+func (rp *RealtimeProxy) billingFor(caller realtime.Caller) realtime.SessionBilling {
+	if caller.Test {
+		return rp.cfg.TestBilling
+	}
+	return rp.cfg.Billing
 }
 
 // newSession prepares the session clock and claims for an admitted lease, and admits the
@@ -367,6 +413,10 @@ func (rp *RealtimeProxy) newSession(ctx context.Context, lease *appcontrol.Lease
 	if terms != nil && terms.MaxSessionSeconds > 0 && (maxSeconds <= 0 || terms.MaxSessionSeconds < maxSeconds) {
 		maxSeconds = terms.MaxSessionSeconds
 	}
+	playground := caller.Purpose == realtime.PurposePlayground
+	if playground && (maxSeconds <= 0 || maxSeconds > realtime.PlaygroundMaxSessionSeconds) {
+		maxSeconds = realtime.PlaygroundMaxSessionSeconds
+	}
 	if maxSeconds > 0 {
 		lease.MaxDuration = min(lease.MaxDuration, time.Duration(maxSeconds)*time.Second)
 	}
@@ -374,10 +424,13 @@ func (rp *RealtimeProxy) newSession(ctx context.Context, lease *appcontrol.Lease
 	if idle <= 0 {
 		idle = 120 * time.Second
 	}
+	if playground {
+		idle = min(idle, realtime.PlaygroundIdleTimeoutSeconds*time.Second)
+	}
 	lease.IdleTimeout = idle
 	s := &realtimeSession{
-		rp: rp, resolution: res, payer: caller.OrgID, metered: res.Metered, lease: *lease,
-		idle: idle, clientIdle: transport == realtime.TransportWebSocket,
+		rp: rp, billing: rp.billingFor(caller), resolution: res, payer: caller.OrgID, metered: res.Metered, lease: *lease,
+		idle: idle, clientIdle: transport == realtime.TransportWebSocket, playground: playground, created: time.Now(), test: caller.Test,
 	}
 	if transport == realtime.TransportWebSocket {
 		s.firstEvent = rp.cfg.FirstEventTimeout
@@ -404,6 +457,9 @@ func (rp *RealtimeProxy) newSession(ctx context.Context, lease *appcontrol.Lease
 			claims.Credential = realtime.CredentialPlayground
 		}
 		claims.EndUserID, claims.Preset, claims.Locked = terms.EndUserID, terms.Preset, terms.Locked
+		if terms.Test {
+			claims.Simulate = terms.Simulate
+		}
 		s.maxSpend = terms.MaxSpendMicros
 	}
 	if s.claimsHeader, err = realtime.EncodeClaims(claims); err != nil {
@@ -422,7 +478,7 @@ func (rp *RealtimeProxy) newSession(ctx context.Context, lease *appcontrol.Lease
 	}
 	call, done := context.WithTimeout(ctx, rp.cfg.BillingTimeout)
 	defer done()
-	account, err := rp.cfg.Billing.Admit(call, admission)
+	account, err := s.billing.Admit(call, admission)
 	if err != nil {
 		var refusal *realtime.Error
 		if !errors.As(err, &refusal) {
@@ -458,6 +514,25 @@ func (rp *RealtimeProxy) releaseRefused(lease appcontrol.Lease) bool {
 		return false
 	}
 	return true
+}
+
+// admissionRefusal maps an admission refusal for caller. A paying session refused for capacity
+// sheds the oldest live playground session on the app, so it may retry shortly; a refused
+// playground session is told the playground is busy.
+func (rp *RealtimeProxy) admissionRefusal(err error, caller realtime.Caller, res realtime.Resolution) error {
+	refusal := realtimeAdmissionError(err, res.Metered)
+	switch {
+	case caller.Purpose == realtime.PurposePlayground && capacityRefusal(err):
+		return realtime.ErrPlaygroundShed
+	case !caller.Test && caller.Purpose != realtime.PurposePlayground && rp.shedPlayground(res.App, err):
+		var typed *realtime.Error
+		if errors.As(refusal, &typed) {
+			shed := *typed
+			shed.RetryAfter = rp.cfg.PlaygroundShedNotice
+			return &shed
+		}
+	}
+	return refusal
 }
 
 // admissionContext bounds the capacity wait as the app routes do (ADR-090), and marks the
@@ -514,6 +589,9 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	// The model is read from the client's own query; upgrade no longer carries it.
 	caller, ref, terms, err := rp.realtimeCaller(ctx, r, handshake.key, handshake.grant)
+	if caller.OrgID != "" {
+		setKeyMode(w, caller.Test)
+	}
 	if err != nil {
 		rp.writeError(w, err)
 		return
@@ -523,9 +601,16 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 		rp.writeError(w, err)
 		return
 	}
-	waiting, stopWaiting := rp.admissionContext(ctx, handshake.maxWait)
+	slot, maxWait, err := rp.gateAdmission(ctx, r, caller, res, terms, handshake.maxWait)
+	if err != nil {
+		rp.writeError(w, err)
+		return
+	}
+	defer slot.releaseUnlessKept()
+	waiting, stopWaiting := rp.admissionContext(ctx, maxWait)
 	defer stopWaiting()
 	requested := p.cfg.Metrics.startAdmission()
+	served := rp.payingWait(caller, res.App)
 	var lease appcontrol.Lease
 	if terms != nil {
 		if p.cfg.GrantAuthority == nil {
@@ -536,12 +621,13 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 	} else {
 		lease, err = p.cfg.Authority.Acquire(waiting, res.OwnerOrgID, res.App)
 	}
+	served()
 	setup := newSessionSetup(requested)
 	setup.record(setupAdmission, time.Since(requested))
 	p.cfg.Metrics.admitted(transportWebSocket, err, requested)
 	if err != nil {
 		p.logAdmissionRefusal(res.App, transportWebSocket, requested, err)
-		rp.writeError(w, realtimeAdmissionError(err, res.Metered))
+		rp.writeError(w, rp.admissionRefusal(err, caller, res))
 		return
 	}
 	session, err := rp.newSession(ctx, &lease, res, caller, terms, realtime.TransportWebSocket)
@@ -550,6 +636,7 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 		rp.writeError(w, err)
 		return
 	}
+	session.slot = slot
 	admit, admitDone := context.WithTimeout(ctx, p.cfg.HandshakeTimeout)
 	defer admitDone()
 	p.serveAdmitted(ctx, admit, w, upgrade, appRoute{kind: routeSessions, app: res.App}, transportWebSocket, handshake, lease, setup, session)

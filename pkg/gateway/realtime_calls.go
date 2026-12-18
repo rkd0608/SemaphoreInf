@@ -76,6 +76,9 @@ func (rp *RealtimeProxy) serveCalls(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	caller, ref, terms, err := rp.realtimeCaller(ctx, r, "", grant)
+	if caller.OrgID != "" {
+		setKeyMode(w, caller.Test)
+	}
 	if err != nil {
 		rp.writeError(w, err)
 		return
@@ -85,14 +88,22 @@ func (rp *RealtimeProxy) serveCalls(w http.ResponseWriter, r *http.Request) {
 		rp.writeError(w, err)
 		return
 	}
+	slot, maxWait, err := rp.gateAdmission(ctx, r, caller, res, terms, maxWait)
+	if err != nil {
+		rp.writeError(w, err)
+		return
+	}
+	defer slot.releaseUnlessKept()
 	waiting, stopWaiting := rp.admissionContext(ctx, maxWait)
 	defer stopWaiting()
 	requested := p.cfg.Metrics.startAdmission()
+	served := rp.payingWait(caller, res.App)
 	lease, err := rp.admitCall(waiting, grant, res.App)
+	served()
 	p.cfg.Metrics.admitted(transportWebRTCCreate, err, requested)
 	if err != nil {
 		p.logAdmissionRefusal(res.App, transportWebRTCCreate, requested, err)
-		rp.writeError(w, realtimeAdmissionError(err, res.Metered))
+		rp.writeError(w, rp.admissionRefusal(err, caller, res))
 		return
 	}
 	session, err := rp.newSession(ctx, &lease, res, caller, terms, realtime.TransportWebRTC)
@@ -101,6 +112,7 @@ func (rp *RealtimeProxy) serveCalls(w http.ResponseWriter, r *http.Request) {
 		rp.writeError(w, err)
 		return
 	}
+	session.slot = slot
 	rp.runCall(ctx, w, lease, session, offer, requested)
 }
 
@@ -141,8 +153,12 @@ func (rp *RealtimeProxy) runCall(ctx context.Context, w http.ResponseWriter, lea
 	setup := newSessionSetup(requested)
 	// The signaling dial forwards no query to the app.
 	signaling := (&http.Request{URL: &url.URL{}}).WithContext(admit)
-	handshake := appHandshake{upstreamHeaders: s.upstreamHeaders()}
+	handshake := appHandshake{upstreamHeaders: s.upstreamHeaders(), keepRefusal: s.test}
 	upstream, _, failure := p.dialUpstream(admit, signaling, handshake, lease, &touched, setup)
+	if failure != nil && s.test && failure.refusal != nil {
+		failure.refusal.write(w)
+		return
+	}
 	if failure != nil {
 		rp.writeError(w, &realtime.Error{Status: failure.status, Code: "upstream_unavailable", Message: failure.message, RetryAfter: time.Second})
 		return
