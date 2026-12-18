@@ -50,7 +50,8 @@ func newComputeFixture(t *testing.T) *computeFixture {
 	ctx := t.Context()
 	f := newCostFixture(t, ctx)
 	const migrations = "../../../infra/migrations/"
-	if err := f.Migrate(ctx, migrations+"0096_model_api_credit.sql", migrations+"0107_compute_billing.sql"); err != nil {
+	if err := f.Migrate(ctx, migrations+"0096_model_api_credit.sql", migrations+"0107_compute_billing.sql",
+		migrations+"0113_realtime_session_billing.sql", migrations+"0114_unified_credit_floor.sql"); err != nil {
 		t.Fatal(err)
 	}
 	// $3 per GPU-hour against a reviewed $1.50 cost: 50% margin. Written directly with a past
@@ -133,6 +134,14 @@ SELECT allocation_id, gpu_ms, amount_micros FROM app_org_credit_entries WHERE or
 func (f *computeFixture) grant(t *testing.T, amount int64) {
 	t.Helper()
 	if _, err := f.GrantCredit(f.ctx, f.org, amount, "test:"+strconv.FormatInt(time.Now().UnixNano(), 36)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// payingGrant adds a Stripe top-up, which makes the organization paying.
+func (f *computeFixture) payingGrant(t *testing.T, amount int64) {
+	t.Helper()
+	if _, err := f.GrantCredit(f.ctx, f.org, amount, "stripe:test_"+strconv.FormatInt(time.Now().UnixNano(), 36)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -231,81 +240,97 @@ func TestPgComputeMeterLeavesUnpricedAndCPUTimeFree(t *testing.T) {
 	}
 }
 
-func TestPgComputeGraceThenSuspendAndTopUpPaysTheShortfall(t *testing.T) {
+// A strict organization (free credit only) never goes below zero: GPU time is charged up to its
+// credit and its billed apps are suspended before the next minute would need more.
+func TestPgComputeStrictOrgStopsAtZero(t *testing.T) {
 	f := newComputeFixture(t)
 	f.grant(t, 1_000) // far less than the ten minutes already run
 	f.enable(t, time.Hour)
 	f.gpuWorker(t, "alloc-b8-burn", computeGPUType, 2, 10*time.Minute, 0, false)
 
 	r := f.meter(t)
-	if r.Charges != 1 || r.GraceStarted != 1 || r.Suspended != 0 {
+	if r.Charges != 1 || r.ChargedMicros != 1_000 || r.Suspended != 1 || r.Warned != 1 {
+		t.Fatalf("first pass %+v", r)
+	}
+	if got := f.balance(t); got != 0 {
+		t.Fatalf("strict balance %d, want 0", got)
+	}
+	var mode string
+	if err := f.pool.QueryRow(f.ctx, `SELECT admission_mode FROM app_org_revision_state WHERE org_id=$1 AND app=$2`, f.org, f.app).Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "suspended" || f.events(t, computeSuspendedKind) != 1 || f.events(t, computeLowKind) != 1 {
+		t.Fatalf("mode %q suspended events %d low events %d", mode, f.events(t, computeSuspendedKind), f.events(t, computeLowKind))
+	}
+	if r := f.meter(t); r.Suspended != 0 || f.balance(t) != 0 {
+		t.Fatalf("second pass %+v balance %d", r, f.balance(t))
+	}
+	account, err := f.CreditAccount(f.ctx, f.owner, f.org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if account.Regime != RegimeStrict || account.FloorMicros != 0 || account.OwedMicros != 0 {
+		t.Fatalf("strict account %+v", account)
+	}
+}
+
+// A paying organization runs on below zero to its floor, −max($25, 15 minutes of burn); the
+// shortfall is owed and taken from the next top-up. Model API requests may spend to the floor.
+func TestPgComputePayingOrgRunsToTheFloorAndTopUpPaysIt(t *testing.T) {
+	f := newComputeFixture(t)
+	f.payingGrant(t, 1_000)
+	f.enable(t, time.Hour)
+	// 2 GPUs at $3/GPU-hour: $0.10 a minute, so the floor is the $25 minimum.
+	f.gpuWorker(t, "alloc-b8-burn", computeGPUType, 2, 10*time.Minute, 0, false)
+
+	r := f.meter(t)
+	if r.Charges != 1 || r.Suspended != 0 || r.Warned != 0 {
 		t.Fatalf("first pass %+v", r)
 	}
 	account, err := f.CreditAccount(f.ctx, f.owner, f.org)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if account.OwedMicros <= 0 || account.BalanceMicros != 0 || account.ComputeGraceEndsAt == nil {
-		t.Fatalf("account during grace %+v", account)
+	if account.Regime != RegimePaying || account.OwedMicros <= 0 || account.BalanceMicros != 0 || account.FloorMicros != -25_000_000 {
+		t.Fatalf("paying account %+v", account)
 	}
-	if until := time.Until(*account.ComputeGraceEndsAt); until < 14*time.Minute || until > ComputeGrace {
-		t.Fatalf("grace ends in %v", until)
-	}
-	if f.events(t, computeGraceKind) != 1 {
-		t.Fatal("no credit_exhausted event")
-	}
-	// Owed credit refuses Model API requests until it is paid.
 	key := f.costKey(t)
-	if _, err := f.ReserveCredit(f.ctx, key, "", CreditRequest{Model: "m", AmountMicros: 0}); !errors.Is(err, ErrInsufficientCredit) {
-		t.Fatalf("reserve while owing: %v", err)
+	if _, err := f.ReserveCredit(f.ctx, key, "", CreditRequest{Model: "m", AmountMicros: 1_000_000}); err != nil {
+		t.Fatalf("a paying org above its floor was refused: %v", err)
 	}
-	// Still inside the grace period: running, not suspended.
-	if r := f.meter(t); r.Suspended != 0 || r.GraceStarted != 0 {
-		t.Fatalf("second pass %+v", r)
+	if _, err := f.ReserveCredit(f.ctx, key, "", CreditRequest{Model: "m", AmountMicros: 30_000_000}); !errors.Is(err, ErrInsufficientCredit) {
+		t.Fatalf("a hold past the floor: %v", err)
 	}
-	// Grace over: the billed app is suspended (its GPUs are then released), once.
-	f.exec(t, `UPDATE app_org_credit_accounts SET compute_grace_started_at=clock_timestamp()-interval '16 minutes' WHERE org_id=$1`, f.org)
-	if r := f.meter(t); r.Suspended != 1 {
-		t.Fatalf("expected suspension: %+v", r)
-	}
-	var mode string
-	if err := f.pool.QueryRow(f.ctx, `SELECT admission_mode FROM app_org_revision_state WHERE org_id=$1 AND app=$2`, f.org, f.app).Scan(&mode); err != nil {
-		t.Fatal(err)
-	}
-	if mode != "suspended" || f.events(t, computeSuspendedKind) != 1 {
-		t.Fatalf("mode %q events %d", mode, f.events(t, computeSuspendedKind))
+	// Near the floor: the next minute would cross it, so the billed app is suspended, once.
+	f.exec(t, `UPDATE app_org_credit_accounts SET balance_micros=held_micros-24950000 WHERE org_id=$1`, f.org)
+	if r := f.meter(t); r.Suspended != 1 || r.Warned != 1 {
+		t.Fatalf("expected suspension at the floor: %+v", r)
 	}
 	if r := f.meter(t); r.Suspended != 0 {
 		t.Fatalf("suspended twice: %+v", r)
 	}
-	// The top-up pays the shortfall first; the grace clock stops once credit is available.
+	// The top-up pays the shortfall first and re-arms the warning.
 	f.exec(t, `UPDATE app_allocations SET state='terminated', updated_at=clock_timestamp() WHERE allocation_id='alloc-b8-burn'`)
 	f.meter(t)
 	owed := -f.balance(t)
-	if owed <= 0 {
-		t.Fatalf("nothing owed: %d", owed)
-	}
-	f.grant(t, 50_000_000)
+	f.payingGrant(t, 50_000_000)
 	if got := f.balance(t); got != 50_000_000-owed {
 		t.Fatalf("balance after top-up %d, want %d", got, 50_000_000-owed)
 	}
-	f.meter(t)
-	account, err = f.CreditAccount(f.ctx, f.owner, f.org)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if account.OwedMicros != 0 || account.ComputeGraceEndsAt != nil {
-		t.Fatalf("account after top-up %+v", account)
+	var warned *time.Time
+	if err := f.pool.QueryRow(f.ctx, `SELECT credit_low_warned_at FROM app_org_credit_accounts WHERE org_id=$1`, f.org).Scan(&warned); err != nil || warned != nil {
+		t.Fatalf("warning not re-armed by the top-up: %v %v", warned, err)
 	}
 }
 
 func TestPgComputeWarnsOnceWhenCreditRunsLow(t *testing.T) {
 	f := newComputeFixture(t)
-	// 2 GPUs at $3 burn $6 an hour; $2 covers 20 minutes, under the 30-minute runway.
-	f.grant(t, 2_000_000)
+	// 2 GPUs at $3 burn $0.10 a minute; $0.40 is four minutes, under the five-minute warning
+	// and over the next minute, so no suspension.
+	f.grant(t, 400_000)
 	f.enable(t, time.Hour)
 	f.gpuWorker(t, "alloc-b8-low", computeGPUType, 2, 2*time.Second, 0, false)
-	if r := f.meter(t); r.Warned != 1 || r.GraceStarted != 0 {
+	if r := f.meter(t); r.Warned != 1 || r.Suspended != 0 {
 		t.Fatalf("first pass %+v", r)
 	}
 	f.meter(t)
@@ -463,25 +488,5 @@ VALUES ('gpp_test_a10','A10',3000000,1500000,now()-interval '60 seconds')`)
 	// From the price's effective time (rounded up to a second) to now less the live lag.
 	if want := 60*time.Second - computeLiveLag; len(entries) != 1 || entries[0].gpuMS > want.Milliseconds()+1_000 || entries[0].gpuMS < want.Milliseconds()-2_000 {
 		t.Fatalf("entries %+v, want about %v of GPU time", entries, want)
-	}
-}
-
-// A grace period that ended while nothing ran does not carry over to an app started later.
-func TestPgComputeGraceClearsWhenNothingRuns(t *testing.T) {
-	f := newComputeFixture(t)
-	f.enable(t, time.Hour)
-	f.gpuWorker(t, "alloc-b8-ended", computeGPUType, 1, 5*time.Minute, time.Minute, true)
-	f.exec(t, `INSERT INTO app_org_credit_accounts (org_id, compute_grace_started_at) VALUES ($1, now()-interval '1 hour')`, f.org)
-	f.meter(t)
-	var grace *time.Time
-	if err := f.pool.QueryRow(f.ctx, `SELECT compute_grace_started_at FROM app_org_credit_accounts WHERE org_id=$1`, f.org).Scan(&grace); err != nil {
-		t.Fatal(err)
-	}
-	if grace != nil {
-		t.Fatalf("stale grace kept: %v", grace)
-	}
-	f.gpuWorker(t, "alloc-b8-new", computeGPUType, 1, time.Minute, 0, false)
-	if r := f.meter(t); r.Suspended != 0 || r.GraceStarted != 1 {
-		t.Fatalf("a new app was suspended without its own grace: %+v", r)
 	}
 }

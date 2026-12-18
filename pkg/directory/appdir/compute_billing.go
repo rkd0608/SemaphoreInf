@@ -18,19 +18,16 @@ import (
 // The meter runs on every API host each minute. Per organization it takes the credit account
 // row lock, charges each billable allocation for the whole seconds since it was last charged and
 // writes one compute entry per interval (ref-idempotent, so a repeated or concurrent tick is a
-// no-op). It charges directly rather than holding ahead: the grace period (§9 Q4) lets the
-// balance fall below zero by at most grace-period GPU time, so a forward hold would only block
-// Model API requests without protecting anything. Out of credit it warns, starts a 15-minute
-// grace and then suspends the organization's billed apps, which releases their GPUs.
+// no-op). Realtime session accruals (session_billing.go) are the same operation on the same
+// ledger, and both end in one credit policy per organization (ADR-151 §11.7, credit_policy.go):
+// a paying organization runs down to its floor, −max($25, 15 minutes of total burn); a strict
+// (free-credit-only) one never below zero. Its billed apps are suspended, which releases their
+// GPUs, before the next minute would cross the floor.
 
 const (
 	// ComputeMeterInterval is how often the meter charges running GPU time.
 	ComputeMeterInterval = time.Minute
-	// ComputeGrace is how long GPU apps keep running at or below zero available credit.
-	ComputeGrace = 15 * time.Minute
-	// computeLowRunway warns when available credit covers less than this much current GPU burn.
-	computeLowRunway    = 30 * time.Minute
-	computeMeterTimeout = 30 * time.Second
+	computeMeterTimeout  = 30 * time.Second
 	// computeOrgTimeout bounds one organization's pass, so a slow one never starves the rest.
 	computeOrgTimeout = 10 * time.Second
 	// computeLiveLag keeps a live allocation's charge this far behind now: a release whose
@@ -38,7 +35,6 @@ const (
 	computeLiveLag = 10 * time.Second
 
 	computeLowKind       = "billing.credit_low"
-	computeGraceKind     = "billing.credit_exhausted"
 	computeSuspendedKind = "billing.apps_suspended"
 	// ComputeSuspendReason names why the meter suspended an organization's apps.
 	ComputeSuspendReason = "insufficient_credits"
@@ -70,7 +66,6 @@ type ComputeMeterReport struct {
 	ChargedMicros int64 `json:"charged_micros"`
 	Unpriced      int   `json:"unpriced"`
 	Warned        int   `json:"warned"`
-	GraceStarted  int   `json:"grace_started"`
 	Suspended     int   `json:"suspended"`
 	Failed        int   `json:"failed"`
 }
@@ -165,10 +160,7 @@ func (s *Store) MeterCompute(ctx context.Context) (ComputeMeterReport, error) {
 SELECT a.org_id FROM app_allocations a JOIN app_organizations o ON o.org_id=a.org_id
 WHERE a.billable_from IS NOT NULL AND o.compute_billing_from IS NOT NULL
   AND NOT (a.state IN ('terminated','absent','failed') AND a.billed_until IS NOT NULL AND a.billed_until >= COALESCE(a.released_at, a.updated_at) - interval '1 second')
-UNION
--- An organization in a warning or grace state is revisited until a top-up clears it.
-SELECT org_id FROM app_org_credit_accounts WHERE compute_grace_started_at IS NOT NULL OR compute_low_warned_at IS NOT NULL
-ORDER BY 1`)
+GROUP BY a.org_id ORDER BY 1`)
 	if err != nil {
 		return ComputeMeterReport{}, err
 	}
@@ -211,12 +203,20 @@ func (s *Store) meterOrg(ctx context.Context, org string, report *ComputeMeterRe
 	if err := lockCreditAccount(ctx, tx, org); err != nil {
 		return err
 	}
-	allocs, now, err := billableAllocations(ctx, tx, org)
+	allocs, _, err := billableAllocations(ctx, tx, org)
 	if err != nil {
 		return err
 	}
-	var burnPerHour int64
-	billedApps := map[string]bool{}
+	policy, err := readCreditPolicy(ctx, tx, org)
+	if err != nil {
+		return err
+	}
+	// A strict organization never goes below zero: its GPU time is charged up to what it has,
+	// and the policy below suspends its apps before the next minute would need more.
+	remaining := int64(-1)
+	if policy.regime == RegimeStrict {
+		remaining = max(policy.balance-policy.held+policy.creditLimit, 0)
+	}
 	for _, a := range allocs {
 		if a.priceID == "" && a.gpus > 0 {
 			if err := freezePrice(ctx, tx, &a); err != nil {
@@ -237,20 +237,19 @@ func (s *Store) meterOrg(ctx context.Context, org string, report *ComputeMeterRe
 			}
 			continue
 		}
-		if a.live {
-			burnPerHour += a.gpus * a.priceMicros
-			billedApps[a.app] = true
-		}
-		charged, amount, err := chargeInterval(ctx, tx, org, a)
+		charged, amount, err := chargeInterval(ctx, tx, org, a, remaining)
 		if err != nil {
 			return err
 		}
 		if charged {
 			report.Charges++
 			report.ChargedMicros += amount
+			if remaining >= 0 {
+				remaining -= amount
+			}
 		}
 	}
-	if err := applyCreditState(ctx, tx, org, now, burnPerHour, billedApps, report); err != nil {
+	if _, _, err := applyCreditPolicy(ctx, tx, org, report); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -348,8 +347,10 @@ func ComputeChargeMicros(gpus int64, d time.Duration, microsPerGPUHour int64) in
 	return v.Int64()
 }
 
-// chargeInterval writes one compute entry for [start, end) and debits the balance once.
-func chargeInterval(ctx context.Context, tx pgx.Tx, org string, a meteredAllocation) (bool, int64, error) {
+// chargeInterval writes one compute entry for [start, end) and debits the balance once. A
+// non-negative capMicros (a strict organization's remaining credit) bounds the charge; the GPU
+// time past it is ours.
+func chargeInterval(ctx context.Context, tx pgx.Tx, org string, a meteredAllocation, capMicros int64) (bool, int64, error) {
 	d := a.end.Sub(a.start)
 	if d < time.Second {
 		if !a.live {
@@ -360,6 +361,9 @@ func chargeInterval(ctx context.Context, tx pgx.Tx, org string, a meteredAllocat
 		return false, 0, nil
 	}
 	amount := ComputeChargeMicros(a.gpus, d, a.priceMicros)
+	if capMicros >= 0 {
+		amount = min(amount, capMicros)
+	}
 	ref := fmt.Sprintf("compute:%s:%d", a.id, a.end.UnixMilli())
 	tag, err := tx.Exec(ctx, `
 INSERT INTO app_org_credit_entries (org_id, kind, status, ref, app, allocation_id, gpu_ms, price_id, amount_micros)
@@ -374,70 +378,13 @@ VALUES ($1,'compute','charged',$2,$3,$4,$5,$6,$7) ON CONFLICT (org_id, ref) WHER
 	if tag.RowsAffected() == 0 {
 		return false, 0, nil
 	}
-	_, err = tx.Exec(ctx, `
-UPDATE app_org_credit_accounts SET balance_micros=balance_micros-$2, updated_at=clock_timestamp() WHERE org_id=$1`, org, amount)
+	err = debitCredit(ctx, tx, org, amount, 0)
 	return err == nil, amount, err
-}
-
-// applyCreditState warns, starts the grace period, or suspends, from the balance after charging.
-func applyCreditState(ctx context.Context, tx pgx.Tx, org string, now time.Time, burnPerHour int64, apps map[string]bool, report *ComputeMeterReport) error {
-	account, err := readCreditAccount(ctx, tx, org)
-	if err != nil {
-		return err
-	}
-	var limit int64
-	var warned, grace *time.Time
-	if err := tx.QueryRow(ctx, `
-SELECT credit_limit_micros, compute_low_warned_at, compute_grace_started_at FROM app_org_credit_accounts WHERE org_id=$1`, org).
-		Scan(&limit, &warned, &grace); err != nil {
-		return err
-	}
-	available := account.BalanceMicros - account.OwedMicros - account.HeldMicros + limit
-	exhausted := available <= 0 || (account.MonthlyLimitMicros != nil && account.MonthSpentMicros >= *account.MonthlyLimitMicros)
-	if !exhausted {
-		low := burnPerHour > 0 && ComputeChargeMicros(1, computeLowRunway, burnPerHour) > available
-		switch {
-		case low && warned == nil:
-			report.Warned++
-			if _, err := tx.Exec(ctx, `UPDATE app_org_credit_accounts SET compute_low_warned_at=$2, compute_grace_started_at=NULL WHERE org_id=$1`, org, now); err != nil {
-				return err
-			}
-			return billingEvent(ctx, tx, org, computeLowKind, map[string]any{"available_micros": available, "burn_micros_per_hour": burnPerHour})
-		case !low:
-			_, err := tx.Exec(ctx, `UPDATE app_org_credit_accounts SET compute_low_warned_at=NULL, compute_grace_started_at=NULL, compute_suspended_at=NULL WHERE org_id=$1`, org)
-			return err
-		default:
-			_, err := tx.Exec(ctx, `UPDATE app_org_credit_accounts SET compute_grace_started_at=NULL WHERE org_id=$1`, org)
-			return err
-		}
-	}
-	if len(apps) == 0 {
-		// Nothing billed is running, so nothing more can be owed. Clear the warning and grace
-		// state, so an app started later while credit is still short gets its own full grace.
-		_, err := tx.Exec(ctx, `UPDATE app_org_credit_accounts SET compute_low_warned_at=NULL, compute_grace_started_at=NULL WHERE org_id=$1`, org)
-		return err
-	}
-	if grace == nil {
-		report.GraceStarted++
-		if _, err := tx.Exec(ctx, `UPDATE app_org_credit_accounts SET compute_grace_started_at=$2, compute_low_warned_at=COALESCE(compute_low_warned_at,$2) WHERE org_id=$1`, org, now); err != nil {
-			return err
-		}
-		return billingEvent(ctx, tx, org, computeGraceKind, map[string]any{
-			"available_micros": available, "suspend_at": now.Add(ComputeGrace).UTC().Format(time.RFC3339)})
-	}
-	if now.Sub(*grace) < ComputeGrace {
-		return nil
-	}
-	return suspendBilledApps(ctx, tx, org, now, apps, report)
 }
 
 // suspendBilledApps suspends the apps still running billed GPU time; the controller then
 // releases their GPUs (the same path as any suspended app).
-func suspendBilledApps(ctx context.Context, tx pgx.Tx, org string, now time.Time, apps map[string]bool, report *ComputeMeterReport) error {
-	names := make([]string, 0, len(apps))
-	for app := range apps {
-		names = append(names, app)
-	}
+func suspendBilledApps(ctx context.Context, tx pgx.Tx, org string, names []string, report *ComputeMeterReport) error {
 	rows, err := tx.Query(ctx, `
 UPDATE app_org_revision_state SET admission_mode='suspended'
 WHERE org_id=$1 AND app = ANY($2) AND admission_mode<>'suspended' RETURNING app`, org, names)
@@ -451,9 +398,8 @@ WHERE org_id=$1 AND app = ANY($2) AND admission_mode<>'suspended' RETURNING app`
 	if len(suspended) == 0 {
 		return nil
 	}
-	report.Suspended += len(suspended)
-	if _, err := tx.Exec(ctx, `UPDATE app_org_credit_accounts SET compute_suspended_at=$2 WHERE org_id=$1`, org, now); err != nil {
-		return err
+	if report != nil {
+		report.Suspended += len(suspended)
 	}
 	meter := orgActor{kind: "system", id: "billing"}
 	for _, app := range suspended {
