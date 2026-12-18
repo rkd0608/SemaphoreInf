@@ -17,18 +17,18 @@
   },
   "licence_proposal": {
     "proposed_class": "commercial_conditions",
-    "family": "nvidia-open-model",
+    "family": "nvidia-open-model-license",
     "families": [
-      "nvidia-open-model",
+      "nvidia-open-model-license",
       "cc-by-4.0"
     ],
     "reasons": [
-      "declared nvidia-open-model-license matches family nvidia-open-model (pending its one-time family review); text from card license_link at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/ (sha256 a5b5428feccb)",
+      "declared nvidia-open-model-license matches family nvidia-open-model-license (pending its one-time family review); text from card license_link at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/ (sha256 a5b5428feccb)",
       "base model kyutai/moshiko-pytorch-bf16@2bfc9ae6e890 declares cc-by-4.0: family cc-by-4.0's conditions also apply",
       "the Hub repo is gated (auto); its terms are the licence above"
     ],
     "evidence": {
-      "collected_at": "2026-12-18T01:49:35.356575Z",
+      "collected_at": "2026-12-18T02:21:00.447766Z",
       "repo": "nvidia/personaplex-7b-v1",
       "revision": "fdaf4090a61cb315c138a1faee287ffd6c716309",
       "declared_tag": "other",
@@ -79,7 +79,7 @@
     "card_sha256": "",
     "likes": 3079,
     "downloads_30d": 313323,
-    "observed_at": "2026-12-18T01:49:35.35656Z"
+    "observed_at": "2026-12-18T02:21:00.44769Z"
   },
   "release": {
     "source": "huggingface",
@@ -94,9 +94,9 @@
     "parameters": 8371408896,
     "likes": 3079,
     "downloads_30d": 313323,
-    "popularity_at": "2026-12-18T01:49:35.35656Z",
+    "popularity_at": "2026-12-18T02:21:00.44769Z",
     "intake_by": "hf-watcher",
     "notes": "hf intake: pipeline audio-to-audio; card licence tag other with license_name \"nvidia-open-model-license\"; card: gated: the Hub does not serve the card without accepting the repo's terms"
   },
-  "release_id": "rel_240f4235ba9035168a28"
+  "release_id": "rel_4ad9411d62ffa0a09eef"
 }

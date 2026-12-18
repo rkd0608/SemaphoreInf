@@ -21,7 +21,7 @@
       "declared apache-2.0 (card tag \"apache-2.0\"); the card text link (github.com/OpenBMB/MiniCPM-V) text at https://github.com/OpenBMB/MiniCPM-V/blob/c338612890a93889f08be0155c62706c6e4d00ef/LICENSE is apache-2.0 (sha256 186c8635e1f8)"
     ],
     "evidence": {
-      "collected_at": "2026-12-18T01:49:29.386823Z",
+      "collected_at": "2026-12-18T02:20:54.461967Z",
       "repo": "openbmb/MiniCPM-o-4_5",
       "revision": "fb09628e98b1f55d8d5b863e0eccfcdd11bff499",
       "declared_tag": "apache-2.0",
@@ -57,7 +57,7 @@
     "card_sha256": "bfe6cc2c9935873b310c71b8724a950d116ed3a7dcb6973f3d0d41e4a56e221c",
     "likes": 1217,
     "downloads_30d": 144125,
-    "observed_at": "2026-12-18T01:49:29.386763Z"
+    "observed_at": "2026-12-18T02:20:54.461816Z"
   },
   "release": {
     "source": "huggingface",
@@ -72,9 +72,9 @@
     "parameters": 9371787666,
     "likes": 1217,
     "downloads_30d": 144125,
-    "popularity_at": "2026-12-18T01:49:29.386763Z",
+    "popularity_at": "2026-12-18T02:20:54.461816Z",
     "intake_by": "hf-watcher",
     "notes": "hf intake: pipeline any-to-any"
   },
-  "release_id": "rel_4ad75658f9cfc8e0ca7f"
+  "release_id": "rel_15fc97c89e0ee0b0d1a1"
 }

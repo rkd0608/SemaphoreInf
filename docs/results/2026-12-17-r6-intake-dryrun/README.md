@@ -1,7 +1,8 @@
 # Plan 39 R6 intake dry run (2026-12-17)
 
 The done-gate for R6, run on **live public Hugging Face and GitHub metadata**. The target was a
-local scratch Postgres 17 (migrations through 0117) behind a loopback `sema-app api`. No weights
+local scratch Postgres 17 (migrations through 0116, including R4's 0115 licence records) behind a
+loopback `sema-app api`. Proposals are R4's proposed licence records. No weights
 were downloaded, nothing was deployed, and there was no paid run. The runbook is in
 [`docs/operations/catalog-intake.md`](../../operations/catalog-intake.md).
 
@@ -27,7 +28,8 @@ sema-app catalog-intake run --filter author:higurashi-ai --filter pipeline:audio
 | nvidia/personaplex-7b-v1 | `fdaf4090a61c` | speech_to_speech | 17.1 GB | 8.4B | 3079 | 313323 | nvidia-open-model-license | no | auto | kyutai/moshiko-pytorch-bf16 (cc-by-4.0) |
 
 None of the four has a LICENSE file on the Hub. R4's intake classifier therefore records all four
-as `needs_review`. The proposal below is what an operator confirms.
+as `needs_review` (its backfilled record says "no official licence text is recorded"). The
+proposal below is a proposed R4 licence record (ids 2, 4, 6, 8) that an operator confirms.
 
 ## Proposed licence classes
 
@@ -38,7 +40,10 @@ as `needs_review`. The proposal below is what an operator confirms.
 | Haru-4B | **needs_review** | — | Card tag apache-2.0, and higurashi-ai/Haru LICENSE at `91b24507` is Apache-2.0. The card says "released for research" twice, which counts as narrowing wording and so as a conflict. |
 | PersonaPlex-7B | **commercial_conditions** | nvidia-open-model, cc-by-4.0 | The declared NVIDIA Open Model License matches the family. Its text comes from the card's `license_link` (nvidia.com) and carries the family marker. The base model kyutai/moshiko is cc-by-4.0, which adds that family's conditions. The repo is gated, so the card itself could not be read; this is recorded as a problem. |
 
-This matches the positions expected in Plan 39. Each draft's `REVIEW.md` holds the full reasons and
+This matches the positions expected in Plan 39. R4's own classifier, run on the same proposed
+evidence, recorded no conflict for Qwen3-Omni or MiniCPM-o, the research wording for Haru-4B, and
+for PersonaPlex two conflicts for the operator: the CC-BY-4.0 base licence "needs review" and the
+gated repo. Each draft's `REVIEW.md` holds the full reasons and
 evidence; `run1.json` holds the proposal payloads.
 
 ## Draft wrappers (`drafts/`)
@@ -57,13 +62,11 @@ covered by the unit tests), `artifact-source.json`, `Dockerfile`, `conformance.s
 ## Idempotency and filters
 
 - **Second run of the same four repos:** every action was `updated`, with the same release ids and
-  the same proposal ids. The database held 4 releases, 4 proposals, 4 intake rows and 4 popularity
-  readings; a repeat reading within the hour updates the release row but adds no history row.
+  the same proposed record ids (the evidence hash is tagged in each record's note, since R4's
+  records do not dedupe). Popularity keeps one reading an hour per release.
 - **Live filter pass** (`author:higurashi-ai`, `pipeline:audio-to-audio`, 72 h, at least 20 likes):
   it listed 60 repos, created 5 releases and skipped 55 for falling below the likes bar. It took
-  75 s at the Hub's rate limit. `author:higurashi-ai` had nothing new in 72 h, so it recorded no
-  cursor.
-- **Lab licence pages are hashed by their text, not their bytes.** An earlier pass hashed the
-  NVIDIA page's bytes; one later fetch of the same 308,756-byte page hashed differently, which
-  proposed PersonaPlex again. The files here come from the final code, run against a fresh
-  database.
+  about 75 s at the Hub's rate limit. The database then held 9 releases, 9 proposed records and 9
+  popularity readings.
+- **Lab licence pages are hashed by their text, not their bytes:** one fetch of the NVIDIA page
+  hashed differently at the same length, which proposed PersonaPlex again.

@@ -25,7 +25,7 @@
       "model card says \"released for research\": \"5 Hz | ## Limitations Haru-4B is a pretrained base model, released for research. It holds a natural conversation, but i\""
     ],
     "evidence": {
-      "collected_at": "2026-12-18T01:49:32.328292Z",
+      "collected_at": "2026-12-18T02:20:57.464521Z",
       "repo": "higurashi-ai/Haru-4B",
       "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
       "declared_tag": "apache-2.0",
@@ -73,7 +73,7 @@
     "card_sha256": "c39e053e4b08954c1f809a2e77430c6e3878e35eb46a1e514c845de953bd8f93",
     "likes": 1476,
     "downloads_30d": 19234,
-    "observed_at": "2026-12-18T01:49:32.328279Z"
+    "observed_at": "2026-12-18T02:20:57.464483Z"
   },
   "release": {
     "source": "huggingface",
@@ -88,9 +88,9 @@
     "parameters": 5270000897,
     "likes": 1476,
     "downloads_30d": 19234,
-    "popularity_at": "2026-12-18T01:49:32.328279Z",
+    "popularity_at": "2026-12-18T02:20:57.464483Z",
     "intake_by": "hf-watcher",
     "notes": "hf intake: pipeline audio-to-audio"
   },
-  "release_id": "rel_863ad587baa3a8f21364"
+  "release_id": "rel_1f996de3692f485b0368"
 }

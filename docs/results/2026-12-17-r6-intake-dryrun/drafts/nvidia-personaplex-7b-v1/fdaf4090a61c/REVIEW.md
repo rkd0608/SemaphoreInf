@@ -5,7 +5,7 @@ deployed. Work through every box; the release stays `new` until packaging starts
 
 | | |
 |---|---|
-| Release | `rel_240f4235ba9035168a28` (nvidia/personaplex-7b-v1 at `fdaf4090a61cb315c138a1faee287ffd6c716309`) |
+| Release | `rel_4ad9411d62ffa0a09eef` (nvidia/personaplex-7b-v1 at `fdaf4090a61cb315c138a1faee287ffd6c716309`) |
 | Catalog model | `nvidia/personaplex-7b-v1`, app `catalog-nvidia-personaplex-7b-v1-20261218` |
 | Pipeline / library | audio-to-audio / moshi |
 | Popularity at intake | 3079 likes, 313323 downloads in 30 days |
@@ -13,7 +13,7 @@ deployed. Work through every box; the release stays `new` until packaging starts
 
 ## 1. Licence (ADR-152 §5)
 
-- Proposed class: **`commercial_conditions`**, family `nvidia-open-model` (families nvidia-open-model, cc-by-4.0).
+- Proposed class: **`commercial_conditions`**, family `nvidia-open-model-license` (families nvidia-open-model-license, cc-by-4.0).
   The release record holds `needs_review` until an operator decides.
 - Declared: `nvidia-open-model-license` (card tag `other`, license_name `nvidia-open-model-license`).
   Hub LICENSE file: none (not a blocker when another official source carries the text).
@@ -22,7 +22,7 @@ deployed. Work through every box; the release stays `new` until packaging starts
 
 Reasons:
 
-- declared nvidia-open-model-license matches family nvidia-open-model (pending its one-time family review); text from card license_link at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/ (sha256 a5b5428feccb)
+- declared nvidia-open-model-license matches family nvidia-open-model-license (pending its one-time family review); text from card license_link at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/ (sha256 a5b5428feccb)
 - base model kyutai/moshiko-pytorch-bf16@2bfc9ae6e890 declares cc-by-4.0: family cc-by-4.0's conditions also apply
 - the Hub repo is gated (auto); its terms are the licence above
 
@@ -33,8 +33,11 @@ Evidence gaps:
 - [ ] Read the licence text at the pinned source; it matches the declared licence.
 - [ ] Conflicts resolved (or the class stays `needs_review` / is set stricter).
 - [ ] The family template is approved (one-time review); its attribution, use restrictions and caps apply.
-- [ ] Decide: `sema-app catalog-intake decide --proposal <id> --confirm [--class CLASS] --reviewer NAME --reason TEXT`
-      (proposals: `sema-app catalog-intake proposals --release rel_240f4235ba9035168a28`).
+- [ ] Decide the proposed licence record (R4, 0115): `sema-app catalog-intake decide --proposal RECORD_ID (--confirm | --reject) --reviewer NAME --reason TEXT`
+      (records: `sema-app catalog-intake proposals --release rel_4ad9411d62ffa0a09eef`). A different class is a
+      licence record of its own (`POST /v1/operator/catalog/releases/rel_4ad9411d62ffa0a09eef/licence-records`);
+      `commercial_conditions` needs its family approved first, and loosening a class needs the
+      user-held licence approval token.
 
 ## 2. GPU fit
 

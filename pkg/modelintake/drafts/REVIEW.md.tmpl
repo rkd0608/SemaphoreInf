@@ -47,8 +47,11 @@ Evidence gaps:
 {{- if eq .Proposal.Class "commercial_conditions"}}
 - [ ] The family template is approved (one-time review); its attribution, use restrictions and caps apply.
 {{- end}}
-- [ ] Decide: `sema-app catalog-intake decide --proposal <id> --confirm [--class CLASS] --reviewer NAME --reason TEXT`
-      (proposals: `sema-app catalog-intake proposals --release {{.ReleaseID}}`).
+- [ ] Decide the proposed licence record (R4, 0115): `sema-app catalog-intake decide --proposal RECORD_ID (--confirm | --reject) --reviewer NAME --reason TEXT`
+      (records: `sema-app catalog-intake proposals --release {{.ReleaseID}}`). A different class is a
+      licence record of its own (`POST /v1/operator/catalog/releases/{{.ReleaseID}}/licence-records`);
+      `commercial_conditions` needs its family approved first, and loosening a class needs the
+      user-held licence approval token.
 
 ## 2. GPU fit
 

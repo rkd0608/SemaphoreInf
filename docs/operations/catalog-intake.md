@@ -11,8 +11,8 @@ money.** The watcher is off by default: it runs only when an operator starts it.
 |---|---|---|
 | Watcher | `sema-app catalog-intake run` (`pkg/modelintake`) | Reads public Hub metadata (model info, file tree, card) for repos matching filters; writes or updates the release record; records a popularity reading; proposes a licence class; optionally drafts a wrapper |
 | Licence evidence | `pkg/modelintake/licence.go` | Card tag (and `license_name` when the tag is `other`); licence text from the Hub LICENSE file, else the official GitHub repo at a pinned commit (found from the card), else the lab licence page (`license_link`); base-model licences; narrowing wording ("released for research", "non-commercial", …) |
-| Store | migrations 0116 (intake readings, popularity, cursors) and 0117 (licence proposals), `pkg/directory/appdir/catalog_intake.go`, `catalog_licence_proposal.go` | Idempotent upserts; every write audited in `catalog_audit` |
-| Operator API | `/v1/operator/catalog/...` (admin token) | `GET releases?source&repo&revision&weights_digest`, `PUT releases/{id}/intake`, `GET/PUT intake/cursors/{watcher}/{filter}`, `POST/GET releases/{id}/licence-proposals`, `POST licence-proposals/{id}/decision` |
+| Store | migration 0116 (intake readings, popularity, cursors), `pkg/directory/appdir/catalog_intake.go`; licence records and families are R4's (0115, `catalog_licence.go`) | Idempotent upserts; every write audited in `catalog_audit` |
+| Operator API | `/v1/operator/catalog/...` (admin token) | Intake: `GET releases?source&repo&revision&weights_digest`, `PUT releases/{id}/intake`, `GET/PUT intake/cursors/{watcher}/{filter}`. R4's, used by intake: `POST releases/{id}/licence-proposals`, `GET releases/{id}/licence-records`, `GET licence-families`; by the operator: `GET licence-proposals`, `POST licence-proposals/{record}/confirm\|reject` |
 | Draft templates | `pkg/modelintake/drafts/` (embedded) | `engines.json` engine profiles; `Dockerfile.tmpl`, `conformance.sh.tmpl`, `REVIEW.md.tmpl` |
 
 ## 2. Running the watcher
@@ -65,23 +65,28 @@ sema-app catalog-intake run --default-filters --filter author:nvidia --min-likes
 
 ## 3. Licence decision
 
-The watcher only **proposes**. The release record keeps the class R4's intake classifier gives it
-(today `needs_review` unless the Hub LICENSE file matches the declared permissive id) until an
-operator decides:
+The watcher only **proposes**: it writes a proposed licence record through R4's
+`POST /releases/{id}/licence-proposals` (0115), once per evidence hash (tagged in the record's
+note), with the class, the family and the evidence checklist (declared tag, text source pinned
+with its SHA-256, base model and its licence, narrowing wording). Reasons, conflicts, further
+families and read problems go in the note. Families come from R4's `GET /licence-families`;
+`DefaultFamilies()` only adds the marker text and official URLs. The watcher never confirms,
+never approves a family and never holds the licence approval token.
+
+An operator decides:
 
 ```bash
-sema-app catalog-intake proposals --release rel_...
-sema-app catalog-intake decide --proposal lp_... --confirm [--class CLASS] --reviewer NAME --reason "..."
-sema-app catalog-intake decide --proposal lp_... --reject --reviewer NAME --reason "..."
+sema-app catalog-intake proposals                      # every open proposal
+sema-app catalog-intake proposals --release rel_...    # one release's licence records
+sema-app catalog-intake decide --proposal RECORD_ID --confirm --reviewer NAME --reason "..."
+sema-app catalog-intake decide --proposal RECORD_ID --reject --reviewer NAME --reason "..."
 ```
 
-Rules (ADR-152 §5): any conflict proposes `needs_review`; confirming `needs_review` is refused
-(decide a class or reject). A confirmed `commercial` or `non_commercial` is applied to the release
-through R4's recorded licence review. `commercial_conditions` and `needs_agreement` are recorded
-as confirmed but **not applied** (`applied = false`) until R4's licence-record migration widens
-`catalog_releases.licence_class`; re-deciding then applies them. Families (NVIDIA Open Model
-Licence, CC-BY-4.0, OpenMDW, LFM Open, Llama Community) are matched client-side from
-`DefaultFamilies()` until R4's family templates land; none is marked approved.
+R4's rules apply (ADR-152 §5 as amended): evidence-based `commercial` confirms with the operator
+token alone; `commercial_conditions` needs its family approved first; a decision that loosens a
+class needs the user-held `SEMA_LICENCE_APPROVAL_TOKEN`, which `decide` sends from the
+operator's environment only when set. To decide a different class than proposed, record it with
+`POST /releases/{id}/licence-records`.
 
 ## 4. Wrapper-drafting workflow (agent or operator)
 
@@ -114,8 +119,8 @@ writes the first draft when `--draft-dir` is set; an agent then finishes it.
 
 - Gated repos (e.g. PersonaPlex) answer 401 for the card and mask LFS hashes in anonymous trees:
   no narrowing-wording check and no weights pins from metadata. The proposal records the gap.
-- R4's intake classifier needs a matching Hub LICENSE file, so releases whose licence text lives
-  on GitHub or a lab page enter `needs_review` and move only on an operator decision.
+- A release enters `needs_review` until a licence record is decided: intake's proposal carries the
+  GitHub or lab-page text, and the operator's confirmation moves the class.
 - The likes bar can skip a repo that becomes popular later than the cursor; run with `--repo`, or
   lower `--first-run`/`--min-likes`, to catch it.
 
