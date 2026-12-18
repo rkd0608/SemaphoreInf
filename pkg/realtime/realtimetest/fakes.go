@@ -94,7 +94,7 @@ func (r *Resolver) Resolve(_ context.Context, ref realtime.ModelRef, caller real
 		return realtime.Resolution{}, realtime.ErrModelRetired.With("revision retired; use "+revision.Replacement, "model")
 	}
 	if caller.Purpose != realtime.PurposePlayground {
-		if revision.Licence != realtime.LicenceCommercial {
+		if !revision.Licence.APIOpen() {
 			return realtime.Resolution{}, realtime.ErrNotLicensedForAPI
 		}
 		if revision.PlaygroundOnly {
