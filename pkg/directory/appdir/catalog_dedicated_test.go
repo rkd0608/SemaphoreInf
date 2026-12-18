@@ -257,3 +257,44 @@ func (f *copyFixture) deployCatalogAppSpecIn(t *testing.T, org, owner, app strin
 	defer func() { f.org, f.owner = saved, savedOwner }()
 	f.deployCatalogAppSpec(t, app, `{"session":{"realtime_adapter":"2026-12-17","idle_timeout_s":120,"max_duration_s":3600}}`)
 }
+
+// The listing and model page carry dedicated economics where the licence allows a copy, and
+// samples carry their latency and transcript.
+func TestPgCatalogPublicDedicatedAndSamples(t *testing.T) {
+	f := newCopyFixture(t)
+	ctx := t.Context()
+	const day = "2026-12-17"
+	f.servingModel(t, "qwen/qwen3-omni", day, "apache-2.0", "catalog-qwen-omni-20261217", false)
+	f.servingModel(t, "lab/research", day, "cc-by-nc-4.0", "catalog-lab-research-20261217", true)
+	var hourly int64
+	if err := f.pool.QueryRow(ctx, `SELECT micros_per_gpu_hour FROM app_gpu_prices WHERE gpu_type='H100' ORDER BY effective_from DESC LIMIT 1`).Scan(&hourly); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.CatalogPublicModel(ctx, mustRef(t, "qwen/qwen3-omni"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Dedicated == nil || d.Dedicated.GPUSet != "1x H100" || d.Dedicated.ReplicaPriceMicrosPerHour != hourly ||
+		d.Dedicated.SessionsPerReplicaAtTarget != 10 {
+		t.Fatalf("dedicated: %+v", d.Dedicated)
+	}
+	if nc, err := f.CatalogPublicModel(ctx, mustRef(t, "lab/research")); err != nil || nc.Dedicated != nil {
+		t.Fatalf("non-commercial dedicated: %+v %v", nc.Dedicated, err)
+	}
+	good := []modelapi.Sample{{URL: "https://cdn.example/s.webm", Label: "Booking", MedianFirstAudioMS: 410, TranscriptURL: "https://cdn.example/s.json"}}
+	if err := f.SetCatalogRevisionSamples(ctx, CatalogOperator, "qwen/qwen3-omni", day, good); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := f.CatalogPublicModel(ctx, mustRef(t, "qwen/qwen3-omni")); err != nil || len(d.Samples) != 1 ||
+		d.Samples[0].MedianFirstAudioMS != 410 || d.Samples[0].TranscriptURL == "" {
+		t.Fatalf("samples: %+v %v", d.Samples, err)
+	}
+	for _, bad := range []modelapi.Sample{
+		{URL: "https://cdn.example/s.webm", Label: "x", TranscriptURL: "http://cdn.example/s.json"},
+		{URL: "https://cdn.example/s.webm", Label: "x", MedianFirstAudioMS: -1},
+	} {
+		if err := f.SetCatalogRevisionSamples(ctx, CatalogOperator, "qwen/qwen3-omni", day, []modelapi.Sample{bad}); !errors.Is(err, ErrCatalogInvalid) {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+}

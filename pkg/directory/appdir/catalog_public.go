@@ -81,6 +81,9 @@ func (s *Store) publicEntry(ctx context.Context, m publicModelRow, rev string, n
 	var engine, version, tier, class, release string
 	var caps, controls, samples json.RawMessage
 	var warm, open, modelOpen bool
+	var gpuType string
+	var gpus, sessions *int
+	var gpuHour *int64
 	// warm: a replica of the revision's app is running now (app_allocations, migration 0006).
 	err := s.pool.QueryRow(ctx, `
 SELECT r.engine_name, r.engine_version, r.serving_tier, r.licence_class, r.capabilities, r.control_schema, r.samples,
@@ -88,9 +91,13 @@ SELECT r.engine_name, r.engine_version, r.serving_tier, r.licence_class, r.capab
                AND a.org_id = (SELECT owner_org FROM catalog_settings)),
        r.release_id, catalog_licence_api_open(r.release_id, r.licence_class),
        NOT EXISTS (SELECT 1 FROM catalog_revisions v WHERE v.model_id=r.model_id AND v.state IN ('serving','deprecated')
-                   AND NOT catalog_licence_api_open(v.release_id, v.licence_class))
-FROM catalog_revisions r WHERE r.model_id=$1 AND r.revision_id=$2::date AND r.state <> 'candidate'`, m.id, rev).Scan(
-		&engine, &version, &tier, &class, &caps, &controls, &samples, &warm, &release, &open, &modelOpen)
+                   AND NOT catalog_licence_api_open(v.release_id, v.licence_class)),
+       r.gpu_type, r.gpus_per_replica, r.sessions_per_replica,
+       (SELECT p.micros_per_gpu_hour FROM app_gpu_prices p WHERE p.gpu_type=r.gpu_type AND p.effective_from <= $3
+        ORDER BY p.effective_from DESC LIMIT 1)
+FROM catalog_revisions r WHERE r.model_id=$1 AND r.revision_id=$2::date AND r.state <> 'candidate'`, m.id, rev, now).Scan(
+		&engine, &version, &tier, &class, &caps, &controls, &samples, &warm, &release, &open, &modelOpen,
+		&gpuType, &gpus, &sessions, &gpuHour)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -98,6 +105,7 @@ FROM catalog_revisions r WHERE r.model_id=$1 AND r.revision_id=$2::date AND r.st
 		return e, fmt.Errorf("catalog entry %s: %w", m.id, err)
 	}
 	e.Revision, e.ServingTier, e.Capabilities, e.Engine = rev, tier, caps, engine+" "+version
+	e.Dedicated = dedicatedEconomics(class, open, gpuType, gpus, sessions, gpuHour)
 	if m.alias == nil || rev != *m.alias {
 		e.LicenseClass = class
 	} else {
@@ -234,4 +242,17 @@ WHERE r.model_id=$1 AND r.revision_id=$2::date`, d.ID, d.Revision).Scan(
 	licence.PlaygroundAllowed = playgroundAllowed
 	d.Conformance, d.Benchmark, d.Licence = &conf, &bench, &licence
 	return nil
+}
+
+// dedicatedEconomics is a revision's dedicated-copy price per replica, when its own licence
+// allows a copy (ADR-152 §5: commercial, commercial_conditions, or needs_agreement with the
+// agreement recorded) and its GPU set has a reviewed price.
+func dedicatedEconomics(class string, open bool, gpuType string, gpus, sessions *int, gpuHour *int64) *modelapi.DedicatedEconomics {
+	if !open || catalogCopyLicenceGate(class, open) != nil || gpuType == "" || gpus == nil || sessions == nil || gpuHour == nil {
+		return nil
+	}
+	return &modelapi.DedicatedEconomics{
+		GPUSet: fmt.Sprintf("%dx %s", *gpus, gpuType), GPUType: gpuType, GPUsPerReplica: *gpus,
+		ReplicaPriceMicrosPerHour: int64(*gpus) * *gpuHour, SessionsPerReplicaAtTarget: *sessions,
+	}
 }

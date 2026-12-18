@@ -60,4 +60,3 @@ func TestPgConsoleFunnel(t *testing.T) {
 		t.Fatalf("service key: %v", err)
 	}
 }
-

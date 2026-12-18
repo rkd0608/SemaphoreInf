@@ -40,6 +40,19 @@ type RealtimeEntry struct {
 	ReplicaState      string             `json:"replica_state,omitempty"` // warm or cold
 	ControlSchema     json.RawMessage    `json:"control_schema,omitempty"`
 	Samples           []Sample           `json:"samples"`
+	// Dedicated is what a dedicated copy of this revision costs per replica (Plan 39 R5b); nil
+	// when the licence does not allow one or the revision has no reviewed GPU price.
+	Dedicated *DedicatedEconomics `json:"dedicated,omitempty"`
+}
+
+// DedicatedEconomics is one replica of a dedicated copy: its GPU set, the reviewed GPU price
+// for it and the sessions it holds within the qualification run's latency target.
+type DedicatedEconomics struct {
+	GPUSet                     string `json:"gpu_set"` // e.g. "1x H100"
+	GPUType                    string `json:"gpu_type"`
+	GPUsPerReplica             int    `json:"gpus_per_replica"`
+	ReplicaPriceMicrosPerHour  int64  `json:"replica_price_micros_per_hour"`
+	SessionsPerReplicaAtTarget int    `json:"sessions_per_replica_at_slo"`
 }
 
 // Sample is one recorded sample conversation from a qualification run.
@@ -47,6 +60,10 @@ type Sample struct {
 	URL       string  `json:"url"`
 	Label     string  `json:"label"`
 	DurationS float64 `json:"duration_s,omitempty"`
+	// MedianFirstAudioMS is the sample conversation's median first-audio latency.
+	MedianFirstAudioMS float64 `json:"median_first_audio_ms,omitempty"`
+	// TranscriptURL is the conversation's transcript (https).
+	TranscriptURL string `json:"transcript_url,omitempty"`
 }
 
 // RevisionSummary is one dated revision on a model page.

@@ -596,6 +596,14 @@ func samplesJSON(samples []modelapi.Sample) ([]byte, error) {
 		if label := strings.TrimSpace(sm.Label); label == "" || len(label) > 100 || sm.DurationS < 0 {
 			return nil, catalogInvalid("sample %q needs a label of at most 100 characters", sm.URL)
 		}
+		if sm.MedianFirstAudioMS < 0 || sm.MedianFirstAudioMS > 60_000 {
+			return nil, catalogInvalid("sample %q median_first_audio_ms must be 0 to 60000", sm.URL)
+		}
+		if sm.TranscriptURL != "" {
+			if t, err := url.Parse(sm.TranscriptURL); err != nil || t.Scheme != "https" || t.Host == "" || len(sm.TranscriptURL) > 500 {
+				return nil, catalogInvalid("sample transcript_url %q must be an https URL", sm.TranscriptURL)
+			}
+		}
 	}
 	b, err := json.Marshal(samples)
 	if err != nil {
