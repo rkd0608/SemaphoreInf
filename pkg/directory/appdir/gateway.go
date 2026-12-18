@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/realtime"
@@ -49,7 +51,22 @@ type GatewayConfig struct {
 	AdmissionQueue       int
 	// CapacityWakeups enables the qualified Plan 25 D4 per-app queue and LISTEN path.
 	CapacityWakeups bool
-	Logger          *slog.Logger
+	// RefusalDemand records capacity refusals per app for the scaler (DemandPolicy.RefusalDemand),
+	// flushed every RefusalFlush (zero: 2 s) with the shared RefusalHalfLife (zero: 1 min).
+	RefusalDemand   bool
+	RefusalFlush    time.Duration
+	RefusalHalfLife time.Duration
+	// ShortWait, when set, bounds how long a session waits for capacity that is coming: if the
+	// app's next replica is not expected ready within it (from its start time and the app's
+	// typical start), the session is refused at once with capacity_starting and a Retry-After of
+	// that estimate, instead of holding its connection. Zero keeps today's wait (ADR-090).
+	ShortWait time.Duration
+	// FailoverRide, when set, lets an admission ride through a database failover: a new arrival
+	// is held while the breaker is open, and a connection failure is retried, for up to this long
+	// within the client's own deadline, instead of being refused at once. Zero keeps today's
+	// immediate refusal.
+	FailoverRide time.Duration
+	Logger       *slog.Logger
 }
 
 type gatewaySession struct {
@@ -84,6 +101,8 @@ type Gateway struct {
 	capacityMu        sync.Mutex
 	capacityQueues    map[string]*capacityQueue
 	capacityListening atomic.Bool
+	refusals          *refusalRecorder
+	counters          admissionCounters
 }
 
 type cachedKey struct {
@@ -139,8 +158,12 @@ func NewGateway(ctx context.Context, cfg GatewayConfig) (*Gateway, error) {
 		return nil, fmt.Errorf("appdir gateway: join: %w", err)
 	}
 	concurrency, queue := admissionLimits(cfg)
-	return &Gateway{cfg: cfg, member: member, sessions: map[string]*gatewaySession{}, keys: map[string]cachedKey{}, serving: newServingCache(),
-		admissions: newAdmissionLimiter(concurrency, queue), breaker: newAdmissionBreaker()}, nil
+	g := &Gateway{cfg: cfg, member: member, sessions: map[string]*gatewaySession{}, keys: map[string]cachedKey{}, serving: newServingCache(),
+		admissions: newAdmissionLimiter(concurrency, queue), breaker: newAdmissionBreaker()}
+	if cfg.RefusalDemand {
+		g.refusals = newRefusalRecorder()
+	}
+	return g, nil
 }
 
 // Serving reports whether this gateway still holds its directory lease (ADR-094 readiness).
@@ -223,8 +246,23 @@ func (g *Gateway) acquire(ctx context.Context, tenant, app string, claim *grantC
 	return lease, err
 }
 
-// acquireMember also returns the gateway incarnation that admitted the session.
+// acquireMember also returns the gateway incarnation that admitted the session. It counts the
+// outcome, and records a capacity refusal as demand when RefusalDemand is on.
 func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *grantClaim) (appcontrol.Lease, Member, error) {
+	lease, member, err := g.admitMember(ctx, tenant, app, claim)
+	switch {
+	case err == nil:
+		g.counters.admitted.Add(1)
+	case capacityRefusal(err):
+		g.counters.capacityRefused.Add(1)
+		g.refusals.note(tenant, app)
+	default:
+		g.counters.otherRefused.Add(1)
+	}
+	return lease, member, err
+}
+
+func (g *Gateway) admitMember(ctx context.Context, tenant, app string, claim *grantClaim) (appcontrol.Lease, Member, error) {
 	rec, spec, err := g.cachedServingApp(ctx, tenant, app)
 	if err == nil {
 		err = checkTransport(spec, claim)
@@ -285,16 +323,20 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			}
 			if allowed, retryAt := g.breaker.allow(); !allowed {
 				// The database is failing (plan 25 D3, P7): refuse a new arrival at once, and
-				// hold a session already in line until the breaker lets a probe through.
+				// hold a session already in line until the breaker lets a probe through. With
+				// FailoverRide a new arrival is held too, up to that bound (hardening F20).
 				done()
-				if first {
+				if first && !wait.ridingFailover() {
 					return appcontrol.Lease{}, Member{}, appcontrol.ErrOverloaded
 				}
 				if refusal := wait.expired(); refusal != nil {
 					return appcontrol.Lease{}, Member{}, refusal
 				}
+				if wait.failoverSpent() {
+					return appcontrol.Lease{}, Member{}, appcontrol.ErrOverloaded
+				}
 				hold := time.Until(retryAt)
-				if limit := time.Until(wait.slotLimit()); limit < hold {
+				if limit := time.Until(wait.rideLimit()); limit < hold {
 					hold = limit
 				}
 				select {
@@ -398,6 +440,18 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			}
 			admitted = true
 			return lease, member, nil
+		}
+		if databaseFailure(err) && pgconn.SafeToRetry(err) && wait.ridingFailover() && !wait.failoverSpent() && wait.expired() == nil {
+			// A connection lost to a failover before the admission was sent: retry within the
+			// ride bound (hardening F20). An error after sending (a lost COMMIT) may have admitted,
+			// so it is not retried: a retry would leave the first session held with no client.
+			g.counters.failoverRetries.Add(1)
+			select {
+			case <-ctx.Done():
+				return appcontrol.Lease{}, Member{}, ctx.Err()
+			case <-time.After(failoverRetryDelay):
+			}
+			continue
 		}
 		if !errors.Is(err, ErrNoCapacity) && !errors.Is(err, ErrFenced) {
 			return appcontrol.Lease{}, Member{}, fmt.Errorf("app authority unavailable: %w", err)
@@ -584,6 +638,15 @@ func (g *Gateway) Run(ctx context.Context) error {
 		// Probes can take seconds; they run on their own loop and never delay lease renewal.
 		go g.probeLoop(ctx)
 	}
+	if g.refusals != nil {
+		every := g.cfg.RefusalFlush
+		if every <= 0 {
+			every = defaultRefusalFlush
+		}
+		go g.refusals.run(ctx, g.cfg.Store, every, g.cfg.RefusalHalfLife, func(err error) {
+			g.cfg.Logger.Warn("refusal demand flush failed; kept for the next flush", "error", err)
+		})
+	}
 	ticker := time.NewTicker(g.cfg.Tick)
 	defer ticker.Stop()
 	lastOK := time.Now()
@@ -602,17 +665,17 @@ func (g *Gateway) Run(ctx context.Context) error {
 		call, cancel := context.WithTimeout(ctx, g.cfg.TTL/3)
 		err := g.cfg.Store.Renew(call, member)
 		cancel()
-		switch {
-		case err == nil:
-			lastOK = time.Now()
-		case errors.Is(err, ErrFenced) || time.Since(lastOK) >= g.cfg.TTL:
-			g.cfg.Logger.Error("gateway lease lost; closing its sessions", "epoch", member.Epoch, "error", err)
-			g.fence()
-			continue
-		default:
-			g.cfg.Logger.Warn("gateway lease renewal failed; retrying within lease", "error", err)
+		if err != nil {
+			fence, reason := renewalVerdict(err, time.Since(lastOK), g.cfg.TTL, g.cfg.Store.memberGrace)
+			if fence {
+				g.cfg.Logger.Error("gateway lease lost; closing its sessions", "epoch", member.Epoch, "reason", reason, "error", err)
+				g.fence(reason)
+			} else {
+				g.cfg.Logger.Warn("gateway lease renewal failed; sessions continue, admissions wait", "error", err, "since_renewal", time.Since(lastOK).Round(time.Second))
+			}
 			continue
 		}
+		lastOK = time.Now()
 		if _, err := g.cfg.Store.Sweep(ctx); err != nil && ctx.Err() == nil {
 			g.cfg.Logger.Warn("sweep failed", "error", err)
 		}
@@ -670,13 +733,35 @@ func busyRetryDelay() time.Duration {
 	return 5*time.Millisecond + time.Duration(mathrand.Int64N(int64(15*time.Millisecond)))
 }
 
-func (g *Gateway) fence() {
+// EndDatabaseUnreachable ends a gateway's sessions when the database stayed unreachable past
+// the outage grace.
+const EndDatabaseUnreachable = "database_unreachable"
+
+// renewalVerdict decides what a failed renewal means. A fence (the epoch superseded or the
+// lease swept) closes sessions at once. An unreachable database is ridden out for the outage
+// grace (at least the lease), then sessions close as database_unreachable; with no grace the
+// lease alone bounds it, as before.
+func renewalVerdict(err error, sinceOK, ttl, grace time.Duration) (bool, string) {
+	switch {
+	case err == nil:
+		return false, ""
+	case errors.Is(err, ErrFenced):
+		return true, "authority_lost"
+	case grace <= 0 && sinceOK >= ttl:
+		return true, "authority_lost"
+	case grace > 0 && sinceOK >= max(grace, ttl):
+		return true, EndDatabaseUnreachable
+	}
+	return false, ""
+}
+
+func (g *Gateway) fence(reason string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.fenced = true
 	for _, s := range g.sessions {
 		if s.cancel != nil {
-			s.cancel(appcontrol.SessionEnded{Reason: "authority_lost"})
+			s.cancel(appcontrol.SessionEnded{Reason: reason})
 		}
 	}
 }

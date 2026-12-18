@@ -36,7 +36,6 @@ import (
 	"github.com/semaphoreinf/platform/pkg/provider/dockerprov"
 	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
 	"github.com/semaphoreinf/platform/pkg/provisioning"
-	"github.com/semaphoreinf/platform/pkg/turnrelay"
 	"github.com/semaphoreinf/platform/pkg/webconsole"
 )
 
@@ -44,7 +43,7 @@ import (
 // SEMA_APP_DSN, SEMA_APP_ADMIN_TOKEN, SEMA_APP_SECRET_KEY.
 var durableCommands = map[string]bool{"migrate": true, "api": true, "agent": true, "durable-gateway": true, "controller": true}
 
-const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql,infra/migrations/0052_session_timing.sql,infra/migrations/0053_placement_blocks.sql,infra/migrations/0054_fair_waiters.sql,infra/migrations/0055_cli_session_lifetime.sql,infra/migrations/0056_session_reroute.sql,infra/migrations/0057_hosted_session_revocation.sql,infra/migrations/0058_cli_device_sign_in.sql,infra/migrations/0059_event_outbox.sql,infra/migrations/0060_console_reads.sql,infra/migrations/0061_event_stream.sql,infra/migrations/0062_app_log_batches.sql,infra/migrations/0063_worker_route_reach.sql,infra/migrations/0064_session_measures.sql,infra/migrations/0065_cost_attribution.sql,infra/migrations/0066_worker_replacements.sql,infra/migrations/0067_placement_artifacts.sql,infra/migrations/0068_allocation_catalog_placement.sql,infra/migrations/0069_replica_running_image.sql,infra/migrations/0070_placement_image_ref.sql,infra/migrations/0071_placement_copy_cleanup.sql,infra/migrations/0072_outbox_waiting_and_deployments.sql,infra/migrations/0073_create_operation.sql,infra/migrations/0074_org_app_delete.sql,infra/migrations/0075_service_key_creator.sql,infra/migrations/0076_org_registry_limit.sql,infra/migrations/0077_app_incarnations.sql,infra/migrations/0078_release_evidence.sql,infra/migrations/0079_public_artifact_imports.sql,infra/migrations/0080_capacity_notifications.sql,infra/migrations/0081_idle_transaction_timeout.sql,infra/migrations/0082_managed_deployments.sql,infra/migrations/0083_build_source_intents.sql,infra/migrations/0084_build_source_uploads.sql,infra/migrations/0085_build_executor_leases.sql,infra/migrations/0086_build_launch_intents.sql,infra/migrations/0087_build_publications.sql,infra/migrations/0088_build_vm_dispatch.sql,infra/migrations/0089_build_transfers.sql,infra/migrations/0090_default_app_logs.sql,infra/migrations/0091_build_logs.sql,infra/migrations/0092_provider_supply.sql,infra/migrations/0093_worker_hosts.sql,infra/migrations/0094_host_enrollment.sql,infra/migrations/0095_host_runtime_ports.sql,infra/migrations/0096_model_api_credit.sql,infra/migrations/0097_function_admission.sql,infra/migrations/0098_artifact_storage_quota.sql,infra/migrations/0099_managed_preparation_outcomes.sql,infra/migrations/0100_replacement_allocation.sql,infra/migrations/0101_host_device_health.sql,infra/migrations/0102_host_device_clear.sql,infra/migrations/0103_artifact_preparation_attempts.sql,infra/migrations/0104_allocation_weight_progress.sql,infra/migrations/0105_revision_start_guard.sql,infra/migrations/0106_revision_image_cuda.sql,infra/migrations/0107_compute_billing.sql,infra/migrations/0108_realtime_grants.sql,infra/migrations/0109_admit_v2_realtime_grants.sql,infra/migrations/0110_model_catalog.sql,infra/migrations/0111_catalog_prices.sql,infra/migrations/0112_catalog_loss_cap.sql,infra/migrations/0113_realtime_session_billing.sql,infra/migrations/0114_unified_credit_floor.sql,infra/migrations/0115_catalog_licence_classes.sql,infra/migrations/0116_catalog_intake.sql,infra/migrations/0120_catalog_dedicated_copies.sql,infra/migrations/0121_session_billing_payer_reads.sql,infra/migrations/0122_console_funnel.sql"
+const defaultAppMigrations = "infra/migrations/0004_app_directory.sql,infra/migrations/0005_app_registry.sql,infra/migrations/0006_app_allocations.sql,infra/migrations/0007_agent_tokens.sql,infra/migrations/0008_app_waiters.sql,infra/migrations/0009_allocation_endpoint.sql,infra/migrations/0010_app_organizations.sql,infra/migrations/0011_app_deployment_revisions.sql,infra/migrations/0012_local_rollout_workers.sql,infra/migrations/0013_local_rollback.sql,infra/migrations/0014_local_traffic_controls.sql,infra/migrations/0015_org_usage_index.sql,infra/migrations/0016_org_usage_window.sql,infra/migrations/0017_app_session_grants.sql,infra/migrations/0018_app_hosted_identity.sql,infra/migrations/0019_app_organization_archive.sql,infra/migrations/0020_app_invitation_lifecycle.sql,infra/migrations/0021_app_service_key_rotation_audit.sql,infra/migrations/0022_app_service_key_permissions.sql,infra/migrations/0023_app_session_duration_policy.sql,infra/migrations/0024_app_revision_image_identity.sql,infra/migrations/0025_local_startup_reports.sql,infra/migrations/0026_app_cli_auth.sql,infra/migrations/0027_app_artifact_preparation.sql,infra/migrations/0028_app_worker_enrollment.sql,infra/migrations/0029_app_worker_readiness.sql,infra/migrations/0030_app_replica_ingress.sql,infra/migrations/0031_allocation_intent.sql,infra/migrations/0032_allocation_children.sql,infra/migrations/0033_worker_stop_receipts.sql,infra/migrations/0034_org_fleet_limits.sql,infra/migrations/0035_replica_timeline.sql,infra/migrations/0036_allocation_timeline.sql,infra/migrations/0037_webrtc_attachments.sql,infra/migrations/0038_org_cache_volumes.sql,infra/migrations/0039_app_output_opt_in.sql,infra/migrations/0040_recycle_failure_reports.sql,infra/migrations/0041_usage_export.sql,infra/migrations/0042_org_queue_limits.sql,infra/migrations/0043_org_staged_deployment_limits.sql,infra/migrations/0044_org_gpu_type_limits.sql,infra/migrations/0045_prepared_fleet_order.sql,infra/migrations/0046_app_fleet_budgets.sql,infra/migrations/0047_operator_worker_release.sql,infra/migrations/0048_org_session_end.sql,infra/migrations/0049_resident_session_detach.sql,infra/migrations/0050_resident_webrtc_relays.sql,infra/migrations/0051_worker_private_route.sql,infra/migrations/0052_session_timing.sql,infra/migrations/0053_placement_blocks.sql,infra/migrations/0054_fair_waiters.sql,infra/migrations/0055_cli_session_lifetime.sql,infra/migrations/0056_session_reroute.sql,infra/migrations/0057_hosted_session_revocation.sql,infra/migrations/0058_cli_device_sign_in.sql,infra/migrations/0059_event_outbox.sql,infra/migrations/0060_console_reads.sql,infra/migrations/0061_event_stream.sql,infra/migrations/0062_app_log_batches.sql,infra/migrations/0063_worker_route_reach.sql,infra/migrations/0064_session_measures.sql,infra/migrations/0065_cost_attribution.sql,infra/migrations/0066_worker_replacements.sql,infra/migrations/0067_placement_artifacts.sql,infra/migrations/0068_allocation_catalog_placement.sql,infra/migrations/0069_replica_running_image.sql,infra/migrations/0070_placement_image_ref.sql,infra/migrations/0071_placement_copy_cleanup.sql,infra/migrations/0072_outbox_waiting_and_deployments.sql,infra/migrations/0073_create_operation.sql,infra/migrations/0074_org_app_delete.sql,infra/migrations/0075_service_key_creator.sql,infra/migrations/0076_org_registry_limit.sql,infra/migrations/0077_app_incarnations.sql,infra/migrations/0078_release_evidence.sql,infra/migrations/0079_public_artifact_imports.sql,infra/migrations/0080_capacity_notifications.sql,infra/migrations/0081_idle_transaction_timeout.sql,infra/migrations/0082_managed_deployments.sql,infra/migrations/0083_build_source_intents.sql,infra/migrations/0084_build_source_uploads.sql,infra/migrations/0085_build_executor_leases.sql,infra/migrations/0086_build_launch_intents.sql,infra/migrations/0087_build_publications.sql,infra/migrations/0088_build_vm_dispatch.sql,infra/migrations/0089_build_transfers.sql,infra/migrations/0090_default_app_logs.sql,infra/migrations/0091_build_logs.sql,infra/migrations/0092_provider_supply.sql,infra/migrations/0093_worker_hosts.sql,infra/migrations/0094_host_enrollment.sql,infra/migrations/0095_host_runtime_ports.sql,infra/migrations/0096_model_api_credit.sql,infra/migrations/0097_function_admission.sql,infra/migrations/0098_artifact_storage_quota.sql,infra/migrations/0099_managed_preparation_outcomes.sql,infra/migrations/0100_replacement_allocation.sql,infra/migrations/0101_host_device_health.sql,infra/migrations/0102_host_device_clear.sql,infra/migrations/0103_artifact_preparation_attempts.sql,infra/migrations/0104_allocation_weight_progress.sql,infra/migrations/0105_revision_start_guard.sql,infra/migrations/0106_revision_image_cuda.sql,infra/migrations/0107_compute_billing.sql,infra/migrations/0108_realtime_grants.sql,infra/migrations/0109_admit_v2_realtime_grants.sql,infra/migrations/0110_model_catalog.sql,infra/migrations/0111_catalog_prices.sql,infra/migrations/0112_catalog_loss_cap.sql,infra/migrations/0113_realtime_session_billing.sql,infra/migrations/0114_unified_credit_floor.sql,infra/migrations/0115_catalog_licence_classes.sql,infra/migrations/0116_catalog_intake.sql,infra/migrations/0120_catalog_dedicated_copies.sql,infra/migrations/0121_session_billing_payer_reads.sql,infra/migrations/0122_console_funnel.sql,infra/migrations/0125_refusal_demand.sql,infra/migrations/0126_rate_buckets.sql,infra/migrations/0127_controller_leaders.sql"
 
 func runDurable(command string, args []string) error {
 	flags := flag.NewFlagSet("sema-app "+command, flag.ContinueOnError)
@@ -94,6 +93,7 @@ func runDurable(command string, args []string) error {
 	providerProfile := flags.String("provider-profile", "", "controller: exact worker profile selected from the catalog")
 	providerCommand := flags.String("provider-command", "", "controller: exec provider program and args, space separated (no secrets)")
 	maxAllocations := flags.Int("max-allocations", 4, "controller: cluster-wide allocation cap (budget bound)")
+	leaderID := flags.String("leader-id", "", "controller: this host's name for the active/standby lease; with two controllers sharing --id, only the leader acts (empty: no lease)")
 	provisionGrace := flags.Duration("worker-provision-grace", -1, "controller: boot and enrollment time before the app's startup timeout begins (negative: provider default, 0 for docker, 2m for local, 10m otherwise)")
 	instanceCost := flags.Int64("instance-hourly-cost-micros", 0, "controller: hourly price of one allocation, in micro-units, recorded for organization cost limits")
 	gpuCost := flags.Int64("gpu-hourly-cost-micros", 0, "controller: hourly price of one GPU, in micro-units, recorded for organization cost limits")
@@ -101,9 +101,22 @@ func runDurable(command string, args []string) error {
 	clickhouseURL := flags.String("clickhouse-url", "", "controller and api: ClickHouse HTTP endpoint for console events and charts (credentials from SEMA_CLICKHOUSE_USER/PASSWORD; empty: the controller only prunes the outbox and the API serves no charts)")
 	clickhouseDB := flags.String("clickhouse-database", "analytics", "controller and api: ClickHouse database for console events")
 	metricsListen := flags.String("metrics-listen", "", "serve Prometheus metrics on this loopback or private IP:port (off when empty)")
+	refusalDemand := flags.Bool("refusal-demand", false, "durable-gateway and controller: count recently refused admissions as scaler demand (needs migration 0125 and the same setting on both roles)")
+	refusalHalfLife := flags.Duration("refusal-half-life", 0, "durable-gateway and controller: half-life of the refusal demand score (0: 1m; use the same value on both roles)")
+	refusalMaxStep := flags.Int("refusal-max-step", 0, "controller: most replicas refusals alone may add to one app (0: 2)")
+	catalogWarmTiers := flags.String("catalog-warm-tiers", "", "controller: comma-separated catalog serving tiers (preview, tuned) whose live paid models get --catalog-min-warm and --catalog-headroom-percent (empty: none)")
+	catalogMinWarm := flags.Int("catalog-min-warm", 0, "controller: warm floor for catalog models in --catalog-warm-tiers")
+	catalogHeadroom := flags.Int("catalog-headroom-percent", 0, "controller: spare capacity above held sessions for catalog models in --catalog-warm-tiers, 0-100")
+	shortWait := flags.Duration("short-wait", 0, "durable-gateway: wait at most this long for capacity that is coming, and refuse at once when the next replica is not expected within it (0: wait while capacity is coming, ADR-090)")
+	failoverRide := flags.Duration("failover-ride", 0, "durable-gateway: hold and retry admissions through a database failover for up to this long within the client's deadline (0: refuse at once)")
 	var slotLimits slotLimitFlags
 	slotLimits.register(flags)
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	demand := appdir.DemandPolicy{RefusalDemand: *refusalDemand, RefusalHalfLife: *refusalHalfLife, RefusalMaxStep: *refusalMaxStep,
+		CatalogTiers: splitOrigins(*catalogWarmTiers), CatalogMinWarm: *catalogMinWarm, CatalogHeadroomPercent: *catalogHeadroom}
+	if err := validateDemandPolicy(demand, *shortWait, *failoverRide); err != nil {
 		return err
 	}
 	if *metricsListen != "" && command == "migrate" {
@@ -168,6 +181,12 @@ func runDurable(command string, args []string) error {
 		return err
 	}
 	defer store.Close()
+	// Every role sweeps and renews with the same database-outage grace (hardening 2026-12-17).
+	outageGrace, err := appdir.MemberOutageGraceFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	store.SetMemberOutageGrace(outageGrace)
 	// The crash-loop guard's bound (ADR-144); the API and controller must read the same values.
 	startGuard, err := appdir.StartGuardPolicyFromEnv(os.Getenv)
 	if err != nil {
@@ -262,8 +281,10 @@ func runDurable(command string, args []string) error {
 				go runCostBudgets(ctx, store)
 				go runComputeMeter(ctx, store)
 				go runHealthSummary(ctx, store)
-				return runFleetController(ctx, store, placements, *id, *cluster, *ttl, *maxAllocations,
-					scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: *provisionGrace}, fleetMetrics)
+				return asLeader(ctx, store, *leaderID, *cluster, *ttl, func(ctx context.Context) error {
+					return runFleetController(ctx, store, placements, *id, *cluster, *ttl, *maxAllocations,
+						scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: *provisionGrace, demand: demand}, fleetMetrics)
+				})
 			}
 			factory, pricing = placements[0].factory, placements[0].pricing
 		}
@@ -298,14 +319,16 @@ func runDurable(command string, args []string) error {
 		go runCostBudgets(ctx, store)
 		go runComputeMeter(ctx, store)
 		go runHealthSummary(ctx, store)
-		return runController(ctx, store, provider, *id, *cluster, *ttl, scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: grace},
-			*maxAllocations, pricing, controllerMetrics)
+		return asLeader(ctx, store, *leaderID, *cluster, *ttl, func(ctx context.Context) error {
+			return runController(ctx, store, provider, *id, *cluster, *ttl, scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: grace, demand: demand},
+				*maxAllocations, pricing, controllerMetrics)
+		})
 	}
 	relays, err := gatewayRelays(*turnControl, os.Getenv)
 	if err != nil {
 		return err
 	}
-	if relays != nil && !*sessionGrants {
+	if len(relays) > 0 && !*sessionGrants {
 		return errors.New("--turn-control-url needs --session-grants")
 	}
 	if *realtimeFront && !*sessionGrants {
@@ -327,7 +350,8 @@ func runDurable(command string, args []string) error {
 		return err
 	}
 	store.SetAdmissionTimeouts(appdir.AdmissionTimeouts{Lock: *admissionLock, Statement: *admissionStatement})
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout, concurrency: *admissionConcurrency, waiting: *admissionQueue, capacityWakeups: *capacityWakeups}, drain, *sessionGrants, *serverTiming, splitOrigins(*allowedOrigins), relays, gatewayMetrics, links, *realtimeFront)
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout, concurrency: *admissionConcurrency, waiting: *admissionQueue, capacityWakeups: *capacityWakeups,
+		refusalDemand: *refusalDemand, refusalHalfLife: *refusalHalfLife, shortWait: *shortWait, failoverRide: *failoverRide}, drain, *sessionGrants, *serverTiming, splitOrigins(*allowedOrigins), relays, gatewayMetrics, links, *realtimeFront)
 }
 
 type slotPlan struct {
@@ -422,8 +446,12 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 		slots[i] = plan.slot
 	}
 	labels := map[string]string{"semaphore.agent": id}
+	outageGrace, err := appdir.MemberOutageGraceFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	cfg := appdir.AgentConfig{
-		Directory: dir, ID: id, Address: advertise, TTL: ttl, Slots: slots, Metrics: agentMetrics, Serving: serving,
+		Directory: dir, ID: id, Address: advertise, TTL: ttl, OutageGrace: outageGrace, Slots: slots, Metrics: agentMetrics, Serving: serving,
 		SlotPort: func(slot int) int {
 			if claimPort != 0 {
 				return claimPort
@@ -543,8 +571,12 @@ func runContainedAgent(ctx context.Context, dir appdir.AgentDirectory, id, adver
 	}
 	slot := layout[0].slot
 	slot.SpecSHA256 = receipt.SpecSHA256
+	outageGrace, err := appdir.MemberOutageGraceFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	cfg := appdir.AgentConfig{
-		Directory: dir, ID: id, Address: advertise, TTL: ttl, Slots: []appdir.Slot{slot},
+		Directory: dir, ID: id, Address: advertise, TTL: ttl, OutageGrace: outageGrace, Slots: []appdir.Slot{slot},
 		SlotPort: func(int) int { return 0 }, // the spec's own port inside this container
 		NewReplica: func(_ context.Context, _ int, spec appspec.Spec) (appcontrol.ManagedReplica, error) {
 			return agent.NewContainedFleetReplica(spec, receipt, layout[0].gpus, nil)
@@ -568,7 +600,25 @@ func runContainedAgent(ctx context.Context, dir appdir.AgentDirectory, id, adver
 // runController owns provider allocations for one cluster and scales them to session demand
 // (ADR-059, ADR-061). A lost lease rejoins as a new controller epoch, resuming from the ledger.
 // scaleTiming is the controller's scale-down and worker start timing.
-type scaleTiming struct{ idleAfter, retireCooldown, provisionGrace time.Duration }
+type scaleTiming struct {
+	idleAfter, retireCooldown, provisionGrace time.Duration
+	// demand is the scaler's optional demand policy (hardening 2026-12-17).
+	demand appdir.DemandPolicy
+}
+
+// asLeader runs a controller directly, or, with a leader id, only while this host holds the
+// cluster's active/standby lease (hardening E13). Both controllers share one member id, so a
+// takeover's join fences the old incarnation.
+func asLeader(ctx context.Context, store *appdir.Store, leaderID, cluster string, ttl time.Duration, run func(context.Context) error) error {
+	if leaderID == "" {
+		return run(ctx)
+	}
+	err := appdir.HoldLeadership(ctx, store, "controller:"+cluster, leaderID, ttl, slog.Default(), run)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
 
 func runController(ctx context.Context, store *appdir.Store, provider appdir.Provider, id, cluster string, ttl time.Duration, timing scaleTiming,
 	maxAllocations int, pricing appdir.Pricing, controllerMetrics *appdir.ControllerMetrics,
@@ -584,6 +634,7 @@ func runController(ctx context.Context, store *appdir.Store, provider appdir.Pro
 			err = appdir.RunScaler(ctx, appdir.ScalerConfig{
 				Allocator: alloc, Tick: time.Second, IdleAfter: timing.idleAfter, ProvisionGrace: timing.provisionGrace,
 				MaxAllocations: maxAllocations, Metrics: controllerMetrics, RetireCooldown: timing.retireCooldown,
+				Demand: timing.demand,
 			})
 		}
 		if ctx.Err() != nil {
@@ -679,6 +730,7 @@ func runFleetController(ctx context.Context, store *appdir.Store, selected []cat
 			err = appdir.RunFleet(ctx, fleet, appdir.ScalerConfig{
 				Tick: time.Second, IdleAfter: timing.idleAfter, RetireCooldown: timing.retireCooldown,
 				ProvisionGrace: workerProvisionGrace(providers[0], timing.provisionGrace), Metrics: metrics,
+				Demand: timing.demand,
 			})
 		}
 		if ctx.Err() != nil {
@@ -900,6 +952,7 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 		}
 		handler = split
 	}
+	handler = newAPIReadiness(ctx, store, apiReadyCache).wrap(handler)
 	return serveHTTP(ctx, listen, handler, "deploy api ready")
 }
 
@@ -1092,6 +1145,10 @@ type admissionBounds struct {
 	// concurrency and waiting are the per-gateway admission limit and its queue (plan 25 D3);
 	// zero uses the defaults derived from the pool.
 	concurrency, waiting int
+	// Hardening 2026-12-17, each off by default: refusals as demand, the short wait and the
+	// failover ride (appdir.GatewayConfig).
+	refusalDemand                            bool
+	refusalHalfLife, shortWait, failoverRide time.Duration
 }
 
 // drainBounds is the durable gateway's planned stop (ADR-094): readiness fails for
@@ -1108,7 +1165,7 @@ func (d drainBounds) validate() error {
 	return nil
 }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants, serverTiming bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer, links workerPathConfig, realtimeFront bool) (result error) {
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants, serverTiming bool, allowedOrigins []string, relays []appdir.RelayControl, reg prometheus.Registerer, links workerPathConfig, realtimeFront bool) (result error) {
 	if err := gateway.ValidateAllowedOrigins(allowedOrigins); err != nil {
 		return err
 	}
@@ -1133,13 +1190,14 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	}
 	defer stopLinks()
 	cfg := appdir.GatewayConfig{Store: store, ID: id, Address: listen, TTL: ttl, QueueTimeout: bounds.queue, ScaleReaction: bounds.scaleReaction, SessionGrants: sessionGrants,
-		AdmissionConcurrency: bounds.concurrency, AdmissionQueue: bounds.waiting, CapacityWakeups: bounds.capacityWakeups}
+		AdmissionConcurrency: bounds.concurrency, AdmissionQueue: bounds.waiting, CapacityWakeups: bounds.capacityWakeups,
+		RefusalDemand: bounds.refusalDemand, RefusalHalfLife: bounds.refusalHalfLife, ShortWait: bounds.shortWait, FailoverRide: bounds.failoverRide}
 	if ingressClient != nil {
 		// The same credential probes prepared replicas through their ingress and dials them.
 		cfg.Ingress = ingressClient
 	}
-	if relays != nil {
-		cfg.Relays = appdir.TURNRelays{Control: relays}
+	if len(relays) > 0 {
+		cfg.Relays = appdir.TURNRelays{Relays: relays}
 	}
 	authority, err := appdir.NewGateway(ctx, cfg)
 	if err != nil {
@@ -1172,11 +1230,13 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 		return err
 	}
 	var served drainingProxy = proxy
+	summary := &admissionSummary{gateway: authority}
 	if realtimeFront {
 		front, err := newRealtimeFrontDoor(store, proxy)
 		if err != nil {
 			return err
 		}
+		summary.accruals = front
 		served = realtimeRouter{drainingProxy: proxy, front: front}
 	}
 	// The directory lease outlives the signal: a draining gateway must keep renewing it, or the
@@ -1185,6 +1245,7 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	defer cancel()
 	runDone := make(chan error, 1)
 	go func() { runDone <- authority.Run(lifetime) }()
+	go runAdmissionSummary(lifetime, summary)
 	defer func() {
 		cleanup, done := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer done()
@@ -1409,4 +1470,19 @@ func agentPullWith(secret []byte, placementAuth agent.PlacementRegistryAuth, pre
 		}
 		return pull(ctx, "docker", image, auth)
 	}
+}
+
+// validateDemandPolicy refuses hardening settings outside their ranges before anything starts.
+func validateDemandPolicy(p appdir.DemandPolicy, shortWait, failoverRide time.Duration) error {
+	if p.RefusalHalfLife < 0 || p.RefusalMaxStep < 0 || p.CatalogMinWarm < 0 || p.CatalogMinWarm > 64 ||
+		p.CatalogHeadroomPercent < 0 || p.CatalogHeadroomPercent > 100 || shortWait < 0 || shortWait > time.Minute ||
+		failoverRide < 0 || failoverRide > 5*time.Minute {
+		return errors.New("--refusal-*, --catalog-*, --short-wait (at most 1m) and --failover-ride (at most 5m) must be in range")
+	}
+	for _, tier := range p.CatalogTiers {
+		if tier != "preview" && tier != "tuned" {
+			return fmt.Errorf("--catalog-warm-tiers: unknown serving tier %q (preview or tuned)", tier)
+		}
+	}
+	return nil
 }

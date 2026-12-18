@@ -4,9 +4,10 @@ locals {
     for index, name in slice(["gateway-a", "gateway-b"], 0, var.gateway_count) :
     name => { role = "gateway", zone = index }
   }
-  services = merge({
-    api        = { role = "api", zone = 0 }
-    controller = { role = "controller", zone = 0 }
+  # The second controller and API host run in zone 1, so one zone's loss leaves both roles up.
+  controllers = { for index, name in slice(["controller", "controller-b"], 0, var.controller_count) : name => { role = "controller", zone = index } }
+  apis        = { for index, name in slice(["api", "api-b"], 0, var.api_count) : name => { role = "api", zone = index } }
+  services = merge(local.controllers, local.apis, {
     # The console's ClickHouse (ADR-101): reachable only from the API and controller.
     analytics = { role = "analytics", zone = 0 }
   }, local.gateways)
@@ -87,7 +88,7 @@ resource "aws_instance" "service" {
     volume_type           = "gp3"
     # One serialized maximum-size (32 GiB) artifact verification plus OS/log headroom.
     # Scratch is deleted after verification; serving copies live on the workers.
-    volume_size = each.key == "api" ? 80 : null
+    volume_size = local.services[each.key].role == "api" ? 80 : null
   }
   tags = { "semaphore:role" = each.key }
   volume_tags = {
@@ -98,8 +99,8 @@ resource "aws_instance" "service" {
 
 locals {
   attachments = merge({
-    public-api   = { group = "public-api", service = "api" }
-    internal-api = { group = "internal-api", service = "api" }
+    for pair in setproduct(["public-api", "internal-api"], keys(local.apis)) :
+    (pair[1] == "api" ? pair[0] : "${pair[0]}-${pair[1]}") => { group = pair[0], service = pair[1] }
     }, {
     for name, gateway in local.gateways : name => { group = "public-gateway", service = name }
   })

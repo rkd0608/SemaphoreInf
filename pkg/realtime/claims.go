@@ -136,6 +136,10 @@ const (
 	ReasonInsufficientCredit = "insufficient_credit"
 	ReasonModelError         = "model_error"
 	ReasonUnjoined           = "unjoined"
+	// ReasonBillingUnavailable ends a paying session whose accruals kept failing past the
+	// gateway's cap (hardening 2026-12-17): the ledger could not be charged, so the session
+	// does not run on unbilled.
+	ReasonBillingUnavailable = "billing_unavailable"
 )
 
 // ControlMessage is POSTed as JSON to ControlPath with ControlTokenHeader. Advisory: the

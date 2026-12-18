@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
@@ -70,6 +71,31 @@ type RealtimeConfig struct {
 	MaxDurationNotice time.Duration // 60 s
 	ShutdownNotice    time.Duration // time_left sent on a gateway drain, 30 s
 	BillingTimeout    time.Duration // one ledger call, 5 s
+
+	// Accrual failure policy (hardening 2026-12-17); zero values keep today's behaviour.
+	// StrictAccrualTolerance is how long a strict (prepaid) session's accruals may keep failing,
+	// for example through a database failover, before it is cut (0: three failures in a row).
+	// A paying session whose accruals failed PaidAccrualFailureCap times in a row and for at
+	// least PaidAccrualFailureWindow is ended as billing_unavailable (cap 0: never).
+	StrictAccrualTolerance   time.Duration
+	PaidAccrualFailureCap    int
+	PaidAccrualFailureWindow time.Duration
+
+	// Shared rate limits (hardening 2026-12-17), enforced through RateLimiter across every
+	// gateway; a zero rate leaves that limit off (today's behaviour). Paying and playground
+	// admissions spend one token from the payer org's bucket and one from the credential's
+	// (API key or grant); client-secret mints spend one from the org's mint bucket. A limiter
+	// error lets the request through: admission itself needs the same database.
+	RateLimiter                           realtime.RateLimiter
+	OrgSessionsPerMinute, OrgSessionBurst int
+	KeySessionsPerMinute, KeySessionBurst int
+	OrgMintsPerMinute, OrgMintBurst       int
+
+	// accrualFailures counts failed accruals since the process started (admission summary).
+	accrualFailures *atomic.Int64
+	// startsUnrecorded counts sessions that ended with their billing start unrecorded (they
+	// go uncharged).
+	startsUnrecorded *atomic.Int64
 }
 
 // RealtimeProxy serves /v1/realtime (WebSocket) and /v1/realtime/calls (WebRTC SDP) as a
@@ -106,6 +132,15 @@ func NewRealtimeProxy(cfg RealtimeConfig) (*RealtimeProxy, error) {
 			return nil, errors.New("realtime proxy: timings must be positive")
 		}
 	}
+	for _, limit := range [][2]int{{cfg.OrgSessionsPerMinute, cfg.OrgSessionBurst}, {cfg.KeySessionsPerMinute, cfg.KeySessionBurst}, {cfg.OrgMintsPerMinute, cfg.OrgMintBurst}} {
+		if limit[0] < 0 || limit[1] < 0 || (limit[0] > 0 && (limit[1] == 0 || cfg.RateLimiter == nil)) {
+			return nil, errors.New("realtime proxy: a shared rate needs a positive burst and a rate limiter")
+		}
+	}
+	if cfg.StrictAccrualTolerance < 0 || cfg.PaidAccrualFailureCap < 0 || cfg.PaidAccrualFailureWindow < 0 {
+		return nil, errors.New("realtime proxy: accrual failure policy must not be negative")
+	}
+	cfg.accrualFailures, cfg.startsUnrecorded = new(atomic.Int64), new(atomic.Int64)
 	for _, n := range []struct {
 		value *int
 		def   int
@@ -208,6 +243,12 @@ func (rp *RealtimeProxy) writeError(w http.ResponseWriter, err error) {
 	writeRealtimeError(w, err)
 }
 
+// AccrualFailures is how many realtime accruals failed since the process started.
+func (rp *RealtimeProxy) AccrualFailures() int64 { return rp.cfg.accrualFailures.Load() }
+
+// StartsUnrecorded is how many sessions ended with their billing start unrecorded.
+func (rp *RealtimeProxy) StartsUnrecorded() int64 { return rp.cfg.startsUnrecorded.Load() }
+
 // realtimeAdmissionError maps an app admission refusal to ADR-151's codes. Owner-side held
 // caps (app_org_session_limits) are the payer's concurrency limit only when the payer is the
 // owner; for a catalog session they are our capacity.
@@ -234,7 +275,7 @@ func realtimeAdmissionError(err error, metered bool) error {
 		return realtime.ErrQueueFull
 	case errors.Is(err, appcontrol.ErrSessionQuota):
 		if metered {
-			return realtime.ErrCapacityBusy
+			return realtime.ErrModelSessionLimit
 		}
 		return realtime.ErrConcurrencyLimit
 	case errors.Is(err, appcontrol.ErrSessionGrant), errors.Is(err, errUnauthorized):
@@ -608,6 +649,10 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := rp.resolve(ctx, ref, caller, terms)
 	if err != nil {
+		rp.writeError(w, err)
+		return
+	}
+	if err := rp.allowSession(ctx, caller, handshake.key+handshake.grant); err != nil {
 		rp.writeError(w, err)
 		return
 	}

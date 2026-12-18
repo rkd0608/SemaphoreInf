@@ -49,6 +49,7 @@ func runClient(command string, args []string) error {
 	user := flags.String("registry-user", "", "private registry username (token from SEMA_REGISTRY_TOKEN)")
 	org := flags.String("org", "", "organization ID for scoped app commands")
 	worker := flags.String("worker", "", "app drain|replace: worker (allocation) ID")
+	allowGap := flags.Bool("allow-gap", false, "app replace: accept a gap in service when scaling.max_replicas leaves no room for a second worker")
 	after := flags.String("after", "", "next_after cursor for an organization app list or usage page")
 	refs := flags.String("secret-versions", "", "comma-separated local secret version IDs")
 	imageProof := flags.String("image-proof", "", "exact registry document proof file for organization deployment")
@@ -214,6 +215,12 @@ func runClient(command string, args []string) error {
 			return usageError("app " + verb + " requires --org, --name and --worker")
 		}
 		method, path = "POST", orgRoot+"/workers/"+url.PathEscape(*worker)+"/"+verb+"?app="+url.QueryEscape(*name)
+		if *allowGap {
+			if verb != "replace" {
+				return usageError("--allow-gap applies only to app replace")
+			}
+			path += "&allow_gap=true"
+		}
 	case "app logs":
 		if *follow {
 			if orgRoot == "" || *name == "" {

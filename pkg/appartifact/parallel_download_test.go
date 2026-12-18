@@ -162,7 +162,7 @@ func TestSameContentsDownloadOnce(t *testing.T) {
 	}
 	grant := ObjectGrant{URL: server.URL + "/obj?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=60&X-Amz-Signature=test&versionId=v1", Version: "v1"}
 	store := blobStore{dir: t.TempDir()}
-	report, err := store.materialize(t.Context(), http.DefaultClient, t.TempDir(), files, []ObjectGrant{grant, grant})
+	report, err := store.materialize(t.Context(), http.DefaultClient, t.TempDir(), files, mustFixedGrants(t, files, []ObjectGrant{grant, grant}))
 	if err != nil {
 		t.Fatal(err)
 	}

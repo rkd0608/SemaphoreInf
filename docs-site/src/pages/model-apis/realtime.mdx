@@ -174,7 +174,9 @@ Refusals use OpenAI's error body, `{"error": {"type", "code", "message", "param"
 | 409 | `model_not_realtime` | Your app doesn't speak this API. |
 | 410 | `model_retired` | The pinned revision has retired; the message names its replacement. |
 | 429 | `concurrency_limit_reached` | Your organization is at its session limit (20 live sessions by default; ask us to raise it), or you already have a playground session open. Retry after `Retry-After`. |
+| 429 | `rate_limit_exceeded` | Too many new sessions or client secrets in a short time, for your organization or this key. Retry after `Retry-After`. |
 | 503 | `capacity_busy` / `capacity_starting` | No capacity right now. Retry after `Retry-After`. |
+| 503 | `model_session_limit` | The model is at the live session limit we set for it. Retry after `Retry-After`. |
 
 429 means you are at a limit of yours; 503 means we are out of capacity for the moment.
 

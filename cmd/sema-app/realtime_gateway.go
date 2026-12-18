@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -45,6 +48,12 @@ func newRealtimeFrontDoor(store *appdir.Store, proxy *gateway.AppProxy) (*gatewa
 		return nil, fmt.Errorf("SEMA_REALTIME_CORS_ORIGINS: %w", err)
 	}
 	cfg.CORSOrigins = origins
+	if err := realtimeAccrualPolicy(&cfg, os.Getenv); err != nil {
+		return nil, err
+	}
+	if err := realtimeRateLimits(&cfg, store, os.Getenv); err != nil {
+		return nil, err
+	}
 	// Optional R4 pieces, found on what realtimeServices returns: the start ledger (R4-catalog)
 	// and the test-mode ledger (R4-billing). Without them cold models admit as capacity allows
 	// and test sessions are unmetered.
@@ -59,6 +68,73 @@ func newRealtimeFrontDoor(store *appdir.Store, proxy *gateway.AppProxy) (*gatewa
 		cfg.TestBilling = test.TestModeBilling()
 	}
 	return gateway.NewRealtimeProxy(cfg)
+}
+
+// realtimeAccrualPolicy reads the accrual failure policy (hardening C9). Unset keeps today's:
+// strict sessions are cut after three failed accruals, paying sessions run on.
+//
+//	SEMA_REALTIME_STRICT_ACCRUAL_TOLERANCE    how long a strict session's accruals may fail (e.g. 2m)
+//	SEMA_REALTIME_PAID_ACCRUAL_FAILURE_CAP    failed accruals in a row that end a paying session
+//	SEMA_REALTIME_PAID_ACCRUAL_FAILURE_WINDOW and for at least this long (e.g. 5m)
+func realtimeAccrualPolicy(cfg *gateway.RealtimeConfig, getenv func(string) string) error {
+	durations := []struct {
+		name  string
+		value *time.Duration
+	}{
+		{"SEMA_REALTIME_STRICT_ACCRUAL_TOLERANCE", &cfg.StrictAccrualTolerance},
+		{"SEMA_REALTIME_PAID_ACCRUAL_FAILURE_WINDOW", &cfg.PaidAccrualFailureWindow},
+	}
+	for _, d := range durations {
+		raw := getenv(d.name)
+		if raw == "" {
+			continue
+		}
+		v, err := time.ParseDuration(raw)
+		if err != nil || v < 0 || v > time.Hour {
+			return fmt.Errorf("%s: want a duration from 0 to 1h, got %q", d.name, raw)
+		}
+		*d.value = v
+	}
+	if raw := getenv("SEMA_REALTIME_PAID_ACCRUAL_FAILURE_CAP"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 0 || v > 1000 {
+			return fmt.Errorf("SEMA_REALTIME_PAID_ACCRUAL_FAILURE_CAP: want 0 to 1000, got %q", raw)
+		}
+		cfg.PaidAccrualFailureCap = v
+	}
+	return nil
+}
+
+// realtimeRateLimits reads the shared (Postgres, migration 0126) rate limits, each as
+// "<per minute>/<burst>". Unset leaves that limit off, as today.
+//
+//	SEMA_REALTIME_ORG_SESSION_RATE  admissions per payer organization, e.g. 120/30
+//	SEMA_REALTIME_KEY_SESSION_RATE  admissions per API key or grant, e.g. 60/10
+//	SEMA_REALTIME_ORG_MINT_RATE     client-secret mints per organization, e.g. 600/100
+func realtimeRateLimits(cfg *gateway.RealtimeConfig, limiter realtime.RateLimiter, getenv func(string) string) error {
+	limits := []struct {
+		name        string
+		rate, burst *int
+	}{
+		{"SEMA_REALTIME_ORG_SESSION_RATE", &cfg.OrgSessionsPerMinute, &cfg.OrgSessionBurst},
+		{"SEMA_REALTIME_KEY_SESSION_RATE", &cfg.KeySessionsPerMinute, &cfg.KeySessionBurst},
+		{"SEMA_REALTIME_ORG_MINT_RATE", &cfg.OrgMintsPerMinute, &cfg.OrgMintBurst},
+	}
+	for _, l := range limits {
+		raw := getenv(l.name)
+		if raw == "" {
+			continue
+		}
+		rate, burst, ok := strings.Cut(raw, "/")
+		r, err1 := strconv.Atoi(rate)
+		b, err2 := strconv.Atoi(burst)
+		if !ok || err1 != nil || err2 != nil || r < 1 || r > 100_000 || b < 1 || b > 100_000 {
+			return fmt.Errorf("%s: want <per minute>/<burst>, each 1-100000, got %q", l.name, raw)
+		}
+		*l.rate, *l.burst = r, b
+		cfg.RateLimiter = limiter
+	}
+	return nil
 }
 
 // enableConsoleFunnel turns on the console's funnel beacon when SEMA_CONSOLE_FUNNEL=1 (off by

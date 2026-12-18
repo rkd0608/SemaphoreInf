@@ -24,7 +24,7 @@ data "aws_route53_zone" "public" {
 }
 
 resource "aws_security_group" "relay" {
-  name_prefix = "${var.run_id}-turn-"
+  name_prefix = "${var.run_id}-turn${var.name_suffix}-"
   description = "Staging TURN relay"
   vpc_id      = var.network.vpc_id
   tags        = local.tags
@@ -86,7 +86,7 @@ resource "aws_vpc_security_group_egress_rule" "aws_https" {
 }
 
 resource "aws_iam_role" "relay" {
-  name_prefix = "${var.run_id}-turn-"
+  name_prefix = "${var.run_id}-turn${var.name_suffix}-"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -145,7 +145,7 @@ resource "aws_iam_role_policy" "bootstrap" {
 }
 
 resource "aws_iam_instance_profile" "relay" {
-  name_prefix = "${var.run_id}-turn-"
+  name_prefix = "${var.run_id}-turn${var.name_suffix}-"
   role        = aws_iam_role.relay.name
   tags        = local.tags
 }

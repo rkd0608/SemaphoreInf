@@ -283,11 +283,11 @@ func TestRealtimeAdmissionRefusalsAre429Or503(t *testing.T) {
 			t.Fatal("a refused payer's session dialed the replica")
 		}
 	})
-	t.Run("owner quota on a catalog app is capacity, not the payer's limit", func(t *testing.T) {
+	t.Run("owner quota on a catalog app is its own code, not capacity or the payer's limit", func(t *testing.T) {
 		f := newRTFixture(t, nil)
 		f.authority.fail = appcontrol.ErrSessionQuota
 		_, resp, _ := f.dial(t, "?model=qwen/qwen3-omni", keyHeader(rtKey))
-		if status, code, _ := rtErrorBody(t, resp); status != 503 || code != "capacity_busy" {
+		if status, code, _ := rtErrorBody(t, resp); status != 503 || code != "model_session_limit" {
 			t.Fatalf("%d %s", status, code)
 		}
 		_, resp, _ = f.dial(t, "?model="+rtOwnApp, keyHeader(rtKey))

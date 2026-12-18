@@ -60,6 +60,7 @@ output "platform" {
     target_groups          = module.platform.target_groups
     control_settings       = module.platform.control_settings
     relay_settings         = module.platform.relay_settings
+    relays                 = module.platform.relays
     turn_instance_id       = module.platform.turn_instance_id
     service_log_groups     = module.platform.service_log_groups
     worker_link_settings   = module.platform.worker_link_settings

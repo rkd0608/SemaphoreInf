@@ -218,3 +218,16 @@ current AWS and Nebius pricing before approving.
 ```bash
 infra/validation/.venv/bin/python -m pytest infra/canary/tests infra/deploy/tests -q
 ```
+
+## Turning the stage canary on (hardening E17)
+
+`infra/canary/canary.json` has stage's API origin filled in and stays `enabled: false`, because
+enabling it without a canary organization fails every stage release (`CanaryNotRun`). To turn
+it on:
+
+1. On stage, create the canary organization and its deploy key (steps 1-2 above); put the
+   `org_…` ID in `environments.stage.canary_org` and the key in SSM under
+   `/semaphore/stage/canary/`.
+2. Set `environments.stage.enabled` to `true` and merge. The next stage release runs the CPU app
+   (and `gpu-8b` with `--canary-gpu`), plus the `worker-kill`, `lease-expiry` and `api-restart`
+   faults. The release gate supplies the results bucket and origin from Terraform outputs.

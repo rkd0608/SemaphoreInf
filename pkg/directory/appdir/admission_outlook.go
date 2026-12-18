@@ -16,6 +16,10 @@ type AdmissionOutlook struct {
 	// TypicalStart is the median of the app's recent replica starts and recycles, from the
 	// replica timeline. Zero when there is no history.
 	TypicalStart time.Duration
+	// ComingSince is when the earliest capacity in transition began: a starting or recycling
+	// replica's last state change on the timeline, or the creation of a worker with no replica
+	// yet. With TypicalStart it estimates when the next slot opens. Zero when unknown.
+	ComingSince time.Time
 }
 
 const outlookStartSamples = 20
@@ -23,6 +27,7 @@ const outlookStartSamples = 20
 // AdmissionOutlook reads the app's capacity in transition and its typical start time.
 func (s *Store) AdmissionOutlook(ctx context.Context, app string) (AdmissionOutlook, error) {
 	var out AdmissionOutlook
+	var since *time.Time
 	err := s.pool.QueryRow(ctx, `
 SELECT EXISTS (
     SELECT 1 FROM app_replicas r
@@ -30,14 +35,33 @@ SELECT EXISTS (
   OR EXISTS (
     SELECT 1 FROM app_allocations x
     WHERE x.app=$1 AND x.state IN ('intent','running','unknown')
-      AND NOT EXISTS (SELECT 1 FROM app_replicas r WHERE r.agent_id=x.allocation_id AND r.state='ready'))`,
-		app).Scan(&out.Coming)
+      AND NOT EXISTS (SELECT 1 FROM app_replicas r WHERE r.agent_id=x.allocation_id AND r.state='ready')),
+  (SELECT min(x.created_at) FROM app_allocations x
+   WHERE x.app=$1 AND x.state IN ('intent','running','unknown')
+     AND NOT EXISTS (SELECT 1 FROM app_replicas r WHERE r.agent_id=x.allocation_id))`,
+		app).Scan(&out.Coming, &since)
 	if err != nil {
 		return out, err
+	}
+	if since != nil && out.Coming {
+		out.ComingSince = *since
 	}
 	var timeline bool
 	if err := s.pool.QueryRow(ctx, `SELECT to_regclass('app_replica_timeline') IS NOT NULL`).Scan(&timeline); err != nil || !timeline {
 		return out, err
+	}
+	var started *time.Time
+	if err := s.pool.QueryRow(ctx, `
+SELECT min(t.at) FROM app_replicas r
+JOIN LATERAL (
+  SELECT t.at FROM app_replica_timeline t
+  WHERE t.replica_id = r.replica_id AND t.kind = 'state' AND t.name IN ('starting','recycling')
+  ORDER BY t.seq DESC LIMIT 1) t ON true
+WHERE r.app = $1 AND r.state IN ('starting','recycling')`, app).Scan(&started); err != nil {
+		return out, err
+	}
+	if started != nil && out.Coming && (out.ComingSince.IsZero() || started.Before(out.ComingSince)) {
+		out.ComingSince = *started
 	}
 	var median float64
 	err = s.pool.QueryRow(ctx, `

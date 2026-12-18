@@ -188,6 +188,11 @@
       "doc": "MaxReplicas is the most replicas the app may run, 1-64."
     },
     {
+      "path": "scaling.headroom_percent",
+      "type": "integer",
+      "doc": "HeadroomPercent keeps this much spare capacity above the sessions held, 0-100: with 20, the scaler runs enough replicas for 1.2 times the held sessions. 0 (the default) keeps none."
+    },
+    {
       "path": "env",
       "type": "string[]",
       "doc": "Env is extra environment as unique KEY=value entries. Keys that look like credentials (containing TOKEN, SECRET, PASSWORD, API_KEY, APIKEY, CREDENTIAL, PRIVATE_KEY or ACCESS_KEY) are refused: supply those as org secrets at runtime."

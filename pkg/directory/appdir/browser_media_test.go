@@ -132,7 +132,7 @@ func runBrowserMedia(t *testing.T, chrome, image string, isolate bool, mode stri
 	}, func(ctx context.Context, id string) (OrgSessionEnd, error) {
 		return s.RequestOrgSessionEnd(ctx, owner, org, spec.Name, id)
 	})
-	g, err := NewGateway(ctx, GatewayConfig{Store: s, ID: "media-gateway", TTL: time.Minute, Tick: 100 * time.Millisecond, SessionGrants: true, Relays: TURNRelays{Control: control}})
+	g, err := NewGateway(ctx, GatewayConfig{Store: s, ID: "media-gateway", TTL: time.Minute, Tick: 100 * time.Millisecond, SessionGrants: true, Relays: TURNRelays{Relays: []RelayControl{control}}})
 	if err != nil {
 		t.Fatal(err)
 	}

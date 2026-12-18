@@ -51,6 +51,56 @@ func TestRealtimePayingSessionSurvivesALedgerOutage(t *testing.T) {
 	readFrame(t, c) // still open: the echo still answers
 }
 
+// A Start the ledger refused is retried within seconds, not only at the next accrual, so a
+// gateway crash soon after the first frame still leaves the start recorded (hardening C10).
+func TestRealtimeBillingStartIsRetriedBeforeTheNextAccrual(t *testing.T) {
+	f := newRTFixture(t, func(c *RealtimeConfig) { c.AccrualInterval = time.Hour })
+	f.billing.FailStarts = 1
+	c := f.mustDial(t, "?model=qwen/qwen3-omni", keyHeader(rtKey))
+	keepTalking(c)
+	readFrame(t, c)
+	id := fmt.Sprintf("%032x", 1)
+	rtWaitFor(t, func() bool {
+		from, _, ok := f.billing.Session(id)
+		return ok && !from.IsZero()
+	})
+}
+
+// With a cap, a paying session whose accruals keep failing is ended as billing_unavailable
+// instead of running on unbilled (hardening C9).
+func TestRealtimePayingSessionEndsAfterTheAccrualFailureCap(t *testing.T) {
+	f := newRTFixture(t, func(c *RealtimeConfig) {
+		c.AccrualInterval = 50 * time.Millisecond
+		c.PaidAccrualFailureCap, c.PaidAccrualFailureWindow = 3, 100*time.Millisecond
+	})
+	c := f.mustDial(t, "?model=qwen/qwen3-omni", keyHeader(rtKey))
+	keepTalking(c)
+	readFrame(t, c)
+	f.billing.SetFail(errors.New("ledger down"))
+	if code, reason := readClose(t, c, 5*time.Second); code != websocket.StatusTryAgainLater || reason != realtime.ReasonBillingUnavailable {
+		t.Fatalf("close %d %q", code, reason)
+	}
+	if f.realtime.AccrualFailures() < 3 {
+		t.Fatalf("accrual failures counted %d", f.realtime.AccrualFailures())
+	}
+}
+
+// With a tolerance, a strict session rides out accrual failures shorter than it (a database
+// failover) instead of being cut after three failed ticks.
+func TestRealtimeStrictSessionToleratesAShortLedgerOutage(t *testing.T) {
+	f := newRTFixture(t, func(c *RealtimeConfig) {
+		c.AccrualInterval = 50 * time.Millisecond
+		c.StrictAccrualTolerance = 2 * time.Second
+	})
+	c := f.mustDial(t, "?model=qwen/qwen3-omni", keyHeader(rtStrictKey))
+	keepTalking(c)
+	readFrame(t, c)
+	f.billing.SetFail(errors.New("failover"))
+	time.Sleep(400 * time.Millisecond) // eight failed ticks, well past three
+	f.billing.SetFail(nil)
+	readFrame(t, c) // still open
+}
+
 // A billing admission that failed without a typed refusal may have committed: the gateway
 // releases the session and settles it so no hold or live count is left behind.
 func TestRealtimeAmbiguousBillingAdmissionIsSettled(t *testing.T) {
@@ -87,4 +137,15 @@ func TestRealtimeUnreachableAppAnswersInOpenAIShape(t *testing.T) {
 	if status != 502 || code != "server_error" || resp.Header.Get("Retry-After") != "1" {
 		t.Fatalf("%d %s retry %q", status, code, resp.Header.Get("Retry-After"))
 	}
+}
+
+// A session whose billing start never lands is counted when it ends (it goes uncharged:
+// the accepted gap), so the admission summary can report it.
+func TestRealtimeUnrecordedStartIsCounted(t *testing.T) {
+	f := newRTFixture(t, func(c *RealtimeConfig) { c.AccrualInterval = time.Hour })
+	f.billing.FailStarts = 1 << 20
+	c := f.mustDial(t, "?model=qwen/qwen3-omni", keyHeader(rtKey))
+	readFrame(t, c)
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	rtWaitFor(t, func() bool { return f.realtime.StartsUnrecorded() == 1 })
 }

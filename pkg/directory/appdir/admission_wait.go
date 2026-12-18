@@ -31,11 +31,14 @@ type admissionWait struct {
 	idle      bool
 	capacity  *capacityWaiter
 	durableID string
+	// started is when the admission began; rideUntil and shortUntil bound the failover ride
+	// and the short wait (admission_resilience.go) once first used.
+	started, rideUntil, shortUntil time.Time
 }
 
 func (g *Gateway) newAdmissionWait(ctx context.Context, app string) *admissionWait {
 	now := time.Now()
-	w := &admissionWait{g: g, app: app}
+	w := &admissionWait{g: g, app: app, started: now}
 	if wait, ok := appcontrol.MaxWait(ctx); ok {
 		w.deadline = now.Add(wait)
 	}
@@ -85,7 +88,7 @@ func (w *admissionWait) observe(ctx context.Context) error {
 	w.idle = !outlook.Coming
 	if outlook.Coming {
 		w.idleSince = time.Time{}
-		return nil
+		return w.shortWaitRefusal(outlook, now)
 	}
 	if w.idleSince.IsZero() {
 		w.idleSince = now

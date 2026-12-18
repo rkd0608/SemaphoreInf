@@ -39,6 +39,24 @@ resource "aws_s3_bucket_versioning" "artifacts" {
   }
 }
 
+# Hardening E16: ClickHouse backups are kept 30 days. The rule touches only that prefix.
+resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
+  bucket = aws_s3_bucket.artifacts.id
+  rule {
+    id     = "clickhouse-backups"
+    status = "Enabled"
+    filter {
+      prefix = "clickhouse-backups/"
+    }
+    expiration {
+      days = 30
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+  }
+}
+
 module "turn" {
   source     = "../modules/staging-turn"
   depends_on = [aws_route_table_association.public]
@@ -63,12 +81,48 @@ module "turn" {
   token_arn       = "arn:aws:ssm:${var.region}:${var.account_id}:parameter/semaphore/${var.run_id}/turn-control-token"
 }
 
+# The second relay (hardening E15), in zone 1 under its own hostname. A separate module call
+# keeps the first relay's state address unchanged.
+module "turn_b" {
+  source     = "../modules/staging-turn"
+  count      = var.turn_count > 1 ? 1 : 0
+  depends_on = [aws_route_table_association.public]
+
+  run_id         = var.run_id
+  name_suffix    = "-b"
+  hostname       = "${var.run_id}-b.${var.turn_hostname}"
+  public_zone_id = var.public_zone_id
+  network = {
+    vpc_id                    = aws_vpc.staging.id
+    public_subnet_id          = aws_subnet.public[1].id
+    gateway_security_group_id = aws_security_group.gateway.id
+    worker_security_group_id  = aws_security_group.worker.id
+  }
+  relay_ami       = var.relay_ami
+  instance_type   = var.relay_instance_type
+  client_cidr     = var.operator_cidr
+  turn_ports      = var.turn_ports
+  worker_ice_port = var.worker_ice_port
+  binary_arn      = "${aws_s3_bucket.artifacts.arn}/bootstrap/sema-app"
+  # Both relays share one control token, so a gateway holds one secret. Accepted risk: one
+  # compromised relay host can assign and revoke on the other too (per-relay tokens would need a
+  # token map in the gateway).
+  token_arn = "arn:aws:ssm:${var.region}:${var.account_id}:parameter/semaphore/${var.run_id}/turn-control-token"
+}
+
 output "turn_instance_id" {
   value = module.turn.instance_id
 }
 
 output "relay_settings" {
   value = module.turn.relay_settings
+}
+
+# Every relay, for the gateways' --turn-control-url list and the deploy tool's relay hosts.
+output "relays" {
+  value = merge({ relay = module.turn.relay_settings }, {
+    for m in module.turn_b : "relay-b" => merge(m.relay_settings, { instance_id = m.instance_id })
+  })
 }
 
 output "artifact_bucket" {

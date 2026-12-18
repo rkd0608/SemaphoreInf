@@ -88,7 +88,19 @@ type Store struct {
 	startGuard *StartGuardPolicy
 	// placementCUDA holds the GPU placements' driver facts for the deploy preflight (ADR-145).
 	placementCUDA []PlacementCUDA
+	// memberGrace is how long past its lease a member stays alive when renewal could not
+	// reach the database (hardening 2026-12-17): renewal revives such a lease and no sweep
+	// ends its sessions until the grace is over. Every member of one directory must use the
+	// same value. Zero is the old rule: a lapsed lease never revives.
+	memberGrace time.Duration
 }
+
+// SetMemberOutageGrace sets the database-outage grace (SEMA_GATEWAY_DB_OUTAGE_GRACE). Call it
+// before the store is shared.
+func (s *Store) SetMemberOutageGrace(grace time.Duration) { s.memberGrace = max(grace, 0) }
+
+// MemberOutageGrace is the database-outage grace in force.
+func (s *Store) MemberOutageGrace() time.Duration { return s.memberGrace }
 
 // livenessConns is the dedicated lease-renewal pool size: one renewal at a time, plus one
 // spare while a broken connection is replaced.
@@ -115,6 +127,9 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	}
 	return &Store{pool: pool, liveness: liveness}, nil
 }
+
+// Ping checks that the database answers (the API's /readyz).
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 // Close releases the pools.
 func (s *Store) Close() {
@@ -250,11 +265,13 @@ RETURNING epoch`, id, kind, address, secs(ttl)).Scan(&epoch)
 	return Member{ID: id, Kind: kind, Epoch: epoch, TTL: ttl}, nil
 }
 
-// Renew extends a live lease. A lapsed lease never revives: the caller must rejoin.
+// Renew extends a live lease. A lease that lapsed revives only within the outage grace (the
+// database was unreachable, and no sweep has ended its sessions); otherwise the caller must
+// rejoin.
 func (s *Store) Renew(ctx context.Context, m Member) error {
 	tag, err := s.renewalPool().Exec(ctx, `
 UPDATE app_members SET renewed_at = now(), expires_at = now() + make_interval(secs => $3::float8)
-WHERE member_id=$1 AND epoch=$2 AND expires_at > now()`, m.ID, m.Epoch, secs(m.TTL))
+WHERE member_id=$1 AND epoch=$2 AND expires_at > now() - make_interval(secs => $4::float8)`, m.ID, m.Epoch, secs(m.TTL), s.memberGrace.Seconds())
 	if err != nil {
 		return err
 	}
@@ -304,8 +321,11 @@ func (s *Store) Leave(ctx context.Context, m Member) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM app_members WHERE member_id=$1 AND epoch=$2 FOR UPDATE`, m.ID, m.Epoch); err != nil {
 		return err
 	}
+	// A clean stop expires the lease past the outage grace, so it settles now and a renewal
+	// still in flight cannot revive it.
 	if _, err := tx.Exec(ctx, `
-UPDATE app_members SET expires_at = now() WHERE member_id=$1 AND epoch=$2 AND expires_at > now()`, m.ID, m.Epoch); err != nil {
+UPDATE app_members SET expires_at = now() - make_interval(secs => $3::float8) - interval '1 millisecond'
+WHERE member_id=$1 AND epoch=$2 AND expires_at > now() - make_interval(secs => $3::float8)`, m.ID, m.Epoch, s.memberGrace.Seconds()); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

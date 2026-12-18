@@ -47,6 +47,7 @@ func newPrefetchHarness(t *testing.T) *prefetchHarness {
 		h.states = append(h.states, state)
 		h.mu.Unlock()
 	})
+	h.p.backoff = time.Millisecond
 	h.p.pull = func(ctx context.Context, _, image string, _ appsecret.RegistryAuth) error {
 		h.mu.Lock()
 		h.pulls = append(h.pulls, image)
@@ -105,12 +106,15 @@ func TestImagePrefetchFallsBackToTheAgentsPull(t *testing.T) {
 	t.Run("failed pull", func(t *testing.T) {
 		h := newPrefetchHarness(t)
 		h.p.Start(t.Context(), prefetchImage(), prefetchSource)
-		h.release <- errors.New("registry refused")
+		for range imagePrefetchAttempts {
+			h.release <- errors.New("registry refused")
+		}
 		if h.p.Ready(t.Context(), prefetchMirror) {
 			t.Fatal("a failed prefetch was reported ready")
 		}
-		if _, states := h.snapshot(); strings.Join(states, ",") != "started,failed" {
-			t.Fatalf("reported states = %v", states)
+		pulls, states := h.snapshot()
+		if strings.Join(states, ",") != "started,failed" || len(pulls) != imagePrefetchAttempts {
+			t.Fatalf("reported states = %v after %d pulls", states, len(pulls))
 		}
 	})
 	t.Run("image gone", func(t *testing.T) {
@@ -201,5 +205,88 @@ func TestImagePrefetchStartsOnlyVerifiedMirrorPulls(t *testing.T) {
 	h.p.auth = nil
 	if h.p.Start(t.Context(), prefetchImage(), prefetchSource) {
 		t.Error("prefetch without a placement credential")
+	}
+}
+
+// A failed pull is retried with backoff before the prefetch gives up.
+func TestImagePrefetchRetriesAFailedPull(t *testing.T) {
+	h := newPrefetchHarness(t)
+	h.p.Start(t.Context(), prefetchImage(), prefetchSource)
+	h.release <- errors.New("registry hiccup")
+	h.release <- nil
+	if !h.p.Ready(t.Context(), prefetchMirror) {
+		t.Fatal("a pull that succeeded on retry was not ready")
+	}
+	pulls, states := h.snapshot()
+	if len(pulls) != 2 || strings.Join(states, ",") != "started,pulled" {
+		t.Fatalf("pulls %v states %v", pulls, states)
+	}
+}
+
+// A failed prefetch does not stick: a later start (a rejoin) prefetches again, and a rejoin for
+// another revision's image replaces a prefetch still running for the old one.
+func TestImagePrefetchStartsAgainAfterFailureOrANewReference(t *testing.T) {
+	h := newPrefetchHarness(t)
+	h.p.attempts = 1
+	h.p.Start(t.Context(), prefetchImage(), prefetchSource)
+	h.release <- errors.New("registry refused")
+	if h.p.Ready(t.Context(), prefetchMirror) {
+		t.Fatal("failed prefetch ready")
+	}
+	if !h.p.Start(t.Context(), prefetchImage(), prefetchSource) {
+		t.Fatal("a failed prefetch was not started again")
+	}
+	h.release <- nil
+	if !h.p.Ready(t.Context(), prefetchMirror) {
+		t.Fatal("the second prefetch was not ready")
+	}
+	if pulls, _ := h.snapshot(); len(pulls) != 2 {
+		t.Fatalf("pulls %v", pulls)
+	}
+
+	digest := strings.Repeat("d4", 32)
+	other := &appspec.ResolvedImage{
+		Reference: "registry.example.test/org/app@sha256:" + digest, ConfigDigest: "sha256:" + strings.Repeat("e", 64),
+		Platform: appspec.ExactImagePlatform, PullReference: "cr.eu-north1.nebius.cloud/mirror/app@sha256:" + digest,
+	}
+	h2 := newPrefetchHarness(t)
+	h2.p.Start(t.Context(), prefetchImage(), prefetchSource)
+	if !h2.p.Start(t.Context(), other, other.Reference) {
+		t.Fatal("a rejoin for a new image did not prefetch it")
+	}
+	h2.release <- nil
+	if !h2.p.Ready(t.Context(), other.Pull()) {
+		t.Fatal("the new reference was not ready")
+	}
+	if h2.p.Ready(t.Context(), prefetchMirror) {
+		t.Fatal("the replaced reference still answered")
+	}
+}
+
+// A pull that finishes as a start gives up waiting reports what it did: pulled, not failed.
+func TestImagePrefetchAbandonedButPulledReportsPulled(t *testing.T) {
+	h := newPrefetchHarness(t)
+	finished := make(chan struct{})
+	h.p.pull = func(ctx context.Context, _, image string, _ appsecret.RegistryAuth) error {
+		<-ctx.Done() // the start's wait ended and cancelled us, but the image had already landed
+		close(finished)
+		return nil
+	}
+	h.p.Start(t.Context(), prefetchImage(), prefetchSource)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if h.p.Ready(ctx, prefetchMirror) {
+		t.Fatal("ready before the pull finished")
+	}
+	<-finished
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, states := h.snapshot(); len(states) == 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, states := h.snapshot(); strings.Join(states, ",") != "started,pulled" {
+		t.Fatalf("reported states = %v", states)
 	}
 }

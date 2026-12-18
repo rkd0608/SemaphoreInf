@@ -113,6 +113,10 @@ func (rp *RealtimeProxy) serveClientSecrets(w http.ResponseWriter, r *http.Reque
 		rp.revokeClientSecret(w, r, key)
 		return
 	}
+	if err := rp.takeShared(ctx, "mint:org:"+minter.OrgID, rp.cfg.OrgMintsPerMinute, rp.cfg.OrgMintBurst); err != nil {
+		rp.writeError(w, err)
+		return
+	}
 	var req clientSecretRequest
 	if err := decodeStrict(w, r, &req); err != nil {
 		rp.writeError(w, err)

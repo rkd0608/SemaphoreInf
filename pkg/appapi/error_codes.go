@@ -40,6 +40,7 @@ var (
 	codeListPaging         = ErrorCode{"list_requires_paging", http.StatusUnprocessableEntity, "This list is too long to return at once.", "Request page 1 and follow next_after."}
 	codeInsufficientCredit = ErrorCode{"insufficient_credit", http.StatusPaymentRequired, "The organization's credit does not cover this request.", "Add credit in the console."}
 	codeSpendLimit         = ErrorCode{"spend_limit_reached", http.StatusPaymentRequired, "The request would pass the monthly spending limit.", "Raise the limit in the console."}
+	codeReplaceGap         = ErrorCode{"replace_gap_unconfirmed", http.StatusConflict, "Replacing this worker would drain it before a new one is ready, because scaling.max_replicas is full.", "Repeat with sema-app app replace --allow-gap to accept the gap in service, or raise scaling.max_replicas."}
 	codeImageCUDA          = ErrorCode{"image_cuda_incompatible", http.StatusUnprocessableEntity, "The image is built for a newer CUDA major version than the drivers of every GPU worker that could run it.", "Use an image built for the CUDA version the message names, such as a vLLM -cu129 build."}
 )
 
@@ -49,7 +50,7 @@ var ErrorCodes = []ErrorCode{
 	codeConflict, codeTooLarge, codeUnprocessable, codeRateLimited, codeInternal, codeUnavailable,
 	codeStageRequired, codeCandidateUnready, codeSecretsUnavailable, codeSuspensionPending,
 	codeOrgArchiving, codeResourceState, codeStagedLimit, codePushRateLimited, codeListPaging,
-	codeInsufficientCredit, codeSpendLimit, codeImageCUDA,
+	codeInsufficientCredit, codeSpendLimit, codeImageCUDA, codeReplaceGap,
 	codeLicenceAgreementRequired, codeLicenceNonCommercial, codeLicenceUnderReview,
 	codeCatalogCopyNameTaken, codePaidAccountRequired, codeCatalogCopyUnsupported,
 }

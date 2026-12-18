@@ -19,7 +19,7 @@ billing systems to keep consistent.
 
 | Layer | What | Where | How many |
 | --- | --- | --- | --- |
-| Control plane | API, controller, PostgreSQL (state, admission, usage), ClickHouse (time series, ADR-101), console, billing | One home region (AWS `us-east-1`) | One, made highly available in place |
+| Control plane | API, controller, PostgreSQL (state, admission, usage), ClickHouse (time series, ADR-101), console, billing | One home region (AWS `eu-north-1`; corrected 2026-12-17, prod and stage run there, see `infra/terraform/envs/*/main.tf`) | One, made highly available in place |
 | Regional edge | Durable gateways and a TURN relay | Next to each GPU region | One per region that carries sessions |
 | Worker pool | Workers of one provider, region and machine profile (a *placement*) | Any provider | Many |
 

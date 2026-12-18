@@ -51,15 +51,21 @@ const (
 	noticeInPlaceGap  = "scaling.max_replicas leaves no room for a second worker, so this worker drains first and a new one is allocated after it: expect a gap in service until the new worker is ready."
 )
 
-// replacePlan decides how one worker is replaced. A worker serving no ready replica is replaced
-// in place: there is nothing to keep serving while a new one starts. A serving worker surges
+// ErrReplaceGapUnconfirmed is a replace that would drain a serving worker before a new one exists
+// (scaling.max_replicas is full) without the caller confirming the gap in service.
+var ErrReplaceGapUnconfirmed = errors.New("appdir: replacing this worker leaves a gap in service; confirm with allow_gap")
+
+// replacePlan decides how one worker is replaced. A worker with no ready or starting replica is
+// replaced in place: there is nothing to keep serving while a new one starts. A starting replica
+// counts as serving (hardening 2026-12-17): it is about to take traffic, and draining it in place
+// lost a worker that a rollout or scale-up was waiting for. A serving worker surges
 // unless scaling.max_replicas leaves no room for one more worker beside those that existed when
 // the replacement was requested (worker included); then it too is replaced in place, with a gap. Without this a
 // max_replicas 1 app waited forever for a surge worker the scaler could never start.
 func replacePlan(ctx context.Context, tx pgx.Tx, org, app, revision, worker string, requested time.Time) (mode, notice string, err error) {
 	var serving bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_replicas WHERE agent_id=$1 AND app=$2
- AND org_revision_id=$3 AND state IN ('ready','draining','recycling'))`, worker, app, revision).Scan(&serving); err != nil {
+ AND org_revision_id=$3 AND state IN ('starting','ready','draining','recycling'))`, worker, app, revision).Scan(&serving); err != nil {
 		return "", "", err
 	}
 	if !serving {
@@ -136,7 +142,9 @@ WHERE agent_id=$1 AND org_revision_id IS NOT NULL AND state IN ('starting','read
 }
 
 // ReplaceOrgWorker asks for a new worker before the old one is drained.
-func (s *Store) ReplaceOrgWorker(ctx context.Context, token, org, app, worker string) (WorkerReplacement, error) {
+// A replace that would leave a gap in service (scaling.max_replicas full, so the serving worker
+// drains before its successor exists) is refused with ErrReplaceGapUnconfirmed unless allowGap.
+func (s *Store) ReplaceOrgWorker(ctx context.Context, token, org, app, worker string, allowGap bool) (WorkerReplacement, error) {
 	var out WorkerReplacement
 	err := s.orgTx(ctx, token, org, OrgWriteDeploy, true, func(tx pgx.Tx, actor orgActor) error {
 		scoped, err := actor.scopedApp(app)
@@ -182,6 +190,9 @@ FROM app_worker_replacements WHERE worker_id=$1 AND state='pending'`, worker).
 			if err != nil || mode != replaceInPlace {
 				return err
 			}
+			if notice == noticeInPlaceGap && !allowGap {
+				return ErrReplaceGapUnconfirmed
+			}
 			if err := tx.QueryRow(ctx, `UPDATE app_worker_replacements SET state='done',done_at=clock_timestamp()
  WHERE replacement_id=$1 RETURNING state, done_at`, out.ID).Scan(&out.State, &out.DoneAt); err != nil {
 				return err
@@ -200,6 +211,9 @@ FROM app_worker_replacements WHERE worker_id=$1 AND state='pending'`, worker).
 		mode, notice, err := replacePlan(ctx, tx, org, resolvedApp, revision, worker, now)
 		if err != nil {
 			return err
+		}
+		if notice == noticeInPlaceGap && !allowGap {
+			return ErrReplaceGapUnconfirmed
 		}
 		out = WorkerReplacement{ID: newOrgID("rpl_"), Worker: worker, App: resolvedApp, Revision: revision, State: replacementPending,
 			RequestedBy: actor.id, Mode: mode, Notice: notice}
@@ -353,6 +367,9 @@ func (s *Store) finishReplacement(ctx context.Context, id, org, app, worker stri
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return false, err
 	}
+	// A gap in service needs the operator's confirmation (allow_gap), which a pending row does not
+	// carry; only a recent request is finished with a gap, as before, for rows recorded before
+	// confirmation existed.
 	staleGap := notice == noticeInPlaceGap && now.Sub(requested) > inPlaceReconcileWindow
 	if mode == replaceInPlace && !staleGap {
 		if _, err := tx.Exec(ctx, `UPDATE app_worker_replacements SET state='done',done_at=clock_timestamp() WHERE replacement_id=$1`, id); err != nil {

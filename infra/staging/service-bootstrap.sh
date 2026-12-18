@@ -12,7 +12,8 @@ for name in RUN_ID REGION BUCKET AGENT_SHA256 RDS_CA_SHA256 DB_ADDRESS DB_SECRET
   [ -n "$value" ] || { echo "missing $name" >&2; exit 2; }
 done
 case "$NODE_NAME" in
-  api|controller) role=$NODE_NAME ;;
+  api|api-b) role=api ;;
+  controller|controller-b) role=controller ;;
   gateway-a|gateway-b) role=gateway ;;
   *) echo 'invalid staging node' >&2; exit 2 ;;
 esac
@@ -240,16 +241,20 @@ if role == "api":
     })
     credentials = {"SEMA_WORKER_INGRESS_CA_CERT": "ca.pem", "SEMA_WORKER_INGRESS_CA_KEY": "ca-key.pem"}
 elif role == "gateway":
-    relay = urlsplit(settings["turn_control_url"])
-    require(relay.hostname and relay.scheme == "http" and relay.port == 8099
-            and relay.path == "" and not relay.query and not relay.fragment
-            and relay.username is None and relay.netloc == f"{relay.hostname}:8099"
-            and IPv4Address(relay.hostname).is_private, "private relay URL")
+    # One relay URL, or several comma-separated (one per zone, hardening E15).
+    relay_urls = settings["turn_control_url"].split(",")
+    require(1 <= len(relay_urls) <= 2 and len(set(relay_urls)) == len(relay_urls), "relay URL count")
+    for raw_url in relay_urls:
+        relay = urlsplit(raw_url)
+        require(relay.hostname and relay.scheme == "http" and relay.port == 8099
+                and relay.path == "" and not relay.query and not relay.fragment
+                and relay.username is None and relay.netloc == f"{relay.hostname}:8099"
+                and IPv4Address(relay.hostname).is_private, "private relay URL")
     token = (root / "token").read_text().removesuffix("\n")
     require(re.fullmatch(r"[a-f0-9]{64}", token), "TURN control token")
     values["SEMA_TURN_CONTROL_TOKEN"] = token
     command = (f"durable-gateway --id {environ['NODE_NAME']}-{run_id} --listen {private_ip}:8081"
-               f" --session-grants --turn-control-url {relay.geturl()}"
+               f" --session-grants --turn-control-url {','.join(relay_urls)}"
                " --allowed-origins http://127.0.0.1:8783"
                # ADR-094: two 5 s balancer checks, then the target group's 30 s drain.
                " --readiness-wait 10s --drain-timeout 30s")
@@ -290,11 +295,11 @@ else:
     # run s5-20261214-0317-8d36).
     values.setdefault("SEMA_WORKER_EC2_REGION", environ["REGION"])
     if fleet is None:
-        command = (f"controller --id controller-{run_id} --cluster {run_id} --provider ec2"
+        command = (f"controller --id controller-{run_id} --cluster {run_id} --leader-id {environ['NODE_NAME']} --provider ec2"
                    f" --max-allocations 2 --instance-hourly-cost-micros {price}")
     else:
         # Prices and caps are in the catalog (ADR-106).
-        command = (f"controller --id controller-{run_id} --cluster {run_id}"
+        command = (f"controller --id controller-{run_id} --cluster {run_id} --leader-id {environ['NODE_NAME']}"
                    " --provider-catalog /opt/semaphore/providers.json"
                    f" --provider-profile {','.join(fleet['profiles'])} --max-allocations 2")
 

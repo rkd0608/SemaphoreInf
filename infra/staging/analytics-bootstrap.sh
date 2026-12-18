@@ -42,6 +42,8 @@ image=$(docker load -q -i "$scratch/clickhouse.tar" | sed -n 's/^Loaded image: /
 
 conf=/etc/semaphore-clickhouse
 install -d -m 0755 "$conf" /var/lib/semaphore-clickhouse
+# Writable only by the ClickHouse server (uid 101 in its image); root uploads it.
+install -d -m 0750 -o 101 -g 101 /var/lib/semaphore-clickhouse-backups
 cat >"$conf/low-memory.xml" <<'XML'
 <!-- Staging ClickHouse (ADR-101) on a 2 GiB t2.small: small caches, quiet logs, no system log
      tables. The console's events and per-minute rollups are a few thousand rows per run. -->
@@ -66,6 +68,11 @@ cat >"$conf/low-memory.xml" <<'XML'
     <processors_profile_log remove="1"/>
     <asynchronous_insert_log remove="1"/>
     <backup_log remove="1"/>
+    <!-- Hardening E16: the daily backup writes here; the host ships it to S3. -->
+    <backups>
+        <allowed_disk>default</allowed_disk>
+        <allowed_path>/backups/</allowed_path>
+    </backups>
     <blob_storage_log remove="1"/>
 </clickhouse>
 XML
@@ -108,7 +115,43 @@ docker run -d --name clickhouse --restart unless-stopped \
   -v "$conf/low-memory.xml:/etc/clickhouse-server/config.d/zz-low-memory.xml:ro" \
   -v "$conf/users.xml:/etc/clickhouse-server/users.d/zz-sema.xml:ro" \
   -v /var/lib/semaphore-clickhouse:/var/lib/clickhouse \
+  -v /var/lib/semaphore-clickhouse-backups:/backups \
   "$image" >/dev/null
+
+# Hardening E16: a daily backup of the analytics database to
+# s3://$BUCKET/clickhouse-backups/<date>/ (expired by the bucket lifecycle). ClickHouse writes it
+# to a local volume and the host, which holds the instance role, uploads it. A restore is in
+# docs/operations/disaster-recovery.md.
+cat >/usr/local/sbin/semaphore-clickhouse-backup <<SH
+#!/bin/sh
+set -eu
+day=\$(date -u +%Y-%m-%dT%H%M%SZ)
+rm -rf /var/lib/semaphore-clickhouse-backups/*
+docker exec clickhouse clickhouse-client --query "BACKUP DATABASE analytics TO File('/backups/\$day/')" >/dev/null
+aws s3 sync --only-show-errors --no-follow-symlinks --region "$REGION" "/var/lib/semaphore-clickhouse-backups/\$day/" "s3://$BUCKET/clickhouse-backups/\$day/"
+rm -rf "/var/lib/semaphore-clickhouse-backups/\$day"
+SH
+chmod 0755 /usr/local/sbin/semaphore-clickhouse-backup
+cat >/etc/systemd/system/semaphore-clickhouse-backup.service <<'UNIT'
+[Unit]
+Description=Back up the analytics ClickHouse database to S3
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/semaphore-clickhouse-backup
+UNIT
+cat >/etc/systemd/system/semaphore-clickhouse-backup.timer <<'UNIT'
+[Unit]
+Description=Daily analytics ClickHouse backup
+[Timer]
+OnCalendar=*-*-* 03:17:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now semaphore-clickhouse-backup.timer >/dev/null
 
 for _ in $(seq 1 60); do
   if curl -fsS --max-time 2 "http://$SERVICE_IP:8123/ping" >/dev/null 2>&1; then

@@ -10,7 +10,7 @@
     "stage": {
       "enabled": false,
       "canary_org": "",
-      "api_origin": "",
+      "api_origin": "https://api.stage.semafore.app",
       "results_bucket": "",
       "key_parameter_prefix": "/semaphore/stage/canary",
       "apps": [

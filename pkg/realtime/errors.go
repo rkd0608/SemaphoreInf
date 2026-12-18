@@ -74,7 +74,11 @@ var (
 	ErrModelRetired         = &Error{Status: http.StatusGone, Code: "model_retired", Param: "model"}
 	ErrConcurrencyLimit     = &Error{Status: http.StatusTooManyRequests, Code: "concurrency_limit_reached", Message: "the organization is at its live realtime session limit", RetryAfter: time.Second}
 	ErrQueueFull            = &Error{Status: http.StatusTooManyRequests, Code: "queue_full", Message: "too many sessions are waiting for this model", RetryAfter: time.Second}
-	ErrCapacityBusy         = &Error{Status: http.StatusServiceUnavailable, Code: "capacity_busy", Message: "no capacity is available for this model right now", RetryAfter: time.Second}
-	ErrCapacityStarting     = &Error{Status: http.StatusServiceUnavailable, Code: "capacity_starting", Message: "capacity for this model is starting", RetryAfter: time.Second}
-	ErrOverloaded           = &Error{Status: http.StatusServiceUnavailable, Code: "overloaded", Message: "the gateway is overloaded", RetryAfter: time.Second}
+	// ErrModelSessionLimit is a metered (catalog) model at the session cap its owner set: a
+	// limit of ours, not the payer's and not a lack of workers, so it neither sheds playground
+	// sessions nor counts as capacity demand (hardening 2026-12-17; was capacity_busy).
+	ErrModelSessionLimit = &Error{Status: http.StatusServiceUnavailable, Code: "model_session_limit", Message: "this model is at its live session limit", RetryAfter: time.Second}
+	ErrCapacityBusy      = &Error{Status: http.StatusServiceUnavailable, Code: "capacity_busy", Message: "no capacity is available for this model right now", RetryAfter: time.Second}
+	ErrCapacityStarting  = &Error{Status: http.StatusServiceUnavailable, Code: "capacity_starting", Message: "capacity for this model is starting", RetryAfter: time.Second}
+	ErrOverloaded        = &Error{Status: http.StatusServiceUnavailable, Code: "overloaded", Message: "the gateway is overloaded", RetryAfter: time.Second}
 )

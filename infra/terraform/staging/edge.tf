@@ -120,7 +120,7 @@ locals {
   # that wait, and must not cut connections before the drain ends.
   gateway_drain_seconds = 30
   health_checks = {
-    api     = { path = "/", matcher = "200-499", deregistration_delay = 30 }
+    api     = { path = "/readyz", matcher = "200", deregistration_delay = 30 }
     gateway = { path = "/readyz", matcher = "200", deregistration_delay = local.gateway_drain_seconds }
   }
 }
