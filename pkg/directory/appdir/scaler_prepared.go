@@ -96,6 +96,8 @@ type preparedScheduler interface {
 	retireOne(ctx context.Context, app, revision string, cfg ScalerConfig) (bool, error)
 	// replacementCounts is how many pending replaces add one to desired capacity.
 	replacementCounts(ctx context.Context) (map[string]int, error)
+	// demandSignals reads the demand policy's extra inputs (refusals, catalog tiers).
+	demandSignals(ctx context.Context, p DemandPolicy) (demandSignals, error)
 }
 
 // singleScheduler is one allocator: the cluster cap bounds its starts.
@@ -129,6 +131,10 @@ func (s singleScheduler) replacementCounts(ctx context.Context) (map[string]int,
 	return s.a.cfg.Store.pendingReplacements(ctx)
 }
 
+func (s singleScheduler) demandSignals(ctx context.Context, p DemandPolicy) (demandSignals, error) {
+	return s.a.cfg.Store.readDemandSignals(ctx, p)
+}
+
 // scalePrepared allocates dedicated workers up to demand and retires idle ones. A revision
 // whose artifacts are unprepared or whose pinned secrets are unavailable is skipped until it
 // becomes allocatable; that is a release state, not a controller error.
@@ -150,11 +156,14 @@ func scalePreparedWith(ctx context.Context, sched preparedScheduler, cfg ScalerC
 	if err != nil {
 		return err
 	}
+	signals, err := sched.demandSignals(ctx, cfg.Demand)
+	if err != nil {
+		return err
+	}
 	for _, d := range apps {
-		capacity := d.spec.Capacity()
-		replicas := (d.held + d.waiters + capacity - 1) / capacity
-		desired := min(max(d.spec.Scaling.MinWarm, replicas)+replacing[replacementKey(d.rec.TenantID, d.rec.App, d.revision)], d.spec.Scaling.MaxReplicas)
-		if d.waiters == 0 && d.alive > desired {
+		desired := min(desiredReplicas(d, signals, cfg.Demand, replacing[replacementKey(d.rec.TenantID, d.rec.App, d.revision)]), d.spec.Scaling.MaxReplicas)
+		refused := signals.refusals[refusalKey{d.rec.TenantID, d.rec.App}] > 0
+		if d.waiters == 0 && !refused && d.alive > desired {
 			d.desired = desired
 			surplus = append(surplus, d)
 		}

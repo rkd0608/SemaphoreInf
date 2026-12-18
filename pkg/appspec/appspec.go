@@ -98,6 +98,10 @@ type Scaling struct {
 	MinWarm int `json:"min_warm"`
 	// MaxReplicas is the most replicas the app may run, 1-64.
 	MaxReplicas int `json:"max_replicas"`
+	// HeadroomPercent keeps this much spare capacity above the sessions held, 0-100: with 20,
+	// the scaler runs enough replicas for 1.2 times the held sessions. 0 (the default) keeps
+	// none.
+	HeadroomPercent int `json:"headroom_percent,omitempty"`
 }
 
 type Spec struct {
@@ -332,6 +336,9 @@ func (s Spec) Validate() error {
 	}
 	if s.Scaling.MaxReplicas < 1 || s.Scaling.MaxReplicas > 64 || s.Scaling.MinWarm < 0 || s.Scaling.MinWarm > s.Scaling.MaxReplicas {
 		return errors.New("app spec: scaling requires 0 <= min_warm <= max_replicas and max_replicas of 1-64")
+	}
+	if s.Scaling.HeadroomPercent < 0 || s.Scaling.HeadroomPercent > 100 {
+		return errors.New("app spec: scaling.headroom_percent must be 0-100")
 	}
 	seen := make(map[string]bool)
 	for _, item := range s.Env {

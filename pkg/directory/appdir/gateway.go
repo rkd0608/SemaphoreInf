@@ -49,7 +49,22 @@ type GatewayConfig struct {
 	AdmissionQueue       int
 	// CapacityWakeups enables the qualified Plan 25 D4 per-app queue and LISTEN path.
 	CapacityWakeups bool
-	Logger          *slog.Logger
+	// RefusalDemand records capacity refusals per app for the scaler (DemandPolicy.RefusalDemand),
+	// flushed every RefusalFlush (zero: 2 s) with the shared RefusalHalfLife (zero: 1 min).
+	RefusalDemand   bool
+	RefusalFlush    time.Duration
+	RefusalHalfLife time.Duration
+	// ShortWait, when set, bounds how long a session waits for capacity that is coming: if the
+	// app's next replica is not expected ready within it (from its start time and the app's
+	// typical start), the session is refused at once with capacity_starting and a Retry-After of
+	// that estimate, instead of holding its connection. Zero keeps today's wait (ADR-090).
+	ShortWait time.Duration
+	// FailoverRide, when set, lets an admission ride through a database failover: a new arrival
+	// is held while the breaker is open, and a connection failure is retried, for up to this long
+	// within the client's own deadline, instead of being refused at once. Zero keeps today's
+	// immediate refusal.
+	FailoverRide time.Duration
+	Logger       *slog.Logger
 }
 
 type gatewaySession struct {
@@ -84,6 +99,8 @@ type Gateway struct {
 	capacityMu        sync.Mutex
 	capacityQueues    map[string]*capacityQueue
 	capacityListening atomic.Bool
+	refusals          *refusalRecorder
+	counters          admissionCounters
 }
 
 type cachedKey struct {
@@ -139,8 +156,12 @@ func NewGateway(ctx context.Context, cfg GatewayConfig) (*Gateway, error) {
 		return nil, fmt.Errorf("appdir gateway: join: %w", err)
 	}
 	concurrency, queue := admissionLimits(cfg)
-	return &Gateway{cfg: cfg, member: member, sessions: map[string]*gatewaySession{}, keys: map[string]cachedKey{}, serving: newServingCache(),
-		admissions: newAdmissionLimiter(concurrency, queue), breaker: newAdmissionBreaker()}, nil
+	g := &Gateway{cfg: cfg, member: member, sessions: map[string]*gatewaySession{}, keys: map[string]cachedKey{}, serving: newServingCache(),
+		admissions: newAdmissionLimiter(concurrency, queue), breaker: newAdmissionBreaker()}
+	if cfg.RefusalDemand {
+		g.refusals = newRefusalRecorder()
+	}
+	return g, nil
 }
 
 // Serving reports whether this gateway still holds its directory lease (ADR-094 readiness).
@@ -223,8 +244,23 @@ func (g *Gateway) acquire(ctx context.Context, tenant, app string, claim *grantC
 	return lease, err
 }
 
-// acquireMember also returns the gateway incarnation that admitted the session.
+// acquireMember also returns the gateway incarnation that admitted the session. It counts the
+// outcome, and records a capacity refusal as demand when RefusalDemand is on.
 func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *grantClaim) (appcontrol.Lease, Member, error) {
+	lease, member, err := g.admitMember(ctx, tenant, app, claim)
+	switch {
+	case err == nil:
+		g.counters.admitted.Add(1)
+	case capacityRefusal(err):
+		g.counters.capacityRefused.Add(1)
+		g.refusals.note(tenant, app)
+	default:
+		g.counters.otherRefused.Add(1)
+	}
+	return lease, member, err
+}
+
+func (g *Gateway) admitMember(ctx context.Context, tenant, app string, claim *grantClaim) (appcontrol.Lease, Member, error) {
 	rec, spec, err := g.cachedServingApp(ctx, tenant, app)
 	if err == nil {
 		err = checkTransport(spec, claim)
@@ -285,16 +321,20 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			}
 			if allowed, retryAt := g.breaker.allow(); !allowed {
 				// The database is failing (plan 25 D3, P7): refuse a new arrival at once, and
-				// hold a session already in line until the breaker lets a probe through.
+				// hold a session already in line until the breaker lets a probe through. With
+				// FailoverRide a new arrival is held too, up to that bound (hardening F20).
 				done()
-				if first {
+				if first && !wait.ridingFailover() {
 					return appcontrol.Lease{}, Member{}, appcontrol.ErrOverloaded
 				}
 				if refusal := wait.expired(); refusal != nil {
 					return appcontrol.Lease{}, Member{}, refusal
 				}
+				if wait.failoverSpent() {
+					return appcontrol.Lease{}, Member{}, appcontrol.ErrOverloaded
+				}
 				hold := time.Until(retryAt)
-				if limit := time.Until(wait.slotLimit()); limit < hold {
+				if limit := time.Until(wait.rideLimit()); limit < hold {
 					hold = limit
 				}
 				select {
@@ -398,6 +438,16 @@ func (g *Gateway) acquireMember(ctx context.Context, tenant, app string, claim *
 			}
 			admitted = true
 			return lease, member, nil
+		}
+		if databaseFailure(err) && wait.ridingFailover() && !wait.failoverSpent() && wait.expired() == nil {
+			// A connection lost to a failover: retry within the ride bound (hardening F20).
+			g.counters.failoverRetries.Add(1)
+			select {
+			case <-ctx.Done():
+				return appcontrol.Lease{}, Member{}, ctx.Err()
+			case <-time.After(failoverRetryDelay):
+			}
+			continue
 		}
 		if !errors.Is(err, ErrNoCapacity) && !errors.Is(err, ErrFenced) {
 			return appcontrol.Lease{}, Member{}, fmt.Errorf("app authority unavailable: %w", err)
@@ -583,6 +633,15 @@ func (g *Gateway) Run(ctx context.Context) error {
 	if g.cfg.Ingress != nil {
 		// Probes can take seconds; they run on their own loop and never delay lease renewal.
 		go g.probeLoop(ctx)
+	}
+	if g.refusals != nil {
+		every := g.cfg.RefusalFlush
+		if every <= 0 {
+			every = defaultRefusalFlush
+		}
+		go g.refusals.run(ctx, g.cfg.Store, every, g.cfg.RefusalHalfLife, func(err error) {
+			g.cfg.Logger.Warn("refusal demand flush failed; kept for the next flush", "error", err)
+		})
 	}
 	ticker := time.NewTicker(g.cfg.Tick)
 	defer ticker.Stop()

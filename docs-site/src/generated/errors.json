@@ -159,6 +159,13 @@
       "anchor": "image_cuda_incompatible"
     },
     {
+      "code": "replace_gap_unconfirmed",
+      "status": 409,
+      "meaning": "Replacing this worker would drain it before a new one is ready, because scaling.max_replicas is full.",
+      "fix": "Repeat with sema-app app replace --allow-gap to accept the gap in service, or raise scaling.max_replicas.",
+      "anchor": "replace_gap_unconfirmed"
+    },
+    {
       "code": "licence_agreement_required",
       "status": 403,
       "meaning": "The model's licence needs a recorded agreement with the licensor before it can be deployed dedicated.",

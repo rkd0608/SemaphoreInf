@@ -176,6 +176,10 @@ func (p *fleetPass) replacementCounts(ctx context.Context) (map[string]int, erro
 	return p.f.placements[0].Allocator.cfg.Store.pendingReplacements(ctx)
 }
 
+func (p *fleetPass) demandSignals(ctx context.Context, policy DemandPolicy) (demandSignals, error) {
+	return p.f.placements[0].Allocator.cfg.Store.readDemandSignals(ctx, policy)
+}
+
 func (p *fleetPass) hasRoom() bool {
 	for i, pl := range p.f.placements {
 		if p.open[i] < pl.MaxAllocations {

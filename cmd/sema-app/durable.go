@@ -101,9 +101,22 @@ func runDurable(command string, args []string) error {
 	clickhouseURL := flags.String("clickhouse-url", "", "controller and api: ClickHouse HTTP endpoint for console events and charts (credentials from SEMA_CLICKHOUSE_USER/PASSWORD; empty: the controller only prunes the outbox and the API serves no charts)")
 	clickhouseDB := flags.String("clickhouse-database", "analytics", "controller and api: ClickHouse database for console events")
 	metricsListen := flags.String("metrics-listen", "", "serve Prometheus metrics on this loopback or private IP:port (off when empty)")
+	refusalDemand := flags.Bool("refusal-demand", false, "durable-gateway and controller: count recently refused admissions as scaler demand (needs migration 0125 and the same setting on both roles)")
+	refusalHalfLife := flags.Duration("refusal-half-life", 0, "durable-gateway and controller: half-life of the refusal demand score (0: 1m; use the same value on both roles)")
+	refusalMaxStep := flags.Int("refusal-max-step", 0, "controller: most replicas refusals alone may add to one app (0: 2)")
+	catalogWarmTiers := flags.String("catalog-warm-tiers", "", "controller: comma-separated catalog serving tiers (preview, tuned) whose live paid models get --catalog-min-warm and --catalog-headroom-percent (empty: none)")
+	catalogMinWarm := flags.Int("catalog-min-warm", 0, "controller: warm floor for catalog models in --catalog-warm-tiers")
+	catalogHeadroom := flags.Int("catalog-headroom-percent", 0, "controller: spare capacity above held sessions for catalog models in --catalog-warm-tiers, 0-100")
+	shortWait := flags.Duration("short-wait", 0, "durable-gateway: wait at most this long for capacity that is coming, and refuse at once when the next replica is not expected within it (0: wait while capacity is coming, ADR-090)")
+	failoverRide := flags.Duration("failover-ride", 0, "durable-gateway: hold and retry admissions through a database failover for up to this long within the client's deadline (0: refuse at once)")
 	var slotLimits slotLimitFlags
 	slotLimits.register(flags)
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	demand := appdir.DemandPolicy{RefusalDemand: *refusalDemand, RefusalHalfLife: *refusalHalfLife, RefusalMaxStep: *refusalMaxStep,
+		CatalogTiers: splitOrigins(*catalogWarmTiers), CatalogMinWarm: *catalogMinWarm, CatalogHeadroomPercent: *catalogHeadroom}
+	if err := validateDemandPolicy(demand, *shortWait, *failoverRide); err != nil {
 		return err
 	}
 	if *metricsListen != "" && command == "migrate" {
@@ -263,7 +276,7 @@ func runDurable(command string, args []string) error {
 				go runComputeMeter(ctx, store)
 				go runHealthSummary(ctx, store)
 				return runFleetController(ctx, store, placements, *id, *cluster, *ttl, *maxAllocations,
-					scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: *provisionGrace}, fleetMetrics)
+					scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: *provisionGrace, demand: demand}, fleetMetrics)
 			}
 			factory, pricing = placements[0].factory, placements[0].pricing
 		}
@@ -298,7 +311,7 @@ func runDurable(command string, args []string) error {
 		go runCostBudgets(ctx, store)
 		go runComputeMeter(ctx, store)
 		go runHealthSummary(ctx, store)
-		return runController(ctx, store, provider, *id, *cluster, *ttl, scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: grace},
+		return runController(ctx, store, provider, *id, *cluster, *ttl, scaleTiming{idleAfter: *idleAfter, retireCooldown: *retireCooldown, provisionGrace: grace, demand: demand},
 			*maxAllocations, pricing, controllerMetrics)
 	}
 	relays, err := gatewayRelays(*turnControl, os.Getenv)
@@ -327,7 +340,8 @@ func runDurable(command string, args []string) error {
 		return err
 	}
 	store.SetAdmissionTimeouts(appdir.AdmissionTimeouts{Lock: *admissionLock, Statement: *admissionStatement})
-	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout, concurrency: *admissionConcurrency, waiting: *admissionQueue, capacityWakeups: *capacityWakeups}, drain, *sessionGrants, *serverTiming, splitOrigins(*allowedOrigins), relays, gatewayMetrics, links, *realtimeFront)
+	return runDurableGateway(ctx, store, *id, *listen, *ttl, admissionBounds{queue: *queue, scaleReaction: *scaleReaction, admission: *admissionTimeout, concurrency: *admissionConcurrency, waiting: *admissionQueue, capacityWakeups: *capacityWakeups,
+		refusalDemand: *refusalDemand, refusalHalfLife: *refusalHalfLife, shortWait: *shortWait, failoverRide: *failoverRide}, drain, *sessionGrants, *serverTiming, splitOrigins(*allowedOrigins), relays, gatewayMetrics, links, *realtimeFront)
 }
 
 type slotPlan struct {
@@ -568,7 +582,11 @@ func runContainedAgent(ctx context.Context, dir appdir.AgentDirectory, id, adver
 // runController owns provider allocations for one cluster and scales them to session demand
 // (ADR-059, ADR-061). A lost lease rejoins as a new controller epoch, resuming from the ledger.
 // scaleTiming is the controller's scale-down and worker start timing.
-type scaleTiming struct{ idleAfter, retireCooldown, provisionGrace time.Duration }
+type scaleTiming struct {
+	idleAfter, retireCooldown, provisionGrace time.Duration
+	// demand is the scaler's optional demand policy (hardening 2026-12-17).
+	demand appdir.DemandPolicy
+}
 
 func runController(ctx context.Context, store *appdir.Store, provider appdir.Provider, id, cluster string, ttl time.Duration, timing scaleTiming,
 	maxAllocations int, pricing appdir.Pricing, controllerMetrics *appdir.ControllerMetrics,
@@ -584,6 +602,7 @@ func runController(ctx context.Context, store *appdir.Store, provider appdir.Pro
 			err = appdir.RunScaler(ctx, appdir.ScalerConfig{
 				Allocator: alloc, Tick: time.Second, IdleAfter: timing.idleAfter, ProvisionGrace: timing.provisionGrace,
 				MaxAllocations: maxAllocations, Metrics: controllerMetrics, RetireCooldown: timing.retireCooldown,
+				Demand: timing.demand,
 			})
 		}
 		if ctx.Err() != nil {
@@ -679,6 +698,7 @@ func runFleetController(ctx context.Context, store *appdir.Store, selected []cat
 			err = appdir.RunFleet(ctx, fleet, appdir.ScalerConfig{
 				Tick: time.Second, IdleAfter: timing.idleAfter, RetireCooldown: timing.retireCooldown,
 				ProvisionGrace: workerProvisionGrace(providers[0], timing.provisionGrace), Metrics: metrics,
+				Demand: timing.demand,
 			})
 		}
 		if ctx.Err() != nil {
@@ -1092,6 +1112,10 @@ type admissionBounds struct {
 	// concurrency and waiting are the per-gateway admission limit and its queue (plan 25 D3);
 	// zero uses the defaults derived from the pool.
 	concurrency, waiting int
+	// Hardening 2026-12-17, each off by default: refusals as demand, the short wait and the
+	// failover ride (appdir.GatewayConfig).
+	refusalDemand                            bool
+	refusalHalfLife, shortWait, failoverRide time.Duration
 }
 
 // drainBounds is the durable gateway's planned stop (ADR-094): readiness fails for
@@ -1133,7 +1157,8 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	}
 	defer stopLinks()
 	cfg := appdir.GatewayConfig{Store: store, ID: id, Address: listen, TTL: ttl, QueueTimeout: bounds.queue, ScaleReaction: bounds.scaleReaction, SessionGrants: sessionGrants,
-		AdmissionConcurrency: bounds.concurrency, AdmissionQueue: bounds.waiting, CapacityWakeups: bounds.capacityWakeups}
+		AdmissionConcurrency: bounds.concurrency, AdmissionQueue: bounds.waiting, CapacityWakeups: bounds.capacityWakeups,
+		RefusalDemand: bounds.refusalDemand, RefusalHalfLife: bounds.refusalHalfLife, ShortWait: bounds.shortWait, FailoverRide: bounds.failoverRide}
 	if ingressClient != nil {
 		// The same credential probes prepared replicas through their ingress and dials them.
 		cfg.Ingress = ingressClient
@@ -1172,11 +1197,13 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 		return err
 	}
 	var served drainingProxy = proxy
+	summary := &admissionSummary{gateway: authority}
 	if realtimeFront {
 		front, err := newRealtimeFrontDoor(store, proxy)
 		if err != nil {
 			return err
 		}
+		summary.accruals = front
 		served = realtimeRouter{drainingProxy: proxy, front: front}
 	}
 	// The directory lease outlives the signal: a draining gateway must keep renewing it, or the
@@ -1185,6 +1212,7 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 	defer cancel()
 	runDone := make(chan error, 1)
 	go func() { runDone <- authority.Run(lifetime) }()
+	go runAdmissionSummary(lifetime, summary)
 	defer func() {
 		cleanup, done := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer done()
@@ -1409,4 +1437,19 @@ func agentPullWith(secret []byte, placementAuth agent.PlacementRegistryAuth, pre
 		}
 		return pull(ctx, "docker", image, auth)
 	}
+}
+
+// validateDemandPolicy refuses hardening settings outside their ranges before anything starts.
+func validateDemandPolicy(p appdir.DemandPolicy, shortWait, failoverRide time.Duration) error {
+	if p.RefusalHalfLife < 0 || p.RefusalMaxStep < 0 || p.CatalogMinWarm < 0 || p.CatalogMinWarm > 64 ||
+		p.CatalogHeadroomPercent < 0 || p.CatalogHeadroomPercent > 100 || shortWait < 0 || shortWait > time.Minute ||
+		failoverRide < 0 || failoverRide > 5*time.Minute {
+		return errors.New("--refusal-*, --catalog-*, --short-wait (at most 1m) and --failover-ride (at most 5m) must be in range")
+	}
+	for _, tier := range p.CatalogTiers {
+		if tier != "preview" && tier != "tuned" {
+			return fmt.Errorf("--catalog-warm-tiers: unknown serving tier %q (preview or tuned)", tier)
+		}
+	}
+	return nil
 }

@@ -38,6 +38,9 @@ type ScalerConfig struct {
 	// app's own startup timeout begins. A worker with no usable replica after both is dead.
 	// Zero suits workers that start at once, such as local containers.
 	ProvisionGrace time.Duration
+	// Demand adds optional demand inputs: recent refusals, catalog warm floors and headroom
+	// (hardening 2026-12-17). Its zero value is today's behaviour.
+	Demand DemandPolicy
 }
 
 // ScaleReport counts one pass's decisions.

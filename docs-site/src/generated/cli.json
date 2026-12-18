@@ -464,6 +464,10 @@
         "usage": "sema-app app replace [options]",
         "flags": [
           {
+            "name": "allow-gap",
+            "usage": "app replace: accept a gap in service when scaling.max_replicas leaves no room for a second worker"
+          },
+          {
             "name": "name",
             "type": "string",
             "usage": "app or tenant name"
