@@ -53,9 +53,12 @@ CREATE TABLE IF NOT EXISTS catalog_start_requests (
     requested_at          TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     estimated_cost_micros BIGINT NOT NULL CHECK (estimated_cost_micros >= 0),
     admitted              BOOLEAN NOT NULL,
+    -- joined: admitted onto a start of the same revision still warming up; charged nothing and
+    -- uses no daily start.
+    joined                BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT joined OR (admitted AND estimated_cost_micros = 0)),
     refusal               TEXT NOT NULL DEFAULT '' CHECK (admitted = (refusal = '')),
     FOREIGN KEY (model_id, revision_id) REFERENCES catalog_revisions(model_id, revision_id)
 );
 CREATE INDEX IF NOT EXISTS catalog_start_requests_recent ON catalog_start_requests (requested_at) WHERE admitted;
-CREATE INDEX IF NOT EXISTS catalog_start_requests_model ON catalog_start_requests (model_id, requested_at);
+CREATE INDEX IF NOT EXISTS catalog_start_requests_model ON catalog_start_requests (model_id, revision_id, requested_at);
 CREATE INDEX IF NOT EXISTS catalog_start_requests_daily ON catalog_start_requests (user_id, org_id, requested_at) WHERE admitted;

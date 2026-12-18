@@ -53,12 +53,16 @@ type CatalogStartDecision struct {
 	EstimatedCostMicros int64  `json:"estimated_cost_micros"`
 	ModelLossMicros     int64  `json:"model_loss_micros"`
 	TotalLossMicros     int64  `json:"total_loss_micros"`
+	// Joined: a start of the same revision is still warming up, so this one rides on it.
+	Joined bool `json:"joined,omitempty"`
 	// RetryAt is when a refused start may be asked again: the next UTC midnight for the daily
 	// limit, zero for the loss caps (the next sweep decides).
 	RetryAt time.Time `json:"retry_at,omitzero"`
 }
 
-// RecordCatalogStartRequest records a start request and decides it. A strict payer's user gets
+// RecordCatalogStartRequest records a start request and decides it. It is idempotent per
+// revision: while an admitted start is within its warm-up, further requests join it, charged
+// nothing and using no daily start, so concurrent cold admissions count once. A strict payer's user gets
 // one admitted start per UTC day, on any model. Previews are charged and capped; warm pilots,
 // tuned models and test models start without a charge. A refusal is recorded and returned
 // with ErrCatalogStartRefused.
@@ -102,13 +106,20 @@ func (s *Store) RecordCatalogStartRequest(ctx context.Context, req CatalogStartR
 		if err != nil {
 			return err
 		}
-		if req.Strict {
+		// The advisory lock serialises this check with the insert below across callers.
+		if err := tx.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM catalog_start_requests WHERE model_id=$1 AND revision_id=$2::date AND admitted AND NOT joined
+               AND requested_at > $3::timestamptz - make_interval(secs => $4))`,
+			req.Model, req.Revision, now, CatalogColdStartSeconds).Scan(&d.Joined); err != nil {
+			return fmt.Errorf("start request: %w", err)
+		}
+		if req.Strict && !d.Joined {
 			utc := now.UTC()
 			day := time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
 			var used int
 			if err := tx.QueryRow(ctx, `
 SELECT count(*) FROM catalog_start_requests
-WHERE user_id=$2 AND ($2 <> '' OR org_id=$1) AND admitted AND requested_at >= $3`,
+WHERE user_id=$2 AND ($2 <> '' OR org_id=$1) AND admitted AND NOT joined AND requested_at >= $3`,
 				req.OrgID, req.UserID, day).Scan(&used); err != nil {
 				return fmt.Errorf("start request: %w", err)
 			}
@@ -117,7 +128,7 @@ WHERE user_id=$2 AND ($2 <> '' OR org_id=$1) AND admitted AND requested_at >= $3
 			}
 		}
 		capped := tier == modelapi.TierPreview && !warm && !testMode
-		if capped && d.Refusal == "" {
+		if capped && d.Refusal == "" && !d.Joined {
 			if d.EstimatedCostMicros, err = coldStartEstimate(ctx, tx, req.Model, req.Revision, now); err != nil {
 				return err
 			}
@@ -136,9 +147,9 @@ WHERE user_id=$2 AND ($2 <> '' OR org_id=$1) AND admitted AND requested_at >= $3
 		d.Admitted = d.Refusal == ""
 		_, err = tx.Exec(ctx, `
 INSERT INTO catalog_start_requests (model_id, revision_id, org_id, user_id, purpose, strict, requested_at,
-  estimated_cost_micros, admitted, refusal)
-VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8,$9,$10)`, req.Model, req.Revision, req.OrgID, req.UserID, req.Purpose, req.Strict, now,
-			d.EstimatedCostMicros, d.Admitted, d.Refusal)
+  estimated_cost_micros, admitted, refusal, joined)
+VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, req.Model, req.Revision, req.OrgID, req.UserID, req.Purpose, req.Strict, now,
+			d.EstimatedCostMicros, d.Admitted, d.Refusal, d.Joined)
 		if err != nil {
 			return fmt.Errorf("start request: %w", err)
 		}
