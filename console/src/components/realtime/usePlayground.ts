@@ -215,12 +215,14 @@ export function usePlayground(target: PlaygroundTarget): Playground {
 
   const end = useCallback(() => {
     abort.current?.abort();
-    if (conn.current) {
-      conn.current.close();
-    } else {
-      dispatch({ type: "closed", at: Date.now(), code: null, reason: "cancelled" });
-      releaseMic();
-    }
+    const live = conn.current;
+    conn.current = null;
+    // Ending is the user's word: the session ends here at once, without waiting for the server
+    // to confirm the close (a hung gateway must not keep the playground live). A later close
+    // event from the transport is ignored by the reducer.
+    live?.close();
+    dispatch({ type: "closed", at: Date.now(), code: live ? 1000 : null, reason: live ? "closed" : "cancelled" });
+    releaseMic();
   }, [releaseMic]);
 
   const reset = useCallback(() => {
