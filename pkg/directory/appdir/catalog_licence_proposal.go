@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -67,11 +69,39 @@ type CatalogLicenceDecision struct {
 const proposalColumns = `proposal_id, release_id, proposed_class, family, families, reasons, conflicts, evidence,
 evidence_sha256, collected_at, proposed_by, proposed_at, state, decided_class, decided_by, decided_at, decision_reason, applied`
 
+const (
+	maxProposalEvidence = 64 << 10
+	maxProposalLine     = 2000
+	// maxClockSkew bounds how far ahead of the database host a reported time may be; a far
+	// future time would freeze the monotonic intake fields.
+	maxClockSkew = 5 * time.Minute
+)
+
+var familyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
+
+// boundedStrings reports whether list has at most n elements of at most size characters.
+func boundedStrings(list []string, n, size int) bool {
+	if len(list) > n {
+		return false
+	}
+	for _, s := range list {
+		if utf8.RuneCountInString(s) > size {
+			return false
+		}
+	}
+	return true
+}
+
+// proposalDest is the scan destinations for proposalColumns, then extra.
+func proposalDest(p *CatalogLicenceProposal, extra ...any) []any {
+	return append([]any{&p.ID, &p.ReleaseID, &p.ProposedClass, &p.Family, &p.Families, &p.Reasons, &p.Conflicts, &p.Evidence,
+		&p.EvidenceSHA256, &p.CollectedAt, &p.ProposedBy, &p.ProposedAt, &p.State, &p.DecidedClass, &p.DecidedBy,
+		&p.DecidedAt, &p.DecisionReason, &p.Applied}, extra...)
+}
+
 func scanProposal(row pgx.Row) (CatalogLicenceProposal, error) {
 	var p CatalogLicenceProposal
-	err := row.Scan(&p.ID, &p.ReleaseID, &p.ProposedClass, &p.Family, &p.Families, &p.Reasons, &p.Conflicts, &p.Evidence,
-		&p.EvidenceSHA256, &p.CollectedAt, &p.ProposedBy, &p.ProposedAt, &p.State, &p.DecidedClass, &p.DecidedBy,
-		&p.DecidedAt, &p.DecisionReason, &p.Applied)
+	err := row.Scan(proposalDest(&p)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -97,6 +127,22 @@ func (s *Store) ProposeCatalogLicence(ctx context.Context, actor, releaseID stri
 	if err := json.Unmarshal(in.Evidence, &obj); err != nil {
 		return CatalogLicenceProposal{}, false, catalogInvalid("evidence must be a JSON object")
 	}
+	if len(in.Evidence) > maxProposalEvidence {
+		return CatalogLicenceProposal{}, false, catalogInvalid("evidence is over %d bytes", maxProposalEvidence)
+	}
+	if in.CollectedAt.After(time.Now().Add(maxClockSkew)) {
+		return CatalogLicenceProposal{}, false, catalogInvalid("collected_at is in the future")
+	}
+	if len(in.ProposedBy) > 100 || (in.Family != "" && !familyRE.MatchString(in.Family)) ||
+		!boundedStrings(in.Families, 10, 64) || !boundedStrings(in.Reasons, 50, maxProposalLine) ||
+		!boundedStrings(in.Conflicts, 50, maxProposalLine) {
+		return CatalogLicenceProposal{}, false, catalogInvalid("family ids must be slugs; at most 10 families, 50 reasons and 50 conflicts of %d characters", maxProposalLine)
+	}
+	for _, f := range in.Families {
+		if !familyRE.MatchString(f) {
+			return CatalogLicenceProposal{}, false, catalogInvalid("family %q is not a slug", f)
+		}
+	}
 	id, err := newCatalogID("lp_")
 	if err != nil {
 		return CatalogLicenceProposal{}, false, err
@@ -109,10 +155,20 @@ func (s *Store) ProposeCatalogLicence(ctx context.Context, actor, releaseID stri
 			return err
 		}
 		var err error
-		out, err = scanProposal(tx.QueryRow(ctx, `SELECT `+proposalColumns+` FROM catalog_licence_proposals
-WHERE release_id=$1 AND evidence_sha256=$2`, releaseID, in.EvidenceSHA256))
+		// The same evidence again (not counting when it was collected) is the proposal already
+		// made, decided or not; evidence that was superseded and has come back is proposed anew.
+		var same bool
+		err = tx.QueryRow(ctx, `SELECT `+proposalColumns+`, (evidence - 'collected_at') = ($3::jsonb - 'collected_at')
+FROM catalog_licence_proposals WHERE release_id=$1 AND evidence_sha256=$2 AND state <> 'superseded'`,
+			releaseID, in.EvidenceSHA256, in.Evidence).Scan(proposalDest(&out, &same)...)
 		if err == nil {
+			if !same {
+				return catalogConflict("evidence_sha256 %s is already recorded for other evidence", in.EvidenceSHA256)
+			}
 			return nil
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = ErrNotFound
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return fmt.Errorf("read proposal: %w", err)
@@ -160,8 +216,8 @@ ORDER BY proposed_at DESC, proposal_id LIMIT 100`, releaseID)
 // them. Confirming needs_review is refused: review decides a class.
 func (s *Store) DecideCatalogLicenceProposal(ctx context.Context, actor, id string, d CatalogLicenceDecision) (CatalogLicenceProposal, error) {
 	d.Reviewer, d.Reason = strings.TrimSpace(d.Reviewer), strings.TrimSpace(d.Reason)
-	if d.Reviewer == "" || d.Reason == "" {
-		return CatalogLicenceProposal{}, catalogInvalid("a decision needs the reviewer and a reason")
+	if d.Reviewer == "" || d.Reason == "" || utf8.RuneCountInString(d.Reviewer) > 100 || utf8.RuneCountInString(d.Reason) > maxProposalLine {
+		return CatalogLicenceProposal{}, catalogInvalid("a decision needs the reviewer (at most 100 characters) and a reason (at most %d)", maxProposalLine)
 	}
 	if !d.Confirm && d.Class != "" {
 		return CatalogLicenceProposal{}, catalogInvalid("a rejection takes no class")
@@ -217,7 +273,17 @@ func confirmProposal(ctx context.Context, tx pgx.Tx, actor string, rel CatalogRe
 	switch {
 	case cur.State == "proposed":
 	case cur.State == "confirmed" && !cur.Applied && cur.DecidedClass != nil && *cur.DecidedClass == class:
-		// A retry of an unapplied confirmation, once the release column can hold the class.
+		// A retry of an unapplied confirmation, once the release column can hold the class, and
+		// only while no newer evidence has been proposed: a decision on old evidence never
+		// overwrites the class later.
+		var newer bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM catalog_licence_proposals
+WHERE release_id=$1 AND proposal_id<>$2 AND proposed_at > $3)`, cur.ReleaseID, cur.ID, cur.ProposedAt).Scan(&newer); err != nil {
+			return fmt.Errorf("check newer proposals: %w", err)
+		}
+		if newer {
+			return catalogConflict("proposal %s was confirmed on evidence a newer proposal replaces; decide that one", cur.ID)
+		}
 	default:
 		return catalogConflict("proposal %s is %s", cur.ID, cur.State)
 	}

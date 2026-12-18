@@ -9,10 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -62,9 +65,22 @@ func NewGitHub(base string, c *http.Client, l *rate.Limiter, token string) *GitH
 
 var ghNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}$`)
 
+// validGitHubRepo is owner/name with no dot-only segment (which would walk the API path).
+func validGitHubRepo(repo string) bool {
+	if !ghNameRE.MatchString(repo) {
+		return false
+	}
+	for _, seg := range strings.Split(repo, "/") {
+		if strings.Trim(seg, ".") == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // Commit resolves ref (a branch, tag or "HEAD") of owner/repo to its full commit SHA.
 func (g *GitHub) Commit(ctx context.Context, repo, ref string) (string, error) {
-	if !ghNameRE.MatchString(repo) || ref == "" || strings.ContainsAny(ref, "?#") {
+	if !validGitHubRepo(repo) || ref == "" || strings.ContainsAny(ref, "?#") {
 		return "", fmt.Errorf("github commit %s@%s: invalid repo or ref", repo, ref)
 	}
 	var out struct {
@@ -89,7 +105,7 @@ type RepoLicence struct {
 
 // Licence reads the licence GitHub detects for repo at the pinned commit sha.
 func (g *GitHub) Licence(ctx context.Context, repo, sha string) (RepoLicence, error) {
-	if !ghNameRE.MatchString(repo) || !shaRE.MatchString(sha) {
+	if !validGitHubRepo(repo) || !shaRE.MatchString(sha) {
 		return RepoLicence{}, fmt.Errorf("github licence %s@%s: invalid repo or sha", repo, sha)
 	}
 	var out struct {
@@ -140,14 +156,60 @@ func (g *GitHub) getJSON(ctx context.Context, rawURL string, out any) error {
 // Pages fetches a lab's licence page over HTTPS for its hash and text.
 type Pages struct{ f fetcher }
 
-// NewPages returns a licence-page fetcher (default: one request a second).
-func NewPages(c *http.Client, l *rate.Limiter) *Pages { return &Pages{f: newFetcher(c, l)} }
+// NewPages returns a licence-page fetcher (default: one request a second). The URL comes from
+// an untrusted model card, so a nil client gets one that dials only public addresses and
+// follows only https redirects.
+func NewPages(c *http.Client, l *rate.Limiter) *Pages {
+	if c == nil {
+		c = publicHTTPSClient()
+	}
+	return &Pages{f: newFetcher(c, l)}
+}
+
+// publicHTTPSClient refuses loopback, private, link-local and other non-public addresses
+// after name resolution, and any redirect off https.
+func publicHTTPSClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return fmt.Errorf("licence page dial %q: %w", address, err)
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !publicAddr(ip) {
+			return fmt.Errorf("licence page: refusing non-public address %s", host)
+		}
+		return nil
+	}}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	tr.DialContext = dialer.DialContext
+	return &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("licence page: too many redirects")
+			}
+			if req.URL.Scheme != "https" {
+				return errors.New("licence page: redirect off https")
+			}
+			return nil
+		},
+	}
+}
+
+func publicAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsValid() && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() &&
+		!ip.IsLinkLocalUnicast() && !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) &&
+		!netip.MustParsePrefix("fc00::/7").Contains(ip)
+}
 
 // Page is a fetched licence page.
 type Page struct {
 	URL    string
-	SHA256 string // of the bytes served
-	Bytes  int
+	SHA256 string // of Text: a page's markup carries per-request tokens, its terms do not
+	Bytes  int    // of Text
 	Text   string // tags stripped, whitespace collapsed
 }
 
@@ -174,7 +236,7 @@ func (p *Pages) Fetch(ctx context.Context, raw string) (Page, error) {
 	}
 	text := tagRE.ReplaceAllString(scriptRE.ReplaceAllString(string(body), " "), " ")
 	text = strings.TrimSpace(spaceRE.ReplaceAllString(html.UnescapeString(text), " "))
-	return Page{URL: u.String(), SHA256: sha256Hex(body), Bytes: len(body), Text: text}, nil
+	return Page{URL: u.String(), SHA256: sha256Hex([]byte(text)), Bytes: len(text), Text: text}, nil
 }
 
 func sha256Hex(b []byte) string {

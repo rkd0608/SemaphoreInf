@@ -117,7 +117,8 @@ func TestWatcherIsIdempotent(t *testing.T) {
 
 // listing answers the audio-to-audio search newest first over two pages; fail names repos
 // whose model read answers 400 (a failure, not a skip).
-func listing(f *intaketest.Transport, fail map[string]bool, mu *sync.Mutex) {
+// listing serves a two-page audio-to-audio listing; a repo in fail answers its status.
+func listing(f *intaketest.Transport, fail map[string]int, mu *sync.Mutex) {
 	page := func(items ...string) string {
 		var out []map[string]any
 		for _, it := range items {
@@ -141,9 +142,11 @@ func listing(f *intaketest.Transport, fail map[string]bool, mu *sync.Mutex) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		for repo := range fail {
+		for repo, status := range fail {
 			if r.URL.Path == "/api/models/"+repo {
-				return &Reply{Status: http.StatusBadRequest, Body: `{"error":"boom"}`}
+				h := http.Header{}
+				h.Set("Retry-After", "1")
+				return &Reply{Status: status, Body: `{"error":"boom"}`, Header: h}
 			}
 		}
 		return nil
@@ -156,7 +159,7 @@ type Reply = intaketest.Reply
 func TestWatcherFilterResumesFromItsCursor(t *testing.T) {
 	f := newFixtures(t)
 	var mu sync.Mutex
-	fail := map[string]bool{haruRepo: true}
+	fail := map[string]int{haruRepo: http.StatusServiceUnavailable}
 	listing(f, fail, &mu)
 	store := newMemStore()
 	w := newWatcher(t, f, store, Config{Filters: []Filter{{PipelineTag: "audio-to-audio"}}, FirstRun: 365 * 24 * time.Hour})
@@ -164,7 +167,8 @@ func TestWatcherFilterResumesFromItsCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res) != 2 || res[0].Repo != ppRepo || res[0].Action != "created" || res[1].Repo != haruRepo || res[1].Action != "failed" {
+	if len(res) != 2 || res[0].Repo != ppRepo || res[0].Action != "created" || res[1].Repo != haruRepo ||
+		res[1].Action != "failed" || !res[1].Retry {
 		t.Fatalf("run 1 = %+v", res)
 	}
 	key := IntakeActor + "/pipeline:audio-to-audio"
@@ -190,10 +194,47 @@ func TestWatcherFilterResumesFromItsCursor(t *testing.T) {
 	}
 }
 
+func TestWatcherPassesAPermanentFailure(t *testing.T) {
+	f := newFixtures(t)
+	var mu sync.Mutex
+	listing(f, map[string]int{ppRepo: http.StatusBadRequest}, &mu)
+	store := newMemStore()
+	w := newWatcher(t, f, store, Config{Filters: []Filter{{PipelineTag: "audio-to-audio"}}, FirstRun: 365 * 24 * time.Hour})
+	res, err := w.RunOnce(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 || res[0].Repo != ppRepo || res[0].Action != "failed" || res[0].Retry || res[1].Action != "created" {
+		t.Fatalf("run = %+v", res)
+	}
+	// A repo that would fail the same way again does not hold every newer repo back.
+	if got := store.cursors[IntakeActor+"/pipeline:audio-to-audio"]; !got.Equal(time.Date(2026, 11, 13, 1, 22, 38, 0, time.UTC)) {
+		t.Fatalf("cursor = %v", got)
+	}
+}
+
+func TestWatcherKeepsTheCursorWhenTheListingIsTruncated(t *testing.T) {
+	f := newFixtures(t)
+	var mu sync.Mutex
+	listing(f, map[string]int{}, &mu)
+	store := newMemStore()
+	w := newWatcher(t, f, store, Config{Filters: []Filter{{PipelineTag: "audio-to-audio"}}, FirstRun: 3650 * 24 * time.Hour, MaxPages: 1})
+	res, err := w.RunOnce(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 3 || res[0].Action != "truncated" || res[1].Action != "created" || res[2].Action != "created" {
+		t.Fatalf("run = %+v", res)
+	}
+	if _, ok := store.cursors[IntakeActor+"/pipeline:audio-to-audio"]; ok {
+		t.Fatal("the cursor moved past repos the truncated listing never reached")
+	}
+}
+
 func TestWatcherSkipsReposBelowTheLikesBar(t *testing.T) {
 	f := newFixtures(t)
 	var mu sync.Mutex
-	listing(f, map[string]bool{}, &mu)
+	listing(f, map[string]int{}, &mu)
 	store := newMemStore()
 	w := newWatcher(t, f, store, Config{Filters: []Filter{{PipelineTag: "audio-to-audio"}}, FirstRun: 365 * 24 * time.Hour, MinLikes: 2000})
 	res, err := w.RunOnce(t.Context())

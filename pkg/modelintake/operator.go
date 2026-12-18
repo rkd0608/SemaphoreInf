@@ -73,17 +73,21 @@ func (o *OperatorAPI) do(ctx context.Context, method, path string, body, out any
 		return 0, fmt.Errorf("operator API %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBytes+1))
 	if err != nil {
 		return resp.StatusCode, fmt.Errorf("operator API %s %s: read: %w", method, path, err)
+	}
+	if len(raw) > maxJSONBytes {
+		return resp.StatusCode, fmt.Errorf("operator API %s %s: response over %d bytes", method, path, maxJSONBytes)
 	}
 	var env struct {
 		OK    bool            `json:"ok"`
 		Data  json.RawMessage `json:"data"`
 		Error string          `json:"error"`
 	}
-	_ = json.Unmarshal(raw, &env)
-	if resp.StatusCode == http.StatusNotFound {
+	envErr := json.Unmarshal(raw, &env)
+	// Only the API's own envelope says "not found"; a bare 404 is a missing route or a proxy.
+	if resp.StatusCode == http.StatusNotFound && envErr == nil && !env.OK {
 		return resp.StatusCode, fmt.Errorf("operator API %s %s: %w", method, path, ErrNotFound)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -93,7 +97,13 @@ func (o *OperatorAPI) do(ctx context.Context, method, path string, body, out any
 		}
 		return resp.StatusCode, fmt.Errorf("%s %s: %w", method, path, &apiError{Status: resp.StatusCode, Msg: msg})
 	}
-	if out != nil && len(env.Data) > 0 {
+	if envErr != nil || !env.OK {
+		return resp.StatusCode, fmt.Errorf("operator API %s %s: HTTP %d without an ok envelope", method, path, resp.StatusCode)
+	}
+	if out != nil {
+		if len(env.Data) == 0 {
+			return resp.StatusCode, fmt.Errorf("operator API %s %s: no data", method, path)
+		}
 		if err := json.Unmarshal(env.Data, out); err != nil {
 			return resp.StatusCode, fmt.Errorf("operator API %s %s: decode: %w", method, path, err)
 		}
@@ -108,15 +118,25 @@ func (o *OperatorAPI) FindRelease(ctx context.Context, repo, revision, digest st
 		q.Set("weights_digest", digest)
 	}
 	var m ReleaseMatch
-	_, err := o.do(ctx, http.MethodGet, "/v1/operator/catalog/releases?"+q.Encode(), nil, &m)
-	return m, err
+	if _, err := o.do(ctx, http.MethodGet, "/v1/operator/catalog/releases?"+q.Encode(), nil, &m); err != nil {
+		return m, err
+	}
+	if m.Release.ID == "" {
+		return m, errors.New("operator API: release lookup answered without a release id")
+	}
+	return m, nil
 }
 
 // CreateRelease implements Store.
 func (o *OperatorAPI) CreateRelease(ctx context.Context, r Release) (StoredRelease, error) {
 	var out StoredRelease
-	_, err := o.do(ctx, http.MethodPost, "/v1/operator/catalog/releases", r, &out)
-	return out, err
+	if _, err := o.do(ctx, http.MethodPost, "/v1/operator/catalog/releases", r, &out); err != nil {
+		return out, err
+	}
+	if out.ID == "" {
+		return out, errors.New("operator API: release created without an id")
+	}
+	return out, nil
 }
 
 // RecordIntake implements Store.
@@ -144,7 +164,13 @@ func (o *OperatorAPI) Cursor(ctx context.Context, watcher, filter string) (time.
 	if errors.Is(err, ErrNotFound) {
 		return time.Time{}, false, nil
 	}
-	return out.HighWater, err == nil, err
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if out.HighWater.IsZero() {
+		return time.Time{}, false, errors.New("operator API: cursor answered without high_water")
+	}
+	return out.HighWater, true, nil
 }
 
 // SetCursor implements Store.
@@ -166,8 +192,14 @@ func (o *OperatorAPI) ProposeLicence(ctx context.Context, releaseID string, p Pr
 	}
 	var out StoredProposal
 	status, err := o.do(ctx, http.MethodPost, "/v1/operator/catalog/releases/"+url.PathEscape(releaseID)+"/licence-proposals", body, &out)
+	if err != nil {
+		return out, err
+	}
+	if out.ID == "" {
+		return out, errors.New("operator API: proposal recorded without an id")
+	}
 	out.Created = status == http.StatusCreated
-	return out, err
+	return out, nil
 }
 
 // Decide confirms or rejects a proposal (the operator's step; not used by the watcher).

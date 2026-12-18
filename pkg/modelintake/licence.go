@@ -462,10 +462,17 @@ func baseClass(p *Proposal, b BaseLicence, families []Family, class string) stri
 
 func short(sha string) string { return sha[:min(len(sha), 12)] }
 
-// evidenceHash identifies the evidence apart from when it was collected, so re-running intake
-// on unchanged sources proposes nothing new.
+// evidenceHash identifies what the decision rests on, so re-running intake on unchanged
+// licence terms proposes nothing new. It leaves out what moves without the terms moving: the
+// collection time, the repo's and base models' current commits, the commit a licence text was
+// pinned at (its SHA-256 stays in), and transient problems such as a refused read.
 func evidenceHash(ev Evidence) string {
-	ev.CollectedAt = time.Time{}
+	ev.CollectedAt, ev.Revision, ev.Problems = time.Time{}, "", nil
+	ev.TextSource.PinnedRef, ev.TextSource.URL = "", ""
+	ev.BaseModels = slices.Clone(ev.BaseModels)
+	for i := range ev.BaseModels {
+		ev.BaseModels[i].Revision, ev.BaseModels[i].Problem = "", ""
+	}
 	b, err := json.Marshal(ev)
 	if err != nil {
 		return ""

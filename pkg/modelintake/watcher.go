@@ -108,11 +108,15 @@ type Config struct {
 
 // Result is what happened to one repo.
 type Result struct {
-	Repo      string    `json:"repo"`
-	Revision  string    `json:"revision,omitempty"`
-	Filter    string    `json:"filter,omitempty"`
-	Action    string    `json:"action"` // created, updated, skipped, failed
-	Reason    string    `json:"reason,omitempty"`
+	Repo     string `json:"repo"`
+	Revision string `json:"revision,omitempty"`
+	Filter   string `json:"filter,omitempty"`
+	Action   string `json:"action"` // created, updated, skipped, failed, truncated
+	Reason   string `json:"reason,omitempty"`
+	// Retry marks a failure a later run should repeat (the network, a 429 or 5xx, the store):
+	// it holds the filter's cursor. Other failures would fail the same way again, so the
+	// cursor moves past them.
+	Retry     bool      `json:"retry,omitempty"`
 	ReleaseID string    `json:"release_id,omitempty"`
 	Class     string    `json:"licence_class,omitempty"` // as the release record holds it
 	Proposal  *Proposal `json:"proposal,omitempty"`
@@ -149,7 +153,8 @@ func (w *Watcher) cfg() Config {
 }
 
 // RunOnce processes the explicit repos, then each filter's repos changed since its cursor,
-// oldest first. A repo that fails stops its filter's pass so the cursor never skips it.
+// oldest first. A repo that fails for a retryable reason stops its filter's pass so the cursor
+// never skips it; a permanent failure is reported and passed.
 func (w *Watcher) RunOnce(ctx context.Context) ([]Result, error) {
 	cfg := w.cfg()
 	fams, err := w.Families.Families(ctx)
@@ -163,7 +168,7 @@ func (w *Watcher) RunOnce(ctx context.Context) ([]Result, error) {
 			if ctx.Err() != nil {
 				return out, ctx.Err()
 			}
-			out = append(out, Result{Repo: repo, Action: "failed", Reason: err.Error()})
+			out = append(out, Result{Repo: repo, Action: "failed", Reason: err.Error(), Retry: errors.Is(err, ErrTransient)})
 			continue
 		}
 		out = append(out, w.process(ctx, info, fams, ""))
@@ -187,11 +192,18 @@ func (w *Watcher) runFilter(ctx context.Context, cfg Config, f Filter, fams []Fa
 	if !ok {
 		since = w.Clients.now().Add(-cfg.FirstRun)
 	}
-	items, err := w.changedSince(ctx, cfg, f, since)
+	items, truncated, err := w.changedSince(ctx, cfg, f, since)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", key, err)
 	}
 	var out []Result
+	if truncated {
+		// The listing is newest first: repos between the cursor and the oldest one listed were
+		// not seen, so the cursor must not move past them.
+		out = append(out, Result{Filter: key, Action: "truncated", Reason: fmt.Sprintf(
+			"more than %d pages changed since %s; processed the newest, cursor kept (raise --max-pages or shorten --first-run)",
+			cfg.MaxPages, since.UTC().Format(time.RFC3339))})
+	}
 	for i, it := range items {
 		if i >= cfg.MaxRepos {
 			break
@@ -199,8 +211,11 @@ func (w *Watcher) runFilter(ctx context.Context, cfg Config, f Filter, fams []Fa
 		r := w.processListed(ctx, cfg, f, it, fams)
 		r.Filter = key
 		out = append(out, r)
-		if r.Action == "failed" {
+		if r.Action == "failed" && (r.Retry || ctx.Err() != nil) {
 			return out, ctx.Err() // keep the cursor before this repo; the next run retries it
+		}
+		if truncated {
+			continue
 		}
 		if err := w.Store.SetCursor(ctx, cfg.Watcher, key, it.LastModified); err != nil {
 			return out, fmt.Errorf("cursor %s: %w", key, err)
@@ -209,30 +224,31 @@ func (w *Watcher) runFilter(ctx context.Context, cfg Config, f Filter, fams []Fa
 	return out, nil
 }
 
-// changedSince lists repos changed at or after since, oldest first.
-func (w *Watcher) changedSince(ctx context.Context, cfg Config, f Filter, since time.Time) ([]ListItem, error) {
+// changedSince lists repos changed at or after since, oldest first. truncated reports that the
+// page cap was reached before the listing got back to since.
+func (w *Watcher) changedSince(ctx context.Context, cfg Config, f Filter, since time.Time) ([]ListItem, bool, error) {
 	var items []ListItem
 	cursor := ""
-	for page := 0; page < cfg.MaxPages; page++ {
+	reached := false
+	for page := 0; page < cfg.MaxPages && !reached; page++ {
 		batch, next, err := w.Clients.HF.List(ctx, ListQuery{PipelineTag: f.PipelineTag, Author: f.Author}, cursor)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		done := false
 		for _, it := range batch {
 			if it.LastModified.Before(since) {
-				done = true
+				reached = true
 				break
 			}
 			items = append(items, it)
 		}
-		if done || next == "" {
-			break
+		if next == "" {
+			reached = true
 		}
 		cursor = next
 	}
 	slices.SortStableFunc(items, func(a, b ListItem) int { return a.LastModified.Compare(b.LastModified) })
-	return items, nil
+	return items, !reached, nil
 }
 
 func (w *Watcher) processListed(ctx context.Context, cfg Config, f Filter, it ListItem, fams []Family) Result {
@@ -244,7 +260,7 @@ func (w *Watcher) processListed(ctx context.Context, cfg Config, f Filter, it Li
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrGated):
 		return Result{Repo: it.ID, Action: "skipped", Reason: err.Error()}
 	case err != nil:
-		return Result{Repo: it.ID, Action: "failed", Reason: err.Error()}
+		return Result{Repo: it.ID, Action: "failed", Reason: err.Error(), Retry: errors.Is(err, ErrTransient)}
 	}
 	if f.PipelineTag != "" && info.Likes < cfg.MinLikes {
 		return Result{Repo: it.ID, Revision: info.SHA, Action: "skipped", Reason: fmt.Sprintf("%d likes, below %d", info.Likes, cfg.MinLikes)}
@@ -255,8 +271,14 @@ func (w *Watcher) processListed(ctx context.Context, cfg Config, f Filter, it Li
 // process writes one repo's release record, intake reading and licence proposal.
 func (w *Watcher) process(ctx context.Context, info ModelInfo, fams []Family, filter string) Result {
 	res := Result{Repo: info.ID, Revision: info.SHA, Filter: filter}
+	// Reading the Hub, GitHub or a page fails permanently unless the error is transient;
+	// writing the store or the draft is always worth retrying.
 	fail := func(err error) Result {
-		res.Action, res.Reason = "failed", err.Error()
+		res.Action, res.Reason, res.Retry = "failed", err.Error(), errors.Is(err, ErrTransient)
+		return res
+	}
+	failStore := func(err error) Result {
+		res.Action, res.Reason, res.Retry = "failed", err.Error(), true
 		return res
 	}
 	in, err := InspectInfo(ctx, w.Clients, info)
@@ -278,7 +300,7 @@ func (w *Watcher) process(ctx context.Context, info ModelInfo, fams []Family, fi
 	}
 	stored, created, err := w.upsertRelease(ctx, in)
 	if err != nil {
-		return fail(err)
+		return failStore(err)
 	}
 	res.ReleaseID, res.Class, res.Proposal = stored.ID, stored.LicenceClass, &p
 	res.Action = "updated"
@@ -287,13 +309,13 @@ func (w *Watcher) process(ctx context.Context, info ModelInfo, fams []Family, fi
 	}
 	sp, err := w.Store.ProposeLicence(ctx, stored.ID, p)
 	if err != nil {
-		return fail(fmt.Errorf("propose licence for %s: %w", stored.ID, err))
+		return failStore(fmt.Errorf("propose licence for %s: %w", stored.ID, err))
 	}
 	res.Recorded = sp.ID
 	if w.Drafter != nil {
 		dir, err := w.Drafter.Draft(ctx, in, stored, p)
 		if err != nil {
-			return fail(fmt.Errorf("draft wrapper: %w", err))
+			return failStore(fmt.Errorf("draft wrapper: %w", err))
 		}
 		res.Draft = dir
 	}

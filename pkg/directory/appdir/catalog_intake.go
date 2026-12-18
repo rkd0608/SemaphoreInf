@@ -88,6 +88,12 @@ func (s *Store) RecordCatalogIntake(ctx context.Context, actor, releaseID string
 		o.Likes < 0 || o.Downloads30d < 0 || o.ObservedBy == "" {
 		return CatalogReleaseIntake{}, catalogInvalid("an intake reading needs a commit, a weights digest, observed_at, observed_by and non-negative counts")
 	}
+	if o.ObservedAt.After(time.Now().Add(maxClockSkew)) {
+		return CatalogReleaseIntake{}, catalogInvalid("observed_at is in the future")
+	}
+	if len(o.ObservedBy) > 100 || !boundedStrings(o.BaseModels, 10, 200) || !boundedStrings(o.LicenceFiles, 20, 300) {
+		return CatalogReleaseIntake{}, catalogInvalid("at most 10 base models of 200 characters and 20 licence files of 300")
+	}
 	if o.BaseModels == nil {
 		o.BaseModels = []string{}
 	}
@@ -132,19 +138,23 @@ RETURNING `+intakeColumns, releaseID, o.PipelineTag, o.Library, o.BaseModels, o.
 		if err != nil {
 			return fmt.Errorf("record intake: %w", err)
 		}
+		// History keeps at most one reading an hour per release, so a frequent watcher does not
+		// grow the append-only tables without bound; the release row always takes the newest.
 		tag, err := tx.Exec(ctx, `
-INSERT INTO catalog_release_popularity (release_id, observed_at, likes, downloads_30d) VALUES ($1,$2,$3,$4)
+INSERT INTO catalog_release_popularity (release_id, observed_at, likes, downloads_30d)
+SELECT $1,$2::timestamptz,$3,$4 WHERE NOT EXISTS (SELECT 1 FROM catalog_release_popularity
+  WHERE release_id=$1 AND observed_at > $2::timestamptz - interval '1 hour' AND observed_at < $2::timestamptz + interval '1 hour')
 ON CONFLICT DO NOTHING`, releaseID, o.ObservedAt, o.Likes, o.Downloads30d)
 		if err != nil {
 			return fmt.Errorf("record popularity: %w", err)
 		}
-		if tag.RowsAffected() == 0 {
-			return nil // the same reading again
-		}
 		if _, err := tx.Exec(ctx, `
 UPDATE catalog_releases SET likes=$2, downloads_30d=$3, popularity_at=$4, updated_at=clock_timestamp()
-WHERE release_id=$1 AND (popularity_at IS NULL OR popularity_at <= $4)`, releaseID, o.Likes, o.Downloads30d, o.ObservedAt); err != nil {
+WHERE release_id=$1 AND (popularity_at IS NULL OR popularity_at < $4)`, releaseID, o.Likes, o.Downloads30d, o.ObservedAt); err != nil {
 			return fmt.Errorf("update popularity: %w", err)
+		}
+		if tag.RowsAffected() == 0 && cur.ReleaseID != "" && cur.LatestRevision == out.LatestRevision {
+			return nil // within the hour, same revision: nothing worth an audit row
 		}
 		return auditCatalog(ctx, tx, actor, "catalog.release.intake", releaseID, map[string]any{
 			"revision": o.Revision, "likes": o.Likes, "downloads_30d": o.Downloads30d, "observed_by": o.ObservedBy})
@@ -244,8 +254,8 @@ func (s *Store) CatalogIntakeCursor(ctx context.Context, watcher, filter string)
 
 // SetCatalogIntakeCursor moves a watcher's high-water mark forward (never back).
 func (s *Store) SetCatalogIntakeCursor(ctx context.Context, actor, watcher, filter string, at time.Time) error {
-	if !watcherRE.MatchString(watcher) || !filterKeyRE.MatchString(filter) || at.IsZero() {
-		return catalogInvalid("watcher must be a slug, filter pipeline:<tag> or author:<org>, and the time set")
+	if !watcherRE.MatchString(watcher) || !filterKeyRE.MatchString(filter) || at.IsZero() || at.After(time.Now().Add(maxClockSkew)) {
+		return catalogInvalid("watcher must be a slug, filter pipeline:<tag> or author:<org>, and the time set and not in the future")
 	}
 	return s.catalogTx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `

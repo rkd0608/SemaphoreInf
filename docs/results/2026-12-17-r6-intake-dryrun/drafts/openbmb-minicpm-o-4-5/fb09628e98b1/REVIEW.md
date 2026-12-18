@@ -5,7 +5,7 @@ deployed. Work through every box; the release stays `new` until packaging starts
 
 | | |
 |---|---|
-| Release | `rel_11628cc190e60a5b73d2` (openbmb/MiniCPM-o-4_5 at `fb09628e98b1f55d8d5b863e0eccfcdd11bff499`) |
+| Release | `rel_4ad75658f9cfc8e0ca7f` (openbmb/MiniCPM-o-4_5 at `fb09628e98b1f55d8d5b863e0eccfcdd11bff499`) |
 | Catalog model | `openbmb/minicpm-o-4-5`, app `catalog-openbmb-minicpm-o-4-5-20261218` |
 | Pipeline / library | any-to-any / transformers |
 | Popularity at intake | 1217 likes, 144125 downloads in 30 days |
@@ -26,7 +26,7 @@ Reasons:
 - [ ] Read the licence text at the pinned source; it matches the declared licence.
 - [ ] Conflicts resolved (or the class stays `needs_review` / is set stricter).
 - [ ] Decide: `sema-app catalog-intake decide --proposal <id> --confirm [--class CLASS] --reviewer NAME --reason TEXT`
-      (proposals: `sema-app catalog-intake proposals --release rel_11628cc190e60a5b73d2`).
+      (proposals: `sema-app catalog-intake proposals --release rel_4ad75658f9cfc8e0ca7f`).
 
 ## 2. GPU fit
 

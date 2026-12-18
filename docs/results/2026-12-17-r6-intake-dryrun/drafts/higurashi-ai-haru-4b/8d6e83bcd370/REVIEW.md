@@ -5,7 +5,7 @@ deployed. Work through every box; the release stays `new` until packaging starts
 
 | | |
 |---|---|
-| Release | `rel_bd8ad7df08e8841fc220` (higurashi-ai/Haru-4B at `8d6e83bcd3701a76fc27a764965665da1df7da78`) |
+| Release | `rel_863ad587baa3a8f21364` (higurashi-ai/Haru-4B at `8d6e83bcd3701a76fc27a764965665da1df7da78`) |
 | Catalog model | `higurashi-ai/haru-4b`, app `catalog-higurashi-ai-haru-4b-20261218` |
 | Pipeline / library | audio-to-audio / (none) |
 | Popularity at intake | 1476 likes, 19234 downloads in 30 days |
@@ -31,7 +31,7 @@ Conflicts (any conflict means review, ADR-152 §5):
 - [ ] Read the licence text at the pinned source; it matches the declared licence.
 - [ ] Conflicts resolved (or the class stays `needs_review` / is set stricter).
 - [ ] Decide: `sema-app catalog-intake decide --proposal <id> --confirm [--class CLASS] --reviewer NAME --reason TEXT`
-      (proposals: `sema-app catalog-intake proposals --release rel_bd8ad7df08e8841fc220`).
+      (proposals: `sema-app catalog-intake proposals --release rel_863ad587baa3a8f21364`).
 
 ## 2. GPU fit
 

@@ -24,7 +24,7 @@
       "declared apache-2.0 (card tag \"other\"); the card text link (github.com/QwenLM/Qwen3-Omni) text at https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/LICENSE is apache-2.0 (sha256 8d5eb5f806d0)"
     ],
     "evidence": {
-      "collected_at": "2026-12-18T01:36:34.649263Z",
+      "collected_at": "2026-12-18T01:49:26.343734Z",
       "repo": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
       "revision": "26291f793822fb6be9555850f06dfe95f2d7e695",
       "declared_tag": "other",
@@ -43,7 +43,7 @@
       },
       "card_readable": true
     },
-    "evidence_sha256": "917e19c2e8f1440c71262d02360c7265a426247a2272f1f327e188918e22a099"
+    "evidence_sha256": "70c9fadf4c5e258fb0714fdd461a2e9dfee9a5754a85deca2fdd444a5afbb147"
   },
   "observation": {
     "pipeline_tag": "any-to-any",
@@ -61,7 +61,7 @@
     "card_sha256": "0e44065c4c4a27071f7239afd5b5a33af5bc2e437dd7ea9950e51aafabfde3df",
     "likes": 1069,
     "downloads_30d": 308587,
-    "observed_at": "2026-12-18T01:36:34.649179Z"
+    "observed_at": "2026-12-18T01:49:26.343639Z"
   },
   "release": {
     "source": "huggingface",
@@ -76,9 +76,9 @@
     "parameters": 35259818545,
     "likes": 1069,
     "downloads_30d": 308587,
-    "popularity_at": "2026-12-18T01:36:34.649179Z",
+    "popularity_at": "2026-12-18T01:49:26.343639Z",
     "intake_by": "hf-watcher",
     "notes": "hf intake: pipeline any-to-any; card licence tag other with license_name \"apache-2.0\""
   },
-  "release_id": "rel_67d795d47c94bdb92b9b"
+  "release_id": "rel_eb90578def218fb84f6a"
 }

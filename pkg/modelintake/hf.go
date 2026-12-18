@@ -27,6 +27,14 @@ var ErrGated = errors.New("modelintake: gated repo, content not readable without
 // ErrNotFound means the Hub or GitHub has no such repo, ref or file.
 var ErrNotFound = errors.New("modelintake: not found")
 
+// ErrTransient marks a failure worth retrying on a later run: the network, a 429 or a 5xx
+// that outlasted the retries. Other failures (a malformed or oversized response, a refusal)
+// would fail the same way again.
+var ErrTransient = errors.New("modelintake: transient failure")
+
+// errTooLarge is a response over its size cap: retrying cannot help.
+var errTooLarge = errors.New("response too large")
+
 const (
 	// DefaultHFBase is the public Hub.
 	DefaultHFBase = "https://huggingface.co"
@@ -71,10 +79,16 @@ func (f fetcher) get(ctx context.Context, rawURL string, limit int64) ([]byte, i
 			return nil, 0, nil, fmt.Errorf("rate limit wait: %w", err)
 		}
 		body, status, hdr, err := f.once(ctx, rawURL, limit)
+		if errors.Is(err, errTooLarge) {
+			return nil, 0, nil, err
+		}
 		if err != nil {
-			lastErr = err
+			if ctx.Err() != nil {
+				return nil, 0, nil, err
+			}
+			lastErr = fmt.Errorf("%w (%w)", err, ErrTransient)
 		} else if status == http.StatusTooManyRequests || status >= 500 {
-			lastErr = fmt.Errorf("GET %s: HTTP %d", redactURL(rawURL), status)
+			lastErr = fmt.Errorf("GET %s: HTTP %d (%w)", redactURL(rawURL), status, ErrTransient)
 		} else {
 			return body, status, hdr, nil
 		}
@@ -110,7 +124,7 @@ func (f fetcher) once(ctx context.Context, rawURL string, limit int64) ([]byte, 
 		return nil, 0, nil, fmt.Errorf("GET %s: read: %w", redactURL(rawURL), err)
 	}
 	if int64(len(body)) > limit {
-		return nil, 0, nil, fmt.Errorf("GET %s: response over %d bytes", redactURL(rawURL), limit)
+		return nil, 0, nil, fmt.Errorf("GET %s: over %d bytes: %w", redactURL(rawURL), limit, errTooLarge)
 	}
 	return body, resp.StatusCode, resp.Header, nil
 }
@@ -285,6 +299,9 @@ func (h *HF) Tree(ctx context.Context, repo, sha string) ([]TreeEntry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("hf tree %s: %w", repo, err)
 		}
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return nil, fmt.Errorf("hf tree %s: %w", repo, ErrGated)
+		}
 		if err := statusErr(status); err != nil {
 			return nil, fmt.Errorf("hf tree %s: %w", repo, err)
 		}
@@ -315,7 +332,11 @@ func (h *HF) File(ctx context.Context, repo, sha, path string) (string, error) {
 
 // RawURL is the pinned public URL of a file at a commit.
 func (h *HF) RawURL(repo, sha, path string) string {
-	return h.base + "/" + repo + "/raw/" + sha + "/" + path
+	parts := strings.Split(path, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return h.base + "/" + repo + "/raw/" + sha + "/" + strings.Join(parts, "/")
 }
 
 func (h *HF) rawFile(ctx context.Context, repo, sha, path string, limit int64) (string, error) {

@@ -227,3 +227,106 @@ func TestPgConfirmedConditionsClassWaitsForTheWiderColumn(t *testing.T) {
 		t.Fatalf("override = %+v %v", got, err)
 	}
 }
+
+func TestPgCatalogIntakeBoundsItsHistory(t *testing.T) {
+	f := newIntakeFixture(t)
+	ctx := t.Context()
+	rel := f.intakeRelease(t, "openbmb/MiniCPM-o-4_5", "apache-2.0")
+	t0 := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
+	// A watcher polling every five minutes keeps one history row an hour; the release row
+	// still takes the newest reading.
+	for i := range 6 {
+		if _, err := f.RecordCatalogIntake(ctx, CatalogOperator, rel.ID, observation(testCommit, intakeDigest, 100+int64(i), t0.Add(time.Duration(i)*5*time.Minute))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var readings, audits int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM catalog_release_popularity WHERE release_id=$1`, rel.ID).Scan(&readings); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM catalog_audit WHERE action='catalog.release.intake' AND target=$1`, rel.ID).Scan(&audits); err != nil {
+		t.Fatal(err)
+	}
+	if readings != 1 || audits != 1 {
+		t.Fatalf("readings = %d, audits = %d", readings, audits)
+	}
+	if got, err := f.CatalogRelease(ctx, rel.ID); err != nil || *got.Likes != 105 {
+		t.Fatalf("release likes = %v, %v", got.Likes, err)
+	}
+	// A far-future time would freeze the monotonic fields: refused.
+	future := time.Now().Add(24 * time.Hour)
+	if _, err := f.RecordCatalogIntake(ctx, CatalogOperator, rel.ID, observation(testCommit, intakeDigest, 1, future)); !errors.Is(err, ErrCatalogInvalid) {
+		t.Fatalf("future reading: %v", err)
+	}
+	if err := f.SetCatalogIntakeCursor(ctx, CatalogOperator, "hf-watcher", "pipeline:audio-to-audio", future); !errors.Is(err, ErrCatalogInvalid) {
+		t.Fatalf("future cursor: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx, `TRUNCATE catalog_release_popularity`); err == nil {
+		t.Fatal("popularity history truncated")
+	}
+}
+
+func TestPgLicenceProposalReturningEvidenceIsProposedAgain(t *testing.T) {
+	f := newIntakeFixture(t)
+	ctx := t.Context()
+	rel := f.intakeRelease(t, "Qwen/Qwen3-Omni-30B-A3B-Instruct", "apache-2.0")
+	a, _, err := f.ProposeCatalogLicence(ctx, CatalogOperator, rel.ID, proposal(modelapi.LicenceCommercial, evidenceSHA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := proposal(modelapi.LicenceNeedsReview, evidenceSHA2)
+	b.Evidence = json.RawMessage(`{"declared":"apache-2.0","narrowing":["research"]}`)
+	if _, _, err := f.ProposeCatalogLicence(ctx, CatalogOperator, rel.ID, b); err != nil {
+		t.Fatal(err)
+	}
+	// A again (A, B, A): a new open proposal, not the superseded row.
+	again, created, err := f.ProposeCatalogLicence(ctx, CatalogOperator, rel.ID, proposal(modelapi.LicenceCommercial, evidenceSHA))
+	if err != nil || !created || again.ID == a.ID || again.State != "proposed" {
+		t.Fatalf("A again = %+v, %v, %v", again, created, err)
+	}
+	// The same hash for other evidence is refused, not silently matched.
+	other := proposal(modelapi.LicenceCommercial, evidenceSHA)
+	other.Evidence = json.RawMessage(`{"declared":"mit"}`)
+	if _, _, err := f.ProposeCatalogLicence(ctx, CatalogOperator, rel.ID, other); !errors.Is(err, ErrCatalogConflict) {
+		t.Fatalf("mismatched evidence: %v", err)
+	}
+	// A later collection time of the same evidence is the same proposal.
+	later := proposal(modelapi.LicenceCommercial, evidenceSHA)
+	later.Evidence = json.RawMessage(`{"declared":"apache-2.0","collected_at":"2026-12-18T00:00:00Z"}`)
+	if got, created, err := f.ProposeCatalogLicence(ctx, CatalogOperator, rel.ID, later); err != nil || created || got.ID != again.ID {
+		t.Fatalf("later collection = %+v, %v, %v", got, created, err)
+	}
+	long := proposal(modelapi.LicenceCommercial, evidenceSHA2)
+	long.Families = []string{strings.Repeat("a", 65)}
+	if _, _, err := f.ProposeCatalogLicence(ctx, CatalogOperator, rel.ID, long); !errors.Is(err, ErrCatalogInvalid) {
+		t.Fatalf("long family: %v", err)
+	}
+}
+
+func TestPgStaleConfirmationIsNeverApplied(t *testing.T) {
+	f := newIntakeFixture(t)
+	ctx := t.Context()
+	rel := f.intakeRelease(t, "nvidia/personaplex-7b-v1", "nvidia-open-model-license")
+	p, _, err := f.ProposeCatalogLicence(ctx, CatalogOperator, rel.ID, proposal("commercial_conditions", evidenceSHA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := CatalogLicenceDecision{Confirm: true, Reviewer: "rakshit", Reason: "NVIDIA family"}
+	if got, err := f.DecideCatalogLicenceProposal(ctx, CatalogOperator, p.ID, dec); err != nil || got.Applied {
+		t.Fatalf("confirm = %+v, %v", got, err)
+	}
+	// Newer evidence arrives; retrying the old confirmation must not apply it later.
+	if _, _, err := f.ProposeCatalogLicence(ctx, CatalogOperator, rel.ID, proposal(modelapi.LicenceNeedsReview, evidenceSHA2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.DecideCatalogLicenceProposal(ctx, CatalogOperator, p.ID, dec); !errors.Is(err, ErrCatalogConflict) {
+		t.Fatalf("stale retry: %v", err)
+	}
+	// The trigger lets a confirmed row change only its applied flag.
+	if _, err := f.pool.Exec(ctx, `UPDATE catalog_licence_proposals SET applied=true, reasons='{}' WHERE proposal_id=$1`, p.ID); err == nil {
+		t.Fatal("a confirmed proposal's reasons changed")
+	}
+	if _, err := f.pool.Exec(ctx, `TRUNCATE catalog_licence_proposals CASCADE`); err == nil {
+		t.Fatal("proposals truncated")
+	}
+}

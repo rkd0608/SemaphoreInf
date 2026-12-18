@@ -111,7 +111,7 @@ func runIntakeWatcher(args []string, out io.Writer, usage string) error {
 	client := &http.Client{Timeout: 60 * time.Second}
 	w.Clients = modelintake.Clients{
 		HF: modelintake.NewHF("", client, nil), GitHub: modelintake.NewGitHub("", client, nil, os.Getenv("GITHUB_TOKEN")),
-		Pages: modelintake.NewPages(client, nil),
+		Pages: modelintake.NewPages(nil, nil), // card-supplied URLs: public https addresses only
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -120,8 +120,15 @@ func runIntakeWatcher(args []string, out io.Writer, usage string) error {
 		if perr := printIntakeResults(out, res, *asJSON); perr != nil {
 			return perr
 		}
-		if err != nil || *watch == 0 {
-			return err
+		if *watch == 0 {
+			if err != nil {
+				return err
+			}
+			return failedIntake(res)
+		}
+		if err != nil && ctx.Err() == nil {
+			// Watching: a store or Hub outage is retried at the next tick.
+			fmt.Fprintf(os.Stderr, "catalog-intake: %v (retrying in %s)\n", err, *watch)
 		}
 		select {
 		case <-ctx.Done():
@@ -129,6 +136,20 @@ func runIntakeWatcher(args []string, out io.Writer, usage string) error {
 		case <-time.After(*watch):
 		}
 	}
+}
+
+// failedIntake makes a run with failed repos exit non-zero.
+func failedIntake(res []modelintake.Result) error {
+	n := 0
+	for _, r := range res {
+		if r.Action == "failed" {
+			n++
+		}
+	}
+	if n > 0 {
+		return fmt.Errorf("catalog-intake: %d repo(s) failed", n)
+	}
+	return nil
 }
 
 func printIntakeResults(out io.Writer, res []modelintake.Result, asJSON bool) error {
@@ -189,6 +210,10 @@ func intakeCall(out io.Writer, method, path string, body any) error {
 	base, token := apiBase(), os.Getenv("SEMA_APP_ADMIN_TOKEN")
 	if base == "" || token == "" {
 		return usageError("SEMA_API_URL and SEMA_APP_ADMIN_TOKEN are required in the process environment")
+	}
+	// The same rule as the watcher: https, or plain http only to loopback.
+	if _, err := modelintake.NewOperatorAPI(base, token, nil); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

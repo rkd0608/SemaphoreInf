@@ -5,7 +5,7 @@ deployed. Work through every box; the release stays `new` until packaging starts
 
 | | |
 |---|---|
-| Release | `rel_67d795d47c94bdb92b9b` (Qwen/Qwen3-Omni-30B-A3B-Instruct at `26291f793822fb6be9555850f06dfe95f2d7e695`) |
+| Release | `rel_eb90578def218fb84f6a` (Qwen/Qwen3-Omni-30B-A3B-Instruct at `26291f793822fb6be9555850f06dfe95f2d7e695`) |
 | Catalog model | `qwen/qwen3-omni-30b-a3b-instruct`, app `catalog-qwen-qwen3-omni-30b-a3b-instruct-20261218` |
 | Pipeline / library | any-to-any / transformers |
 | Popularity at intake | 1069 likes, 308587 downloads in 30 days |
@@ -26,7 +26,7 @@ Reasons:
 - [ ] Read the licence text at the pinned source; it matches the declared licence.
 - [ ] Conflicts resolved (or the class stays `needs_review` / is set stricter).
 - [ ] Decide: `sema-app catalog-intake decide --proposal <id> --confirm [--class CLASS] --reviewer NAME --reason TEXT`
-      (proposals: `sema-app catalog-intake proposals --release rel_67d795d47c94bdb92b9b`).
+      (proposals: `sema-app catalog-intake proposals --release rel_eb90578def218fb84f6a`).
 
 ## 2. GPU fit
 

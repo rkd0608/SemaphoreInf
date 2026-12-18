@@ -27,11 +27,12 @@ CREATE TABLE IF NOT EXISTS catalog_release_intake (
     observed_by      TEXT NOT NULL CHECK (observed_by <> '' AND length(observed_by) <= 100)
 );
 
--- The watcher finds the newest release of a repo with the same weights.
+-- The watcher finds the newest release of a repo with the same weights (then probes the
+-- intake row by its key).
 CREATE INDEX IF NOT EXISTS catalog_releases_repo_idx ON catalog_releases (source, repo, intake_at DESC);
-CREATE INDEX IF NOT EXISTS catalog_release_intake_digest_idx ON catalog_release_intake (weights_digest);
 
--- Popularity readings, append-only; the release record keeps the latest.
+-- Popularity readings, append-only, at most one an hour per release (the store skips the
+-- rest); the release record keeps the latest.
 CREATE TABLE IF NOT EXISTS catalog_release_popularity (
     release_id    TEXT NOT NULL REFERENCES catalog_releases(release_id),
     observed_at   TIMESTAMPTZ NOT NULL,
@@ -40,12 +41,24 @@ CREATE TABLE IF NOT EXISTS catalog_release_popularity (
     PRIMARY KEY (release_id, observed_at)
 );
 
+-- Append-only intake history is never truncated either.
+CREATE OR REPLACE FUNCTION catalog_intake_no_truncate() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'check_violation';
+END $$;
+
 -- catalog_append_only() is 0110's; triggers are created once, as there.
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'catalog_release_popularity_append_only'
                    AND tgrelid = 'catalog_release_popularity'::regclass) THEN
         CREATE TRIGGER catalog_release_popularity_append_only BEFORE UPDATE OR DELETE ON catalog_release_popularity
             FOR EACH ROW EXECUTE FUNCTION catalog_append_only();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'catalog_release_popularity_no_truncate'
+                   AND tgrelid = 'catalog_release_popularity'::regclass) THEN
+        CREATE TRIGGER catalog_release_popularity_no_truncate BEFORE TRUNCATE ON catalog_release_popularity
+            FOR EACH STATEMENT EXECUTE FUNCTION catalog_intake_no_truncate();
     END IF;
 END $$;
 

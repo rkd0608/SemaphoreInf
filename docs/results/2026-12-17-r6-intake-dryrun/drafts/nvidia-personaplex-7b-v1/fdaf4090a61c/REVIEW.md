@@ -5,7 +5,7 @@ deployed. Work through every box; the release stays `new` until packaging starts
 
 | | |
 |---|---|
-| Release | `rel_7c74c26e1b300d392d43` (nvidia/personaplex-7b-v1 at `fdaf4090a61cb315c138a1faee287ffd6c716309`) |
+| Release | `rel_240f4235ba9035168a28` (nvidia/personaplex-7b-v1 at `fdaf4090a61cb315c138a1faee287ffd6c716309`) |
 | Catalog model | `nvidia/personaplex-7b-v1`, app `catalog-nvidia-personaplex-7b-v1-20261218` |
 | Pipeline / library | audio-to-audio / moshi |
 | Popularity at intake | 3079 likes, 313323 downloads in 30 days |
@@ -17,12 +17,12 @@ deployed. Work through every box; the release stays `new` until packaging starts
   The release record holds `needs_review` until an operator decides.
 - Declared: `nvidia-open-model-license` (card tag `other`, license_name `nvidia-open-model-license`).
   Hub LICENSE file: none (not a blocker when another official source carries the text).
-- Licence text: lab_page https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/, sha256 `942f803f96cd`.
+- Licence text: lab_page https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/, sha256 `a5b5428feccb`.
 - Base model `kyutai/moshiko-pytorch-bf16`: declares `cc-by-4.0` at `2bfc9ae6e890`.
 
 Reasons:
 
-- declared nvidia-open-model-license matches family nvidia-open-model (pending its one-time family review); text from card license_link at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/ (sha256 942f803f96cd)
+- declared nvidia-open-model-license matches family nvidia-open-model (pending its one-time family review); text from card license_link at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/ (sha256 a5b5428feccb)
 - base model kyutai/moshiko-pytorch-bf16@2bfc9ae6e890 declares cc-by-4.0: family cc-by-4.0's conditions also apply
 - the Hub repo is gated (auto); its terms are the licence above
 
@@ -34,7 +34,7 @@ Evidence gaps:
 - [ ] Conflicts resolved (or the class stays `needs_review` / is set stricter).
 - [ ] The family template is approved (one-time review); its attribution, use restrictions and caps apply.
 - [ ] Decide: `sema-app catalog-intake decide --proposal <id> --confirm [--class CLASS] --reviewer NAME --reason TEXT`
-      (proposals: `sema-app catalog-intake proposals --release rel_7c74c26e1b300d392d43`).
+      (proposals: `sema-app catalog-intake proposals --release rel_240f4235ba9035168a28`).
 
 ## 2. GPU fit
 

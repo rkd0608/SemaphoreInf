@@ -10,12 +10,13 @@ CREATE TABLE IF NOT EXISTS catalog_licence_proposals (
     proposed_class  TEXT NOT NULL CHECK (proposed_class IN
                         ('commercial','commercial_conditions','needs_agreement','non_commercial','needs_review')),
     family          TEXT NOT NULL DEFAULT '' CHECK (family = '' OR family ~ '^[a-z0-9][a-z0-9.-]{0,62}$'),
+    -- Element lengths are bounded by the store (64 characters per family, 2000 per line).
     families        TEXT[] NOT NULL DEFAULT '{}' CHECK (cardinality(families) <= 10),
     reasons         TEXT[] NOT NULL DEFAULT '{}' CHECK (cardinality(reasons) <= 50),
     conflicts       TEXT[] NOT NULL DEFAULT '{}' CHECK (cardinality(conflicts) <= 50),
     -- The licence record's content (ADR-152 §5): card tag, text source pinned with its hash,
     -- base models, narrowing wording, problems. Its hash excludes the collection time.
-    evidence        JSONB NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND pg_column_size(evidence) <= 65536),
+    evidence        JSONB NOT NULL CHECK (jsonb_typeof(evidence) = 'object' AND octet_length(evidence::text) <= 65536),
     evidence_sha256 TEXT NOT NULL CHECK (evidence_sha256 ~ '^[0-9a-f]{64}$'),
     collected_at    TIMESTAMPTZ NOT NULL,
     proposed_by     TEXT NOT NULL CHECK (proposed_by <> '' AND length(proposed_by) <= 100),
@@ -33,10 +34,12 @@ CREATE TABLE IF NOT EXISTS catalog_licence_proposals (
     CHECK ((state IN ('confirmed','rejected')) = (decided_at IS NOT NULL)),
     CHECK (decided_at IS NULL OR (decided_by <> '' AND decision_reason <> '')),
     CHECK ((state = 'confirmed') = (decided_class IS NOT NULL)),
-    CHECK (NOT applied OR state = 'confirmed'),
-    -- The same evidence proposes once per release.
-    UNIQUE (release_id, evidence_sha256)
+    CHECK (NOT applied OR state = 'confirmed')
 );
+
+-- The same evidence proposes once per release, unless it was superseded and has come back.
+CREATE UNIQUE INDEX IF NOT EXISTS catalog_licence_proposals_evidence_idx
+    ON catalog_licence_proposals (release_id, evidence_sha256) WHERE state <> 'superseded';
 
 -- One open proposal per release: a new one supersedes the old.
 CREATE UNIQUE INDEX IF NOT EXISTS catalog_licence_proposals_open_idx
@@ -44,17 +47,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS catalog_licence_proposals_open_idx
 CREATE INDEX IF NOT EXISTS catalog_licence_proposals_release_idx
     ON catalog_licence_proposals (release_id, proposed_at DESC);
 
--- Decided proposals are frozen; evidence never changes.
+-- Decided proposals are frozen, except that a confirmed, unapplied one may be marked applied
+-- with nothing else changed; evidence never changes.
 CREATE OR REPLACE FUNCTION catalog_licence_proposals_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION 'catalog_licence_proposals rows are never deleted' USING ERRCODE = 'check_violation';
     END IF;
-    IF OLD.state <> 'proposed' AND NOT (OLD.state = 'confirmed' AND NEW.state = 'confirmed'
-            AND NEW.applied AND NOT OLD.applied
-            AND (NEW.proposal_id, NEW.release_id, NEW.evidence, NEW.decided_class, NEW.decided_by, NEW.decided_at)
-                IS NOT DISTINCT FROM (OLD.proposal_id, OLD.release_id, OLD.evidence, OLD.decided_class, OLD.decided_by, OLD.decided_at)) THEN
+    IF OLD.state <> 'proposed' AND NOT (OLD.state = 'confirmed' AND NOT OLD.applied AND NEW.applied
+            AND to_jsonb(NEW) - 'applied' = to_jsonb(OLD) - 'applied') THEN
         RAISE EXCEPTION 'a % licence proposal is frozen', OLD.state USING ERRCODE = 'check_violation';
     END IF;
     IF (NEW.proposal_id, NEW.release_id, NEW.proposed_class, NEW.evidence, NEW.evidence_sha256, NEW.proposed_by, NEW.proposed_at)
@@ -69,5 +71,10 @@ DO $$ BEGIN
                    AND tgrelid = 'catalog_licence_proposals'::regclass) THEN
         CREATE TRIGGER catalog_licence_proposals_guard BEFORE UPDATE OR DELETE ON catalog_licence_proposals
             FOR EACH ROW EXECUTE FUNCTION catalog_licence_proposals_guard();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'catalog_licence_proposals_no_truncate'
+                   AND tgrelid = 'catalog_licence_proposals'::regclass) THEN
+        CREATE TRIGGER catalog_licence_proposals_no_truncate BEFORE TRUNCATE ON catalog_licence_proposals
+            FOR EACH STATEMENT EXECUTE FUNCTION catalog_intake_no_truncate();
     END IF;
 END $$;

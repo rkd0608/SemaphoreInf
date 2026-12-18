@@ -25,7 +25,7 @@
       "model card says \"released for research\": \"5 Hz | ## Limitations Haru-4B is a pretrained base model, released for research. It holds a natural conversation, but i\""
     ],
     "evidence": {
-      "collected_at": "2026-12-18T01:36:40.55805Z",
+      "collected_at": "2026-12-18T01:49:32.328292Z",
       "repo": "higurashi-ai/Haru-4B",
       "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
       "declared_tag": "apache-2.0",
@@ -55,7 +55,7 @@
       ],
       "card_readable": true
     },
-    "evidence_sha256": "2b2250035fa01ac21ef3505ba425c5683cde908a899be0d67c4f136fdb9d3da6"
+    "evidence_sha256": "9902fbee23927584579282c34773a18c987ba70f7c77a5482b70daf38b3e09e7"
   },
   "observation": {
     "pipeline_tag": "audio-to-audio",
@@ -73,7 +73,7 @@
     "card_sha256": "c39e053e4b08954c1f809a2e77430c6e3878e35eb46a1e514c845de953bd8f93",
     "likes": 1476,
     "downloads_30d": 19234,
-    "observed_at": "2026-12-18T01:36:40.558035Z"
+    "observed_at": "2026-12-18T01:49:32.328279Z"
   },
   "release": {
     "source": "huggingface",
@@ -88,9 +88,9 @@
     "parameters": 5270000897,
     "likes": 1476,
     "downloads_30d": 19234,
-    "popularity_at": "2026-12-18T01:36:40.558035Z",
+    "popularity_at": "2026-12-18T01:49:32.328279Z",
     "intake_by": "hf-watcher",
     "notes": "hf intake: pipeline audio-to-audio"
   },
-  "release_id": "rel_bd8ad7df08e8841fc220"
+  "release_id": "rel_863ad587baa3a8f21364"
 }
