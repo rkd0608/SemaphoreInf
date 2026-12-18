@@ -240,7 +240,9 @@ output "platform_alarms" {
   value = local.platform_alarms ? concat(
     [for a in [aws_cloudwatch_metric_alarm.api_no_healthy_target, aws_cloudwatch_metric_alarm.api_5xx,
       aws_cloudwatch_metric_alarm.gpu_machine_unready, aws_cloudwatch_metric_alarm.replica_start_failures,
-    aws_cloudwatch_metric_alarm.controller_silent] : a[0].alarm_name],
+      aws_cloudwatch_metric_alarm.controller_silent, aws_cloudwatch_metric_alarm.capacity_refusals,
+      aws_cloudwatch_metric_alarm.admission_breaker_open, aws_cloudwatch_metric_alarm.billing_accrual_failures,
+    aws_cloudwatch_metric_alarm.billing_start_unrecorded] : a[0].alarm_name],
     local.api_check_enabled ? [aws_cloudwatch_metric_alarm.api_unreachable[0].alarm_name] : []
   ) : []
 }

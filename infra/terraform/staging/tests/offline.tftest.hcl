@@ -464,3 +464,24 @@ run "single_zone_defaults_unchanged" {
     error_message = "The defaults keep one controller, one API host and one relay, with unchanged state addresses."
   }
 }
+
+# Hardening E12: realtime admission alarms read the gateways' admission summary line.
+run "admission_alarms_read_the_gateway_summary" {
+  command = apply
+  variables {
+    central_service_logs = true
+  }
+  assert {
+    condition = (toset(keys(aws_cloudwatch_log_metric_filter.admission)) == toset(["summaries", "admitted", "capacity-refused", "breaker-opened", "accrual-failures", "start-unrecorded"]) &&
+      alltrue([for k, f in aws_cloudwatch_log_metric_filter.admission :
+      f.pattern == "{ $.msg = \"gateway admission summary\" }" && f.log_group_name == aws_cloudwatch_log_group.service["gateway"].name]) &&
+    aws_cloudwatch_log_metric_filter.admission["start-unrecorded"].metric_transformation[0].value == "$.billing_start_unrecorded")
+    error_message = "Admission metrics read the gateway summary line and its JSON fields."
+  }
+  assert {
+    condition = alltrue([for a in [aws_cloudwatch_metric_alarm.capacity_refusals[0], aws_cloudwatch_metric_alarm.admission_breaker_open[0],
+      aws_cloudwatch_metric_alarm.billing_accrual_failures[0], aws_cloudwatch_metric_alarm.billing_start_unrecorded[0]] :
+    a.alarm_actions == toset([aws_sns_topic.service_log_alarms[0].arn])]) && length(output.platform_alarms) == 9
+    error_message = "Admission alarms notify the service alarm topic and are listed."
+  }
+}
