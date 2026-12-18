@@ -75,6 +75,7 @@ var cliCommands = []cliCommand{
 	{name: "tenant", summary: "Manage legacy tenant credentials", actions: "create", operator: true},
 	{name: "local-identity", summary: "Issue a loopback test identity", actions: "issue", operator: true},
 	{name: "gpu-device", summary: "List GPUs out of service and return one to service", actions: "list clear", operator: true},
+	{name: "catalog-intake", summary: "Record new Hugging Face releases, licence proposals and draft wrappers", actions: "run proposals decide", operator: true},
 }
 
 func run(args []string) error {
