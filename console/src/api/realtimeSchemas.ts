@@ -1,7 +1,7 @@
-// Response shapes for the realtime model catalog and playground (Plan 39 R5): GET /v1/models
-// entries with an endpoint of /v1/realtime (pkg/modelapi/realtime_entry.go), the model detail
-// route, and the playground secret. Fields the backend does not send yet (api-gaps.md) are
-// optional, so the console renders today's responses and picks the new fields up when they land.
+// Response shapes for the realtime model catalog and playground (Plan 39 R5, backend R5b): GET
+// /v1/models entries with an endpoint of /v1/realtime (pkg/modelapi/realtime_entry.go), the model
+// detail route, the playground and test client secrets, the billing read and dedicated copies.
+// Optional fields are ones the backend sends only when they apply.
 import { z } from "zod";
 
 const list = <T extends z.ZodType>(item: T) => z.array(item).nullish().transform((v) => v ?? []);
@@ -14,13 +14,23 @@ const sample = z.object({
   url: z.string(),
   label: z.string(),
   duration_s: z.number().nonnegative().optional(),
-  // Proposed (gap C3); absent today.
   median_first_audio_ms: z.number().nonnegative().optional(),
   transcript_url: z.string().optional(),
 });
 export type Sample = z.infer<typeof sample>;
 
+// illustrative is never sent by the catalog (its prices are reviewed records); the console's own
+// demo fixtures use it for placeholder figures.
 const price = z.object({ unit: z.string(), micros_per_unit: z.number().int().nonnegative(), illustrative: z.boolean().optional() });
+
+/** An approved licence family's template as applied to a commercial_conditions model (ADR-152 §5). */
+const licenceConditions = z.looseObject({
+  family: z.string(),
+  attribution: z.string(),
+  restrictions: list(z.string()),
+  caps: list(z.string()),
+});
+export type LicenceConditions = z.infer<typeof licenceConditions>;
 
 /** The per-model playground control schema (semafore-realtime controls.py, schema_version 1). */
 const controlOption = z.object({ value: z.unknown(), label: z.string() });
@@ -78,11 +88,21 @@ export const realtimeEntry = z.looseObject({
   replica_state: z.string().optional(),
   control_schema: controlSchema.nullish(),
   samples: list(sample),
-  // Proposed (gap C1): live availability with an ETA.
+  licence_conditions: licenceConditions.nullish(),
+  // Not sent by the backend: availability falls back to replica_state (warm or cold) and the
+  // ~20 minute cold start. Kept for the demo fixtures.
   availability: z.object({ state: z.string(), eta_seconds: z.number().nullish(), warm_until: z.string().nullish() }).optional(),
-  // Proposed (gap C5): dedicated-deploy economics; null when the licence forbids it.
+  // Dedicated-copy economics from the revision's GPU set and the reviewed GPU price; absent when
+  // the licence forbids a copy or no price is reviewed.
   dedicated: z
-    .object({ gpu_set: z.string(), replica_price_micros_per_hour: z.number().int().nonnegative(), sessions_per_replica_at_slo: z.number().positive(), slo_ms: z.number().optional() })
+    .looseObject({
+      gpu_set: z.string(),
+      gpu_type: z.string().optional(),
+      gpus_per_replica: z.number().int().positive().optional(),
+      replica_price_micros_per_hour: z.number().int().nonnegative(),
+      sessions_per_replica_at_slo: z.number().positive(),
+      slo_ms: z.number().optional(),
+    })
     .nullish(),
 });
 export type RealtimeEntry = z.infer<typeof realtimeEntry>;
@@ -118,10 +138,8 @@ export const realtimeDetail = realtimeEntry.extend({
       url: z.string().optional(),
       class: z.string(),
       playground_allowed: z.boolean(),
-      // Proposed (ADR-152 §5 "Applying conditions", gap C6): shown for commercial_conditions.
-      attribution: z.string().optional(),
-      restrictions: list(z.string()),
-      note: z.string().optional(),
+      // Set for commercial_conditions (ADR-152 §5 "Applying conditions").
+      conditions: licenceConditions.nullish(),
     })
     .nullish(),
 });
@@ -137,6 +155,8 @@ export const playgroundSecret = z.object({
     max_session_seconds: z.number().int().positive(),
     idle_timeout_seconds: z.number().int().positive(),
     locked: list(z.string()),
+    // TURN relay credentials for WebRTC (ADR-151 §4.2), when the deployment issues them.
+    ice_servers: list(z.looseObject({ urls: z.union([z.string(), z.array(z.string())]), username: z.string().optional(), credential: z.string().optional() })),
   }),
 });
 export type PlaygroundSecret = z.infer<typeof playgroundSecret>;
@@ -148,12 +168,26 @@ export const realtimeBilling = z.looseObject({
   regime: z.enum(["strict", "paying"]).optional(),
   floor_micros: z.number().int().optional(),
   checkout_enabled: z.boolean().optional().default(false),
-  // Proposed (gaps B2, B3): playground minutes and the free playground's state.
+  // With the playground enabled (appdir.RealtimeBillingStatus): a strict user's playground time
+  // left today, the free playground's kill switch, and the funnel's server-side signals.
   playground_seconds_left_today: z.number().int().nonnegative().optional(),
   free_playground: z.object({ open: z.boolean(), reopens_at: z.string().optional() }).optional(),
+  first_paid_at: z.string().nullish(),
+  first_api_session_at: z.string().nullish(),
+  signup_credit: z.object({ granted: z.boolean(), org_id: z.string().optional(), granted_at: z.string().optional(), micros: z.number().int() }).optional(),
+  model_minutes_this_month: list(z.object({ model: z.string(), seconds: z.number().int(), minutes: z.number(), charged_micros: z.number().int() })),
 });
 export type RealtimeBilling = z.infer<typeof realtimeBilling>;
 
-/** The proposed dedicated copy (gap D1): POST /v1/orgs/{org}/apps:from-catalog. */
-export const dedicatedApp = z.looseObject({ app: z.string(), state: z.string(), revision: z.string().optional() });
+/** A dedicated copy: POST /v1/orgs/{org}/apps:from-catalog (appdir.CatalogCopy). */
+export const dedicatedApp = z.looseObject({
+  app: z.string(),
+  state: z.string(),
+  model: z.string().optional(),
+  revision: z.string().optional(),
+  licence_class: z.string().optional(),
+  licence_conditions: licenceConditions.nullish(),
+  replicas: z.number().int().optional(),
+  created: z.boolean().optional(),
+});
 export type DedicatedApp = z.infer<typeof dedicatedApp>;

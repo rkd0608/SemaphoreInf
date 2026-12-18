@@ -149,7 +149,24 @@ interface Row {
   readonly note?: string;
 }
 
-function rowsOf(data: unknown): Row[] | null {
+/**
+ * Conformance rows. The suite's report (sema-bench realtime conformance, as R2 publishes it) is an
+ * array with one object per model: each feature maps to {declared, verified}. A {rows: [...]}
+ * object of {feature, status, note} is read too.
+ */
+export function rowsOf(data: unknown): Row[] | null {
+  if (Array.isArray(data)) {
+    const out = data.flatMap((model): Row[] =>
+      typeof model === "object" && model !== null
+        ? Object.entries(model as Record<string, unknown>).flatMap(([feature, v]): Row[] => {
+            if (typeof v !== "object" || v === null || !("verified" in v)) return [];
+            const r = v as { declared?: unknown; verified?: unknown };
+            return [{ feature, status: String(r.verified ?? ""), note: r.declared === undefined ? undefined : `declared ${JSON.stringify(r.declared)}` }];
+          })
+        : [],
+    );
+    return out.length > 0 ? out : null;
+  }
   const rows = typeof data === "object" && data !== null ? (data as { rows?: unknown }).rows : null;
   if (!Array.isArray(rows)) return null;
   return rows.flatMap((r) => (typeof r === "object" && r !== null && typeof (r as Row).feature === "string" ? [{ feature: (r as Row).feature, status: String((r as Row).status ?? ""), note: typeof (r as Row).note === "string" ? (r as Row).note : undefined }] : []));
@@ -228,6 +245,7 @@ export function Conformance({ detail }: { detail: RealtimeDetail }) {
 export function LicenceCard({ detail }: { detail: RealtimeDetail }) {
   const lic = licenceView(detail.licence?.class ?? detail.license_class, detail.licence?.playground_allowed ?? detail.playground_allowed);
   const url = safeLink(detail.licence?.url);
+  const conditions = detail.licence?.conditions ?? detail.licence_conditions;
   return (
     <Card
       title="Licence and notices"
@@ -257,25 +275,34 @@ export function LicenceCard({ detail }: { detail: RealtimeDetail }) {
               ? "Use it commercially through the API and deploy a dedicated copy, with the conditions below. They pass through to your customer terms."
               : "Use it in commercial products through the API, and deploy a dedicated copy."
             : (lic.reason ?? "")}
-          {detail.licence?.note && <span className="muted"> {detail.licence.note}</span>}
         </dd>
-        {detail.licence?.attribution && (
+        {conditions?.attribution && (
           <>
             <dt>Attribution</dt>
-            <dd>{detail.licence.attribution}</dd>
+            <dd>{conditions.attribution}</dd>
           </>
         )}
-        {(detail.licence?.restrictions.length ?? 0) > 0 && (
+        {(conditions?.restrictions.length ?? 0) > 0 && (
           <>
             <dt>Restrictions</dt>
             <dd>
               <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {detail.licence?.restrictions.map((r) => <li key={r}>{r}</li>)}
+                {conditions?.restrictions.map((r) => <li key={r}>{r}</li>)}
               </ul>
             </dd>
           </>
         )}
-        {lic.cls === "commercial_conditions" && !detail.licence?.attribution && (
+        {(conditions?.caps.length ?? 0) > 0 && (
+          <>
+            <dt>Caps</dt>
+            <dd>
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {conditions?.caps.map((c) => <li key={c}>{c}</li>)}
+              </ul>
+            </dd>
+          </>
+        )}
+        {lic.cls === "commercial_conditions" && !conditions?.attribution && (
           <>
             <dt>Conditions</dt>
             <dd className="muted">The attribution and restrictions for this licence family are not published yet.</dd>

@@ -169,3 +169,12 @@ describe("feature flag", () => {
     expect(realtimeConsoleEnabled({ VITE_SEMA_REALTIME_CONSOLE: "1" })).toBe(true);
   });
 });
+
+describe("funnel beacon path (R5b)", () => {
+  it("posts to the org's funnel route and never for anonymous or odd org ids", async () => {
+    const { funnelBeaconPath } = await import("./funnel");
+    expect(funnelBeaconPath("acme")).toBe("/v1/orgs/acme/funnel");
+    expect(funnelBeaconPath(null)).toBeNull();
+    expect(funnelBeaconPath("../x")).toBeNull();
+  });
+});
