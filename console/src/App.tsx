@@ -30,9 +30,7 @@ import { Overview } from "./pages/Overview";
 import { Settings } from "./pages/Settings";
 import { Team } from "./pages/Team";
 import { Usage } from "./pages/Usage";
-import { DeployDedicated } from "./pages/realtime/DeployDedicated";
-import { Explore, ExploreModel, GoModel, OrgCatalog, OrgModelPage } from "./pages/realtime/RealtimeRoutes";
-import { TestMode } from "./pages/realtime/TestMode";
+import { DeployDedicated, Explore, ExploreModel, GoModel, OrgCatalog, OrgModelPage, TestMode } from "./pages/realtime/lazy";
 import { REALTIME_CONSOLE } from "./lib/realtime/flags";
 import { CONSOLE_ORIGIN, isLocalHost, isMarketingHost, landingHref } from "./lib/hosts";
 

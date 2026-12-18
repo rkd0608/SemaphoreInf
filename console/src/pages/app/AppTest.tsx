@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { REALTIME_CONSOLE } from "../../lib/realtime/flags";
-import { AppPlayground } from "../realtime/AppPlayground";
+import { AppPlayground } from "../realtime/lazy";
 import { client, isDemo } from "../../api/runtime";
 import { mintTryGrant } from "../../api/tryKeys";
 import { Card, errorText, Kpi, Notice, Segmented } from "../../components/ui";
