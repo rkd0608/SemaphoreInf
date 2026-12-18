@@ -449,3 +449,70 @@ func TestPgRealtimeReadyReplicas(t *testing.T) {
 		t.Fatalf("starting replica counted: %d %v", n, err)
 	}
 }
+
+// Catalog sessions (a realtime grant paid by another org) are exempt from the owner org's own
+// session caps: payers are capped per payer org, and replicas protect the GPUs. The owner's
+// own sessions still count against its caps. (Plan 39 R3, orchestrator 2026-12-17.)
+func TestPgCatalogSessionsSkipOwnerOrgCaps(t *testing.T) {
+	for _, function := range []bool{false, true} {
+		t.Run(fmt.Sprint("function=", function), func(t *testing.T) {
+			f := newRealtimeGrantFixture(t, function)
+			ctx := t.Context()
+			rt := realtime.WithGrantRedemption(ctx)
+			if err := f.s.SetOrgSessionLimit(ctx, f.org, "", 1); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.UpdateOrgSessionLimits(ctx, f.org, f.app, nil, ptrInt(60)); err != nil {
+				t.Fatal(err)
+			}
+			payers := make([]string, 2)
+			for i := range payers {
+				subject := fmt.Sprintf("payer-%d-%v", i, function)
+				user, _, err := f.s.IssueLocalIdentity(ctx, subject, subject+"@example.test")
+				if err != nil {
+					t.Fatal(err)
+				}
+				org, err := f.s.CreateOrganization(ctx, user, subject)
+				if err != nil {
+					t.Fatal(err)
+				}
+				key, err := f.s.IssueOrgServiceKey(ctx, user, org.ID, "mint", []string{OrgRealtimeMint}, 600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				payers[i] = key.Token
+			}
+			// Two payer orgs together exceed the owner's cap of 1, and keep their own duration.
+			for i, key := range payers {
+				req := f.request()
+				req.MaxSessionSeconds = 600
+				secret, err := f.s.IssueRealtimeGrant(ctx, key, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lease, err := f.a.AcquireGrant(rt, secret.Token, f.app)
+				if err != nil {
+					t.Fatalf("payer %d refused by the owner's cap: %v", i, err)
+				}
+				if lease.MaxDuration != 600*time.Second {
+					t.Fatalf("payer %d max duration %v: the owner's duration cap applied", i, lease.MaxDuration)
+				}
+			}
+			// The owner's own realtime session is still held to its cap.
+			own, err := f.s.IssueRealtimeGrant(ctx, f.mint, f.request())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.SetOrgSessionLimit(ctx, f.org, "", 2); err != nil {
+				t.Fatal(err)
+			}
+			wait, cancel := context.WithTimeout(appcontrol.WithMaxWait(rt, 200*time.Millisecond), 3*time.Second)
+			defer cancel()
+			if _, err := f.a.AcquireGrant(wait, own.Token, f.app); err == nil {
+				t.Fatal("the owner's own session passed its cap of 2 with 2 catalog sessions held")
+			}
+		})
+	}
+}
+
+func ptrInt(v int) *int { return &v }

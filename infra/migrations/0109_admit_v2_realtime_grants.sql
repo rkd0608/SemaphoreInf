@@ -107,6 +107,11 @@ BEGIN
              COALESCE((SELECT q.max_held FROM quota q WHERE q.app=p_app),0),
              COALESCE((SELECT min(l.max_duration_s) FROM app_org_session_limits l WHERE l.org_id=p_tenant AND l.app IN ('',p_app)),86400)
       INTO v_org_limit,v_app_limit,v_duration;
+    -- A catalog session (a realtime grant paid by another org) is capped per payer and by the
+    -- replicas, not by the owner org's own session and duration limits.
+    IF COALESCE(v_grant.payer_org_id<>v_grant.org_id,false) THEN
+        v_org_limit:=0;v_app_limit:=0;v_duration:=v_grant.max_duration_s;
+    END IF;
     max_duration_s:=LEAST(v_grant.max_duration_s,v_duration);
     SELECT count(*),count(*) FILTER(WHERE s.app=p_app) INTO v_org_held,v_app_held
       FROM app_sessions s WHERE s.tenant_id=p_tenant AND s.state<>'ended'
