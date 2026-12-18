@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -14,9 +16,13 @@ import (
 
 // enableModelAPIs turns on Model APIs when SEMA_MODEL_CATALOG names the operator's catalog.
 // Card top-ups need STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in the process environment.
-func enableModelAPIs(server *appapi.Server, getenv func(string) string) error {
+// With SEMA_MODEL_CATALOG_DB=1 the file only seeds the database catalog (ADR-152 §4.5).
+func enableModelAPIs(ctx context.Context, server *appapi.Server, db catalogDB, getenv func(string) string) error {
 	path := getenv("SEMA_MODEL_CATALOG")
 	if path == "" {
+		if getenv("SEMA_MODEL_CATALOG_DB") == "1" {
+			return errors.New("SEMA_MODEL_CATALOG_DB=1 needs SEMA_MODEL_CATALOG, the seed and on-switch of Model APIs")
+		}
 		return nil
 	}
 	file, err := os.Open(path)
@@ -24,7 +30,8 @@ func enableModelAPIs(server *appapi.Server, getenv func(string) string) error {
 		return fmt.Errorf("SEMA_MODEL_CATALOG: %w", err)
 	}
 	defer file.Close()
-	catalog, err := modelapi.ParseCatalog(file)
+	useDB := getenv("SEMA_MODEL_CATALOG_DB") == "1"
+	catalog, err := loadModelCatalog(ctx, file, useDB, db)
 	if err != nil {
 		return fmt.Errorf("SEMA_MODEL_CATALOG: %w", err)
 	}
@@ -44,7 +51,33 @@ func enableModelAPIs(server *appapi.Server, getenv func(string) string) error {
 		}
 		cfg.Stripe = stripe
 	}
-	return server.EnableModelAPIs(cfg)
+	if err := server.EnableModelAPIs(cfg); err != nil {
+		return err
+	}
+	if !useDB {
+		return nil
+	}
+	if err := server.EnableModelCatalog(nil); err != nil {
+		return err
+	}
+	go runCatalogMaintenance(ctx, db)
+	return nil
+}
+
+// loadModelCatalog reads the JSON file, or with the database catalog seeds it and serves
+// what the database holds.
+func loadModelCatalog(ctx context.Context, file io.Reader, useDB bool, db catalogDB) (*modelapi.Catalog, error) {
+	if !useDB {
+		return modelapi.ParseCatalog(file)
+	}
+	if db == nil {
+		return nil, errors.New("SEMA_MODEL_CATALOG_DB needs the durable directory")
+	}
+	seed, err := modelapi.ParseCatalogSeed(file)
+	if err != nil {
+		return nil, err
+	}
+	return seedModelCatalog(ctx, db, seed)
 }
 
 // engineClient waits a bounded time for an engine to answer but never cuts a stream short.
