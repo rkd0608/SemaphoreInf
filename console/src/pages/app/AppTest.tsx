@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { REALTIME_CONSOLE } from "../../lib/realtime/flags";
+import { AppPlayground } from "../realtime/lazy";
 import { client, isDemo } from "../../api/runtime";
 import { mintTryGrant } from "../../api/tryKeys";
 import { Card, errorText, Kpi, Notice, Segmented } from "../../components/ui";
@@ -49,7 +51,8 @@ function simulated(transport: TryTransport, message: string): Shown {
 
 const ms = (value: number | null): string => (value === null ? "–" : Math.round(value).toLocaleString());
 
-export function AppTest() {
+/** The raw console: send a message or open a call to any app. */
+function RawConsole() {
   const { org, app } = useAppContext();
   const [transport, setTransport] = useState<TryTransport>("websocket");
   const [message, setMessage] = useState(PLACEHOLDER.websocket);
@@ -243,6 +246,31 @@ export function AppTest() {
           )}
         </Card>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The Test tab. Apps that declare session.realtime_adapter get the realtime playground on
+ * model=<app-name> (Plan 39 R5, behind VITE_SEMA_REALTIME_CONSOLE); every other app keeps the raw
+ * console.
+ */
+export function AppTest() {
+  const { app } = useAppContext();
+  const [mode, setMode] = useState<"playground" | "raw">("playground");
+  if (!REALTIME_CONSOLE || !app.spec_summary?.realtime_adapter) return <RawConsole />;
+  return (
+    <div className="stack">
+      <Segmented
+        value={mode}
+        label="Test with"
+        onChange={setMode}
+        options={[
+          { id: "playground", label: "Realtime playground" },
+          { id: "raw", label: "Raw console" },
+        ]}
+      />
+      {mode === "raw" ? <RawConsole /> : <AppPlayground />}
     </div>
   );
 }

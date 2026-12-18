@@ -5,6 +5,7 @@ import type { AppStatus, AuditEvent, ConsoleCost, ConsoleWorker, Deployment } fr
 import { createConsoleFixtures } from "./console";
 import { createDemoState, type DemoState } from "./data";
 import { createModelDemo, DEMO_MODELS, demoSpeechStream } from "./models";
+import { RT_MODELS, rtDetail, rtSecret } from "./realtime";
 
 type Handler = (m: RegExpMatchArray, body: Record<string, unknown>, url: URL) => unknown;
 class HttpError extends Error {
@@ -248,6 +249,30 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
   const routes: [string, RegExp, Handler][] = [
     ...consoleRoutes,
     ...modelRoutes,
+    // Plan 39 R5: the realtime catalog, playground secrets and the proposed dedicated copy.
+    ["GET", /^\/v1\/models$/, () => [...DEMO_MODELS, ...RT_MODELS]],
+    ["GET", /^\/v1\/models\/([^/]+)\/([^/]+)$/, (m) => rtDetail(`${m[1]}/${m[2]}`) ?? notFound()],
+    ["POST", new RegExp(`^${O}/realtime/playground_secrets$`), (m, body) => {
+      org(m[1]);
+      const session = (body.session ?? {}) as { model?: unknown };
+      if (typeof session.model !== "string") throw new HttpError(400, "session.model is required");
+      return rtSecret(session.model);
+    }],
+    ["POST", /^\/v1\/realtime\/client_secrets$/, (_m, body) => {
+      const session = (body.session ?? {}) as { model?: unknown };
+      if (typeof session.model !== "string") throw new HttpError(400, "session.model is required");
+      return rtSecret(session.model, true);
+    }],
+    ["POST", new RegExp(`^${O}/apps:from-catalog$`), (m, body) => {
+      const orgId = org(m[1]).id;
+      const name = String(body.app_name ?? "");
+      if (!/^[a-z][a-z0-9-]{1,62}[a-z0-9]$/.test(name)) throw new HttpError(400, "app_name is not a valid app name");
+      if (apps(orgId).some((a) => a.app === name)) throw new HttpError(409, "an app with that name exists");
+      const template = apps(orgId)[0] ?? notFound();
+      state.apps[orgId] = [{ ...template, app: name, state: "warming", ready_replicas: 0, starting_replicas: 1, open_sessions: 0, spec_summary: { ...(template.spec_summary ?? {}), realtime_adapter: "2026-12-17" } }, ...apps(orgId)];
+      record(orgId, "app.deploy", `app/${name}`);
+      return { app: name, state: "warming", revision: String(body.ref ?? "") };
+    }],
     ["GET", /^\/v1\/auth\/session$/, () => state.identity],
     ["GET", /^\/v1\/auth\/providers$/, () => ({ providers: ["email", "github", "google"], signup: true, emailCode: true })],
     ["POST", /^\/v1\/auth\/email\/start$/, (_m, body) => ({ email: String((body as { email?: string } | undefined)?.email ?? "").trim().toLowerCase() })],
@@ -408,7 +433,8 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
       const issued = { id: token("key").slice(0, 14), name, app: body.app ? String(body.app) : undefined, scopes, expires_at: iso(Date.now() + ttl * 1000) };
       state.keys[orgId] = [issued, ...(state.keys[orgId] ?? [])];
       record(orgId, "key.issue", `key/${name}`);
-      return { ...issued, token: token("svc") };
+      // Test keys (scope realtime:test) carry the svc_test_ prefix, as the API issues them.
+      return { ...issued, token: token(scopes.includes("realtime:test") ? "svc_test" : "svc") };
     }],
     ["POST", new RegExp(`^${O}/keys/([^/]+)/rotate$`), (m, body) => {
       const orgId = org(m[1]).id;

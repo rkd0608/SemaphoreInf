@@ -30,6 +30,8 @@ import { Overview } from "./pages/Overview";
 import { Settings } from "./pages/Settings";
 import { Team } from "./pages/Team";
 import { Usage } from "./pages/Usage";
+import { DeployDedicated, Explore, ExploreModel, GoModel, OrgCatalog, OrgModelPage, TestMode } from "./pages/realtime/lazy";
+import { REALTIME_CONSOLE } from "./lib/realtime/flags";
 import { CONSOLE_ORIGIN, isLocalHost, isMarketingHost, landingHref } from "./lib/hosts";
 
 function OrgRoutes() {
@@ -94,6 +96,13 @@ export function App() {
       <Route path="/welcome" element={isLocalHost(window.location.hostname) ? <Landing /> : <ToLanding />} />
       <Route path="/login" element={<Login />} />
       <Route path="/signup" element={<Signup />} />
+      {REALTIME_CONSOLE && (
+        <>
+          <Route path="/explore" element={<Explore />} />
+          <Route path="/explore/:owner/:name/:tab?" element={<ExploreModel />} />
+          <Route path="/go/models/:owner/:name" element={<GoModel />} />
+        </>
+      )}
       <Route path="/:org?" element={<OrgRoutes />}>
         <Route index element={<Overview />} />
         <Route path="apps" element={<Apps />} />
@@ -114,6 +123,14 @@ export function App() {
           <Route path="models/:model" element={<ModelDetail />} />
           <Route path="billing" element={<Billing />} />
         </Route>
+        {REALTIME_CONSOLE && (
+          <>
+            <Route path="catalog" element={<OrgCatalog />} />
+            <Route path="catalog/:owner/:name/deploy" element={<DeployDedicated />} />
+            <Route path="catalog/:owner/:name/:tab?" element={<OrgModelPage />} />
+            <Route path="test-mode" element={<TestMode />} />
+          </>
+        )}
         <Route path="usage" element={<Usage />} />
         <Route path="team" element={<Team />} />
         <Route path="keys" element={<Keys />} />

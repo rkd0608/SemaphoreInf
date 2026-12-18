@@ -451,6 +451,9 @@ type AppSpecSummary struct {
 	MinWarm            int         `json:"min_warm"`
 	MaxReplicas        int         `json:"max_replicas"`
 	GPU                appspec.GPU `json:"gpu"`
+	// RealtimeAdapter is session.realtime_adapter: the app answers on /v1/realtime by its
+	// name, so the console's Test tab offers the realtime playground (Plan 39 R5).
+	RealtimeAdapter string `json:"realtime_adapter,omitempty"`
 }
 
 type OrgApp struct {
