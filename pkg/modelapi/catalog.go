@@ -88,6 +88,10 @@ func (m Model) HasVoice(v string) bool {
 }
 
 func (m Model) validate() error {
+	return m.validateStatuses(statuses)
+}
+
+func (m Model) validateStatuses(allowed []string) error {
 	switch {
 	case !idPattern.MatchString(m.ID):
 		return fmt.Errorf("model id %q must be lower-case letters, digits, dots or dashes", m.ID)
@@ -95,7 +99,7 @@ func (m Model) validate() error {
 		return fmt.Errorf("model %s: name is required and display text must be short", m.ID)
 	case !slices.Contains(categories, m.Category):
 		return fmt.Errorf("model %s: unknown category %q", m.ID, m.Category)
-	case !slices.Contains(statuses, m.Status):
+	case !slices.Contains(allowed, m.Status):
 		return fmt.Errorf("model %s: unknown status %q", m.ID, m.Status)
 	case m.Price != nil && (m.Price.Unit == "" || m.Price.MicrosPerUnit < 0 || m.Price.MicrosPerUnit > 1_000_000_000_000):
 		return fmt.Errorf("model %s: price needs a unit and a non-negative amount", m.ID)
@@ -165,3 +169,47 @@ func (c *Catalog) Model(id string) (Model, bool) {
 	}
 	return c.models[i], true
 }
+
+// seedStatuses are the statuses a database catalog holds: today's "preview" (listed, refused)
+// is folded into coming_soon, so "preview" only ever means serving_tier (ADR-152 §6.1).
+var seedStatuses = []string{"live", "coming_soon"}
+
+// ParseCatalogSeed reads the JSON catalog as the database seed: as ParseCatalog, with
+// status "preview" folded into "coming_soon".
+func ParseCatalogSeed(r io.Reader) (*Catalog, error) {
+	c, err := ParseCatalog(r)
+	if err != nil {
+		return nil, err
+	}
+	for i := range c.models {
+		if c.models[i].Status == "preview" {
+			c.models[i].Status = "coming_soon"
+		}
+	}
+	return c, nil
+}
+
+// NewCatalog builds a catalog from models read back from the database. It validates as the
+// seed does, so "preview" is refused; an empty catalog is allowed.
+func NewCatalog(models []Model) (*Catalog, error) {
+	out := make([]Model, len(models))
+	seen := map[string]bool{}
+	for i, m := range models {
+		if err := m.validateStatuses(seedStatuses); err != nil {
+			return nil, fmt.Errorf("model catalog: %w", err)
+		}
+		if seen[m.ID] {
+			return nil, fmt.Errorf("model catalog: duplicate model %s", m.ID)
+		}
+		seen[m.ID] = true
+		m.Upstream = strings.TrimRight(m.Upstream, "/")
+		if m.Endpoint == "" {
+			m.Endpoint = "/v1/audio/speech"
+		}
+		out[i] = m
+	}
+	return &Catalog{models: out}, nil
+}
+
+// Models lists every model with its private fields, in catalog order, for seeding.
+func (c *Catalog) Models() []Model { return slices.Clone(c.models) }

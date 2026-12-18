@@ -37,6 +37,7 @@ var undocumentedRoutes = map[string]string{
 	"POST /v1/billing/stripe/webhook": "called by Stripe with a signed event, never by customers",
 	"GET /v1/auth/callback":           "the identity provider's redirect target during browser sign-in",
 	"/v1/orgs":                        "mount point that hands /v1/orgs to the organization routes listed one by one",
+	"GET /v1/models/{owner}/{name}":   "the database model catalog's page route (ADR-152 §7), off unless SEMA_MODEL_CATALOG_DB=1; documented when the catalog ships",
 	"/v1/orgs/":                       "mount point that hands /v1/orgs/... to the organization routes listed one by one",
 }
 

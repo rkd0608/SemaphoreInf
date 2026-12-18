@@ -39,6 +39,9 @@ type ModelAPIs struct {
 type modelAPIs struct {
 	ModelAPIs
 	credit creditStore
+	// catalog is the database model catalog (ADR-152), nil unless EnableModelCatalog ran.
+	catalog catalogStore
+	revenue appdir.CatalogRevenueReader
 }
 
 // EnableModelAPIs adds the Model APIs routes. The directory store must hold the credit ledger.
@@ -146,10 +149,18 @@ func (s *Server) modelOrgRoutes(mux *http.ServeMux) {
 
 // modelPublicRoutes are the customer API (an organization key) and the Stripe webhook.
 func (s *Server) modelPublicRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		if s.models.catalog != nil {
+			s.catalogListing(w, r)
+			return
+		}
 		w.Header().Set("Cache-Control", "public, max-age=60")
 		reply(w, http.StatusOK, s.models.Catalog.Public(), "")
 	})
+	if s.models.catalog != nil {
+		s.catalogPublicRoutes(mux)
+		s.catalogOperatorRoutes(mux)
+	}
 	mux.Handle("POST /v1/audio/speech", s.withOrgRequestID(s.organizationAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.speech(w, r, "", "")
 	}))))

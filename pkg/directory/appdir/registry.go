@@ -114,6 +114,9 @@ func deployAppTx(ctx context.Context, tx pgx.Tx, tenant, app string, spec json.R
 	if err := refuseReservedBuildTarget(ctx, tx, app); err != nil {
 		return AppRecord{}, err
 	}
+	if err := refuseCatalogAppName(ctx, tx, tenant, app); err != nil {
+		return AppRecord{}, err
+	}
 	rec, err := scanApp(tx.QueryRow(ctx, `
 INSERT INTO app_registry (app, tenant_id, spec, spec_sha256, version, state, registry_auth)
 VALUES ($1,$2,$3,$4,1,'active',$5)
