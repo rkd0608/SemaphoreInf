@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { useBilling, useCharges, useCheckout, useRefreshBilling, useSetLimit } from "../api/modelHooks";
 import type { BillingAccount, BillingCharge } from "../api/schemas";
 import { Icon } from "../components/Icon";
+import { Pager, usePaged } from "../components/pager";
 import { useOrg } from "../components/Shell";
 import { useToast } from "../components/toast";
 import { Badge, Card, Empty, errorText, Kpi, LoadError, Meter, Modal, Notice, PageHead, Skeleton, SkeletonRows } from "../components/ui";
@@ -151,6 +152,7 @@ function ChargeRow({ c }: { c: BillingCharge }) {
 
 function Charges({ orgId }: { orgId: string }) {
   const charges = useCharges(orgId);
+  const paged = usePaged(charges.data?.charges ?? []);
   if (charges.isPending) return <Card title="Recent charges"><SkeletonRows rows={6} /></Card>;
   if (charges.isError) return <LoadError error={charges.error} retry={() => void charges.refetch()} />;
   if (charges.data.charges.length === 0) return <Empty title="No charges yet">Requests to Model APIs and credit top-ups appear here.</Empty>;
@@ -170,12 +172,13 @@ function Charges({ orgId }: { orgId: string }) {
             </tr>
           </thead>
           <tbody>
-            {charges.data.charges.map((c) => (
+            {paged.rows.map((c) => (
               <ChargeRow key={c.id} c={c} />
             ))}
           </tbody>
         </table>
       </div>
+      <Pager paged={paged} noun="charges" />
     </Card>
   );
 }

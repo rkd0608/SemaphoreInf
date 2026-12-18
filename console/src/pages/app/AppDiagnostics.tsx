@@ -24,31 +24,33 @@ export function AppDiagnostics() {
         {events.length === 0 ? (
           <Empty title="No events yet">Events appear when workers are allocated and replicas start, serve and recycle.</Empty>
         ) : (
-          <ul className="timeline">
-            {events.map((e, i) => (
-              <li key={`${e.at}-${e.name}-${i}`}>
-                <span className="dot" data-kind={e.kind} />
-                <span>
-                  {titleCase(e.name)}
-                  <span className="cell-sub">
-                    {titleCase(e.kind)}
-                    {e.replica && (
-                      <>
-                        {" · "}
-                        <span className="mono">{shortId(e.replica)}</span>
-                      </>
-                    )}
-                    {e.generation !== undefined && ` · generation ${e.generation}`}
-                    {" · "}
-                    <span className="mono">{shortId(e.revision)}</span>
+          <div className="scroll-region" tabIndex={0} aria-label="Platform events">
+            <ul className="timeline">
+              {events.map((e, i) => (
+                <li key={`${e.at}-${e.name}-${i}`}>
+                  <span className="dot" data-kind={e.kind} />
+                  <span>
+                    {titleCase(e.name)}
+                    <span className="cell-sub">
+                      {titleCase(e.kind)}
+                      {e.replica && (
+                        <>
+                          {" · "}
+                          <span className="mono">{shortId(e.replica)}</span>
+                        </>
+                      )}
+                      {e.generation !== undefined && ` · generation ${e.generation}`}
+                      {" · "}
+                      <span className="mono">{shortId(e.revision)}</span>
+                    </span>
                   </span>
-                </span>
-                <time dateTime={e.at} title={formatUtc(e.at)}>
-                  {relativeTime(e.at)}
-                </time>
-              </li>
-            ))}
-          </ul>
+                  <time dateTime={e.at} title={formatUtc(e.at)}>
+                    {relativeTime(e.at)}
+                  </time>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </Card>
       <div className="stack">

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useAudit } from "../api/hooks";
+import { Pager, usePaged } from "../components/pager";
 import { useOrg } from "../components/Shell";
 import { AdminsOnly, Badge, Card, Empty, Freshness, LoadError, PageHead, Segmented, SkeletonRows } from "../components/ui";
 import { can } from "../lib/permissions";
@@ -24,6 +25,7 @@ export function Audit() {
       (e) => (result === "all" || (result === "ok") === succeeded(e.result)) && (needle === "" || `${e.action} ${e.target} ${e.actor_id}`.toLowerCase().includes(needle)),
     );
   }, [audit.data, result, text]);
+  const paged = usePaged(shown, `${result}|${text}`);
 
   return (
     <>
@@ -65,7 +67,7 @@ export function Audit() {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((e) => (
+                {paged.rows.map((e) => (
                   <tr key={e.id}>
                     <td title={formatUtc(e.created_at)} style={{ whiteSpace: "nowrap" }}>
                       {relativeTime(e.created_at)}
@@ -88,6 +90,7 @@ export function Audit() {
             </table>
           </div>
         )}
+        {shown.length > 0 && <Pager paged={paged} noun="events" />}
       </Card>
       )}
     </>

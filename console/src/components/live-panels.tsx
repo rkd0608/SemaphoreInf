@@ -116,23 +116,25 @@ export function LiveActivity({ org, app, limit = 8 }: { org: string; app?: strin
 export function EventTimeline({ events }: { events: readonly s.ConsoleEvent[] }) {
   if (events.length === 0) return <Empty title="No events kept">Events are kept for seven days.</Empty>;
   return (
-    <ul className="timeline">
-      {events.map((e) => {
-        const d = describeEvent(e);
-        return (
-          <li key={e.id}>
-            <span className="dot" data-kind={d.dot} />
-            <span>
-              {d.text}
-              {d.sub && <span className="cell-sub">{d.sub}</span>}
-            </span>
-            <time dateTime={e.at} className="num">
-              {clock(e.at)}
-            </time>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="scroll-region" tabIndex={0} aria-label="Events">
+      <ul className="timeline">
+        {events.map((e) => {
+          const d = describeEvent(e);
+          return (
+            <li key={e.id}>
+              <span className="dot" data-kind={d.dot} />
+              <span>
+                {d.text}
+                {d.sub && <span className="cell-sub">{d.sub}</span>}
+              </span>
+              <time dateTime={e.at} className="num">
+                {clock(e.at)}
+              </time>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

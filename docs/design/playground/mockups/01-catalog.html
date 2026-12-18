@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>01 Catalog · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="models" data-credit="5.00" data-regime="strict" data-label="01 · Catalog list">
+<div id="content">
+  <div class="notice" style="margin-bottom:18px"><i data-icon="gift"></i><div><strong>You have $5.00 of free credit.</strong> Talk to any warm model in its playground; you pay per second at the API price from this credit. <a class="pg-link" href="#">How free credit works</a></div></div>
+
+  <header class="page-head">
+    <div>
+      <h1 class="page-title">Models</h1>
+      <p class="page-sub">Open models we host, and the ones we tune on our own engines. Try them in the playground, call them with an API key, or deploy a dedicated copy.</p>
+    </div>
+    <div class="head-actions">
+      <label class="search"><i data-icon="search" data-size="15"></i><input type="search" placeholder="Search models" aria-label="Search models" /></label>
+    </div>
+  </header>
+
+  <div class="catalog-bar">
+    <div class="segmented" role="group" aria-label="Model category">
+      <button type="button">All</button><button type="button">Speech</button><button type="button" aria-pressed="true">Speech to speech</button><button type="button">Speech recognition</button><button type="button">World models</button>
+    </div>
+    <span class="card-note">Prices marked <span class="ph-tag">placeholder</span> are illustrative until measured (R7).</span>
+  </div>
+
+  <div class="pg-catalog">
+    <a class="card model-card" href="02-model-page.html">
+      <div class="model-art" data-category="speech_to_speech">
+        <div class="bars" data-bars="36" data-seed="qwen3-omni"></div>
+        <span class="corner-left"><span class="pg-temp" data-temp="warm"><i></i>Warm · instant</span></span>
+        <span class="corner"><span class="badge" data-tone="info">Preview</span></span>
+      </div>
+      <div class="model-body">
+        <div class="chips"><span class="chip">qwen/qwen3-omni</span><span class="chip">Turn-based</span></div>
+        <h3>Qwen3-Omni</h3>
+        <p>Speech in, speech out. Listens, reasons and answers in one model, in 10 voices.</p>
+        <div class="pg-card-status">
+          <span class="badge" data-tone="good" data-plain>Commercial · Apache-2.0</span>
+        </div>
+        <div class="pg-card-line">Preview · stock engine · no SLA · revision 2026-12-17</div>
+        <div class="model-stats">
+          <div><b class="num ph">410 ms</b>first audio p95</div>
+          <div><b class="num ph">$0.06</b>per minute</div>
+        </div>
+      </div>
+    </a>
+
+    <a class="card model-card" href="08-non-commercial.html">
+      <div class="model-art" data-category="speech_to_speech">
+        <div class="bars" data-bars="36" data-seed="personaplex"></div>
+        <span class="corner-left"><span class="pg-temp" data-temp="cold"><i></i>Starts on request · ~20 min</span></span>
+        <span class="corner"><span class="badge" data-tone="info">Preview</span></span>
+      </div>
+      <div class="model-body">
+        <div class="chips"><span class="chip">nvidia/personaplex-7b</span><span class="chip">Full duplex</span></div>
+        <h3>PersonaPlex 7B</h3>
+        <p>Full-duplex conversation: listens while it talks and can be interrupted mid-sentence.</p>
+        <div class="pg-card-status">
+          <span class="badge" data-tone="warn" data-plain>Licence under review · playground only</span>
+        </div>
+        <div class="pg-card-line">Preview · stock engine · no SLA · revision 2026-12-17</div>
+        <div class="model-stats">
+          <div><b class="num ph">180 ms</b>first audio p95</div>
+          <div><b class="num ph">$0.06</b>per minute</div>
+        </div>
+      </div>
+    </a>
+
+    <a class="card model-card" href="04-cold-model.html">
+      <div class="model-art" data-category="speech_to_speech">
+        <div class="bars" data-bars="36" data-seed="qwen25-omni"></div>
+        <span class="corner-left"><span class="pg-temp" data-temp="cold"><i></i>Asleep · starts in ~20 min</span></span>
+        <span class="corner"><span class="badge" data-tone="info">Preview</span></span>
+      </div>
+      <div class="model-body">
+        <div class="chips"><span class="chip">qwen/qwen2.5-omni-7b</span><span class="chip">Turn-based</span></div>
+        <h3>Qwen2.5-Omni 7B</h3>
+        <p>A smaller omni model on one GPU. Sample entry for the scale-to-zero preview tier.</p>
+        <div class="pg-card-status">
+          <span class="badge" data-tone="good" data-plain>Commercial · Apache-2.0</span>
+        </div>
+        <div class="pg-card-line">Preview · stock engine · no SLA · revision 2026-12-10</div>
+        <div class="model-stats">
+          <div><b class="num ph">520 ms</b>first audio p95</div>
+          <div><b class="num ph">$0.03</b>per minute</div>
+        </div>
+      </div>
+    </a>
+
+    <div class="card model-card" aria-disabled="true">
+      <div class="model-art" data-category="speech_to_speech">
+        <div class="bars" data-bars="36" data-seed="minicpm"></div>
+        <span class="corner"><span class="badge">Coming soon</span></span>
+      </div>
+      <div class="model-body">
+        <div class="chips"><span class="chip">openbmb/minicpm-o-4.5</span><span class="chip">Full duplex</span></div>
+        <h3>MiniCPM-o 4.5</h3>
+        <p>Intake record created from the Hugging Face watch; packaging and qualification pending.</p>
+        <div class="pg-card-status"><span class="badge" data-plain>Licence not reviewed</span></div>
+        <div class="pg-card-line">Listed, not callable yet</div>
+        <div class="model-stats"><div><b class="num">—</b>first audio p95</div><div><b class="num">—</b>price to come</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useDeploymentAction, useDeployments, useRollback, useStartupLog } from "../../api/hooks";
 import type { Deployment } from "../../api/schemas";
+import { Pager, usePaged } from "../../components/pager";
 import { useToast } from "../../components/toast";
 import { Badge, Card, Confirm, Copy, Empty, LoadError, Modal, Notice, SkeletonRows } from "../../components/ui";
 import { formatUtc, relativeTime, shortId, titleCase } from "../../lib/format";
@@ -54,6 +55,7 @@ function StartupLog({ org, app, revision, onClose }: { org: string; app: string;
 export function AppDeployments() {
   const { org, app } = useAppContext();
   const deployments = useDeployments(org.id, app.app);
+  const paged = usePaged(deployments.data ?? [], null, 15);
   const act = useDeploymentAction(org.id, app.app);
   const rollback = useRollback(org.id, app.app);
   const toast = useToast();
@@ -104,7 +106,7 @@ export function AppDeployments() {
                 </tr>
               </thead>
               <tbody>
-                {deployments.data.map((op) => {
+                {paged.rows.map((op) => {
                   const active = op.revision_id === app.active_revision_id;
                   const openOp = op.state === "staged" || op.state === "ready";
                   return (
@@ -164,6 +166,7 @@ export function AppDeployments() {
             </table>
           </div>
         )}
+        {deployments.data && deployments.data.length > 0 && <Pager paged={paged} noun="deployments" />}
       </Card>
       {pending && text && (
         <Confirm open onClose={() => setPending(null)} onConfirm={confirm} title={text.title} description={text.body} confirmLabel={text.label} danger={pending.kind === "cancel"} pending={act.isPending || rollback.isPending} error={act.error ?? rollback.error ?? undefined} />

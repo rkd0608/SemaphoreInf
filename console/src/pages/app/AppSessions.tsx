@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useSessions } from "../../api/hooks";
 import type { ConsoleSession } from "../../api/schemas";
+import { Pager, usePaged } from "../../components/pager";
 import { Badge, Card, Empty, Freshness, LoadError, Segmented, SkeletonRows } from "../../components/ui";
 import { endReason, sessionState, workerId } from "../../lib/events";
 import { formatMinutes, relativeTime, shortId } from "../../lib/format";
@@ -28,6 +29,7 @@ export function AppSessions() {
   const sessions = useSessions(org.id, app.app, view);
   const now = useNow();
   const rows = (sessions.data?.pages ?? []).flatMap((p) => p.sessions).filter((s) => s.id.includes(find.trim().toLowerCase()));
+  const paged = usePaged(rows, `${view}|${find}`);
 
   return (
     <div className="stack">
@@ -62,7 +64,7 @@ export function AppSessions() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((s) => {
+                {paged.rows.map((s) => {
                   const st = sessionState(s);
                   return (
                     <tr key={s.id}>
@@ -86,14 +88,16 @@ export function AppSessions() {
             </table>
           </div>
         )}
+        {rows.length > 0 && (
+          <Pager
+            paged={paged}
+            noun="sessions"
+            hasMore={sessions.hasNextPage}
+            loadingMore={sessions.isFetchingNextPage}
+            onLoadMore={() => sessions.fetchNextPage()}
+          />
+        )}
       </Card>
-      {sessions.hasNextPage && (
-        <div style={{ display: "flex", justifyContent: "center" }}>
-          <button className="btn" type="button" disabled={sessions.isFetchingNextPage} onClick={() => void sessions.fetchNextPage()}>
-            {sessions.isFetchingNextPage ? "Loading…" : "Load older sessions"}
-          </button>
-        </div>
-      )}
     </div>
   );
 }

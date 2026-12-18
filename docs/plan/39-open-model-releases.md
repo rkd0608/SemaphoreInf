@@ -23,7 +23,7 @@ and its notes in `research_notes/Realtime speech API design/` (both untracked as
 | Speed | No fixed onboarding deadline; aim for fast and repeatable |
 | Serving tier | New releases list as **preview** on the lab's reference code or a stock open engine; a tuned engine replaces it later behind the same catalog entry |
 | First interface | **Realtime speech-to-speech** end to end. TTS Model APIs stay as they are |
-| Licences | Non-commercial or research licences: **playground and benchmarks only**, no API keys or dedicated deploys |
+| Licences | **Four licence classes (amended 2026-12-17)**: `commercial` (Apache/MIT/BSD), `commercial_conditions` (CC-BY-4.0, NVIDIA Open Model License and similar: listed with attribution and pass-through restrictions after a one-time family review), `needs_agreement` (get a hosting agreement from the lab), `non_commercial` (playground and benchmarks only unless the lab grants a licence). Decided from a dated licence record, not the presence of a Hugging Face LICENSE file (ADR-152 §5) |
 | Release sources | **Both** a Hugging Face watch and launch-day lab partnerships |
 | Pilots | **Qwen3-Omni first** (Apache 2.0, turn-based), **then PersonaPlex-7B** (full duplex) |
 | Preview price | **Cost-plus**, from our own measured sessions per GPU at a stated latency bar, not vendor figures |
@@ -43,7 +43,7 @@ and its notes in `research_notes/Realtime speech API design/` (both untracked as
 | Browser alias | **Accept** the `openai-insecure-api-key.` subprotocol (it only ever carries our browser grant) |
 | SIP | **Not at launch**; telephony customers bridge with G.711 over WebSocket |
 | Opus over WebSocket | **Phase 2** |
-| PersonaPlex | Playground and benchmarks now; **API listing only after a licence review** |
+| PersonaPlex | `commercial_conditions` (NVIDIA Open Model License): playground and benchmarks now; API after the one-time NVIDIA licence-family review records its conditions |
 
 ## 2. What a customer sees
 

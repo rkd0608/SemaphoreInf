@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>06a Test key · Plan 39 mockups</title>
+<link rel="stylesheet" href="../../../../console/src/styles/tokens.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/base.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/components.css" />
+<link rel="stylesheet" href="../../../../console/src/styles/models.css" />
+<link rel="stylesheet" href="assets/mock.css" />
+</head>
+<body data-shell="org" data-nav="keys" data-credit="4.70" data-regime="strict" data-label="06a · Create a test key">
+<div id="content">
+  <header class="page-head">
+    <div><h1 class="page-title">API keys</h1><p class="page-sub">Keys for your backends and CI. Live keys need one paid top-up; test keys are free and only reach CPU fakes.</p></div>
+    <div class="head-actions"><button class="btn btn-primary" type="button"><i data-icon="plus" data-size="15"></i>Create key</button></div>
+  </header>
+  <section class="card">
+    <div class="table-wrap"><table class="data">
+      <thead><tr><th>Name</th><th>Mode</th><th>Scopes</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+      <tbody>
+        <tr><td><span class="row-link">ci-fakes</span><span class="cell-sub mono">svc_test_…4f2a</span></td><td><span class="badge" data-tone="warn">Test</span></td><td><span class="chip">models:invoke</span></td><td>2 days ago</td><td>4m ago</td><td class="actions"><button class="btn btn-sm" type="button">Revoke</button></td></tr>
+      </tbody></table></div>
+  </section>
+
+  <div class="pg-scrim"></div>
+  <div class="pg-modal-wrap">
+    <dialog class="modal wide" open>
+      <div class="modal-head"><h2>Create a key</h2><p>Choose where it can reach. You can't change the mode later.</p></div>
+      <div class="modal-body">
+        <label class="field"><span>Name</span><input class="input" value="ci-fakes" /></label>
+        <div class="field"><span>Mode</span>
+          <div class="checks">
+            <label class="check" style="opacity:.6"><input type="radio" name="m" disabled /><div><b>Live · svc_…</b><span>Real models on GPUs, billed from credit. Needs a paid top-up first: <a class="pg-link" href="07e-top-up.html">add credit</a>.</span></div></label>
+            <label class="check" style="border-color:var(--warn)"><input type="radio" name="m" checked /><div><b>Test · svc_test_…</b><span>Only <span class="mono">semafore/echo</span>, <span class="mono">semafore/fake-turn</span>, <span class="mono">semafore/fake-duplex</span> on CPU. Free, 10 sessions a minute, never a GPU. Accepts <span class="mono">x_semafore.simulate</span> to force errors.</span></div></label>
+          </div></div>
+        <div class="field"><span>Scopes</span>
+          <div class="segmented" role="group"><button aria-pressed="true">models:invoke</button><button>realtime:mint</button></div>
+          <small><span class="mono">realtime:mint</span> can only mint browser grants, for keys that live on your backend.</small></div>
+        <div class="notice" data-tone="warn"><i data-icon="flask"></i><div><strong>Test keys can't reach real models.</strong> Every response carries <span class="mono">Semafore-Mode: test</span>, and the console shows a striped banner while you use one.</div></div>
+      </div>
+      <div class="modal-foot"><button class="btn" type="button">Cancel</button><button class="btn btn-primary" type="button">Create test key</button></div>
+    </dialog>
+  </div>
+</div>
+<script type="module" src="assets/shell.js"></script>
+</body>
+</html>

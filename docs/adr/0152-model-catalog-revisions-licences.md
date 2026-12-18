@@ -128,33 +128,56 @@ keeps gating whether Model APIs are on at all (`docs/model-apis.md`).
 
 ## 5. Licence classes and gating
 
-*(User, 2026-12-17: non-commercial or research licences get playground and benchmarks only, no API
-keys or dedicated deploys; PersonaPlex is playground and benchmarks now, API only after a licence
-review.)*
+*(User, 2026-12-17, amended the same day: "adopt the four licence classes". The first rule (only
+Apache/MIT/BSD, and only when the Hugging Face repo carries the licence file) blocked most of the
+catalog on paperwork: 13 of 15 candidate repos have no LICENSE file, and several licences that allow
+commercial use with conditions were treated as forbidden. Licences are a process to work through,
+not a reason to stop. Research: `reports/Open models targets and moat.md`.)*
 
-| Class | Meaning | API key / API grant | Dedicated deploy | Playground | Public benchmarks |
+| Class | Examples | API key / API grant | Dedicated deploy | Playground | Public benchmarks |
 |---|---|---|---|---|---|
-| `commercial` | Commercial hosting allowed: Apache-2.0, MIT, BSD-2-Clause or BSD-3-Clause, or any licence the reviewer approved | yes | yes | yes | yes |
-| `non_commercial` | Research or non-commercial terms (e.g. CC-BY-NC) | **no** → `403 model_not_licensed_for_api` | **no** | yes, if `playground_allowed` | yes |
-| `needs_review` | Not yet reviewed, or custom terms (e.g. NVIDIA Open Model License, gated repos) | **no** → `403 model_not_licensed_for_api` | **no** | only if an operator records a decision in `playground_allowed` with a reason | yes |
+| `commercial` (permissive) | Apache-2.0, MIT, BSD-2/3-Clause | yes | yes | yes | yes |
+| `commercial_conditions` | CC-BY-4.0, NVIDIA Open Model License, OpenMDW, LFM Open License (under its revenue cap), Llama-style community licences | yes, with the recorded conditions applied | yes, with conditions | yes | yes |
+| `needs_agreement` | Licences that require a written agreement for hosting (e.g. Fish Realtime), custom terms | **no** until the agreement is recorded → `403 model_not_licensed_for_api` | **no** until recorded | yes, if `playground_allowed` | yes |
+| `non_commercial` | CC-BY-NC, research-only terms | **no** → `403 model_not_licensed_for_api`, unless the lab grants a commercial licence (then reclassified) | **no** | yes, if `playground_allowed` | yes |
+| `needs_review` | Intake state only: not yet classified | **no** | **no** | only with a recorded `playground_allowed` decision | yes |
 
-- Intake sets the class from the declared licence *(user, 2026-12-17)*:
-  - **`commercial` without review**: SPDX `apache-2.0`, `mit`, `bsd-2-clause`, `bsd-3-clause` only,
-    and only when the repo's licence file agrees with its declared tag (a mismatch goes to review).
-  - **Every other licence needs review**, including CC-BY variants, the NVIDIA Open Model License,
-    Llama-style community licences, `other` and anything custom. Known non-commercial terms
-    (e.g. CC-BY-NC) start as `non_commercial`; the rest start as `needs_review`.
-  - **The reviewer is the user** for now. Moving a model to `commercial` from review records the
-    reviewer and a note on the release record. Never automatic.
+**Evidence, not file presence.** Every class decision writes a dated **licence record** on the
+release: the declared tag on the model card, the licence text from the publisher's official source
+(Hugging Face LICENSE file if present, otherwise the official GitHub repo at a pinned commit, or the
+lab's licence page), the base model's licence when the model is a fine-tune, any card wording that
+narrows use (e.g. "released for research"), who decided and when. A missing Hugging Face LICENSE file
+is not a blocker when another official source carries the text.
+
+**Who decides.**
+- `commercial`: an operator (including an agent) may set it from the evidence checklist. Any
+  conflict (card says research-only, base model is non-commercial, sources disagree) goes to review.
+- `commercial_conditions`: each **licence family** is reviewed once (by the user, with counsel
+  recommended) and its conditions recorded as a reusable template: attribution text, use
+  restrictions to pass through into Semafore's customer terms, revenue or user caps, guardrail or
+  safety requirements. After a family is approved, an operator applies the template to each model
+  under it; a model whose terms differ from the template goes to review.
+- `needs_agreement`: the record names the signed agreement (counterparty, date, scope). Outreach to
+  the lab is the default path, not refusal.
+- `non_commercial`: reclassified only by a recorded commercial grant from the licensor.
+
+**Applying conditions.** For `commercial_conditions` models: the model page and `GET /v1/models/{id}`
+show the attribution text and the restrictions; the restrictions are passed into the customer terms
+that apply to that model; caps are checked at grant time where they can be (otherwise recorded as a
+contractual condition).
+
 - The gate is checked at **resolution** (ADR-151 §3), so it applies to `/v1/realtime`,
   `client_secrets` and `/calls` alike. Only `purpose = playground` grants (console-minted, ADR-151
-  §4.5) can open `non_commercial` or `needs_review` models.
-- "Deploy dedicated" (R5) copies only `commercial` revisions.
+  §4.5) can open `needs_agreement`, `non_commercial` or `needs_review` models.
+- "Deploy dedicated" (R5) copies `commercial` and `commercial_conditions` revisions; the conditions
+  travel with the copy.
 - A class can be made **stricter** at any time (a licence change upstream). Live API sessions on that
   revision continue to their end; new ones are refused.
-- PersonaPlex (NVIDIA Open Model License) enters as `needs_review` with `playground_allowed = true`,
-  citing the user's 2026-12-17 decision. Qwen3-Omni (Apache-2.0) enters as `commercial` at intake
-  when its licence file agrees.
+- Starting positions: Qwen3-Omni, Haru-4B, MiniCPM-o 4.5 and Qwen3-TTS enter as `commercial` once
+  their licence records are written (no Hugging Face LICENSE file needed; Haru-4B's "released for
+  research" wording goes to review). PersonaPlex (NVIDIA Open Model License) and Moshi (CC-BY-4.0)
+  enter as `commercial_conditions` pending the one-time family review, with `playground_allowed =
+  true` meanwhile. Fish Realtime enters as `needs_agreement`.
 
 ## 6. Status, serving tier, prices
 
@@ -326,5 +349,6 @@ The questions this ADR raised were answered by the user and are applied above:
 3. **Notice**: 90 days before a dated revision retires; 30 days before a price increase (§6.3, §8).
 4. **What preview promises**: no SLA, best-effort latency published from measurements, withdrawable
    with 30 days' notice, clearly labelled (§6.1).
-5. **Licences**: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause are commercial without review; every
-   other licence needs review, and the user is the reviewer for now (§5).
+5. **Licences** (amended 2026-12-17): four classes, `commercial`, `commercial_conditions`,
+   `needs_agreement`, `non_commercial`, decided from a dated licence record rather than the presence
+   of a Hugging Face LICENSE file; licence families are reviewed once and applied as templates (§5).
