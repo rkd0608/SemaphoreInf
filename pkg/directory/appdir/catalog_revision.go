@@ -188,6 +188,12 @@ WHERE m.model_id=$1 AND l.release_id=$2`, model, in.ReleaseID).Scan(&testMode, &
 		if testMode != (source == "semafore") {
 			return catalogConflict("test models serve only Semafore's own releases, and only test models do")
 		}
+		// Release, then model, then revision: the catalog's one lock order.
+		var firstRevision bool
+		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM catalog_revisions WHERE model_id=$1)
+FROM catalog_models WHERE model_id=$1 FOR UPDATE`, model).Scan(&firstRevision); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("add revision: %w", err)
+		}
 		tag, err := tx.Exec(ctx, `
 INSERT INTO catalog_revisions (model_id, revision_id, release_id, weights_repo, weights_commit, weights_digest,
   engine_name, engine_version, engine_image_digest, protocol_version, app, serving_tier, licence_class, capabilities,
@@ -216,6 +222,16 @@ WHERE catalog_revisions.state = 'candidate'`,
 		}
 		if tag.RowsAffected() != 1 {
 			return catalogConflict("revision %s@%s is no longer a candidate; a change is a new revision", model, in.Revision)
+		}
+		// A starting position may open the release's model in the playground meanwhile (ADR-152
+		// §5), once, with the model's first revision; the operator's later decisions stand.
+		if firstRevision {
+			if _, err := tx.Exec(ctx, `
+UPDATE catalog_models m SET playground_allowed=TRUE, playground_reason=l.licence_playground_reason, updated_at=clock_timestamp()
+FROM catalog_releases l WHERE m.model_id=$1 AND l.release_id=$2 AND l.licence_playground_reason <> ''
+  AND NOT m.playground_allowed AND m.playground_reason = ''`, model, in.ReleaseID); err != nil {
+				return fmt.Errorf("add revision: %w", err)
+			}
 		}
 		if out, err = readCatalogRevision(ctx, tx, model, in.Revision); err != nil {
 			return err
@@ -342,7 +358,8 @@ FROM catalog_releases l WHERE l.release_id=$5`, model, rev, r.app, owner, r.rele
 			return catalogConflict("app %s must be deployed as an organization app of the catalog org first", r.app)
 		case adapter == nil || *adapter != protocol:
 			return catalogConflict("app %s must declare session.realtime_adapter %q, the protocol its conformance run verified", r.app, protocol)
-		case !priced && r.class == modelapi.LicenceCommercial && !r.playgroundOnly && !r.testMode:
+		// needs_agreement too: a recorded agreement opens it to the API without a new publish.
+		case !priced && (modelapi.APIOpen(r.class, true)) && !r.playgroundOnly && !r.testMode:
 			return catalogConflict("publishing an API model needs a price in effect, computed from this revision's benchmark; add one or keep it playground-only")
 		}
 		app, tier, releaseID := r.app, r.tier, r.releaseID

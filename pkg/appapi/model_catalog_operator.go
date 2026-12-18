@@ -41,8 +41,9 @@ func (s *Server) putCatalogOrg(w http.ResponseWriter, r *http.Request, c catalog
 
 func (s *Server) createCatalogRelease(w http.ResponseWriter, r *http.Request, c catalogStore) {
 	var body appdir.CatalogRelease
-	if !decodeOrgBody(r, &body) || body.ID != "" || body.LicenceClass != "" || body.State != "" || body.LicenceReviewedBy != "" {
-		s.catalogBadRequest(w, "body must be a release record without id, licence_class, state or review fields")
+	if !decodeOrgBody(r, &body) || body.ID != "" || body.LicenceClass != "" || body.State != "" || body.LicenceReviewedBy != "" ||
+		body.LicenceFamily != "" {
+		s.catalogBadRequest(w, "body must be a release record without id, licence_class, licence_family, state or review fields")
 		return
 	}
 	out, err := c.CreateCatalogRelease(r.Context(), catalogActor, body)
@@ -58,6 +59,11 @@ func (s *Server) patchCatalogRelease(w http.ResponseWriter, r *http.Request, c c
 	var body appdir.CatalogReleasePatch
 	if !decodeOrgBody(r, &body) {
 		s.catalogBadRequest(w, "body must be {state, notes, licence_class, reviewer, reason}")
+		return
+	}
+	var err error
+	if body.ApprovedWithToken, err = s.licenceApproval(r); err != nil {
+		s.catalogReply(w, 0, nil, err)
 		return
 	}
 	out, err := c.UpdateCatalogRelease(r.Context(), catalogActor, r.PathValue("id"), body)

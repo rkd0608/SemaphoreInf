@@ -42,6 +42,9 @@ type modelAPIs struct {
 	// catalog is the database model catalog (ADR-152), nil unless EnableModelCatalog ran.
 	catalog catalogStore
 	revenue appdir.CatalogRevenueReader
+	// licenceApproval is the user's licence approval token (SEMA_LICENCE_APPROVAL_TOKEN); ""
+	// leaves licence approvals unavailable.
+	licenceApproval string
 }
 
 // EnableModelAPIs adds the Model APIs routes. The directory store must hold the credit ledger.

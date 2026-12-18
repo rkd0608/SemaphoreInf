@@ -28,17 +28,20 @@ type CatalogRelease struct {
 	LicenceReviewedBy string     `json:"licence_reviewed_by,omitempty"`
 	LicenceReviewedAt *time.Time `json:"licence_reviewed_at,omitempty"`
 	LicenceReviewNote string     `json:"licence_review_note,omitempty"`
-	Gated             bool       `json:"gated"`
-	Modality          string     `json:"modality"`
-	SizeBytes         *int64     `json:"size_bytes,omitempty"`
-	Parameters        *int64     `json:"parameters,omitempty"`
-	Likes             *int64     `json:"likes,omitempty"`
-	Downloads30d      *int64     `json:"downloads_30d,omitempty"`
-	PopularityAt      *time.Time `json:"popularity_at,omitempty"`
-	IntakeBy          string     `json:"intake_by"`
-	IntakeAt          time.Time  `json:"intake_at"`
-	State             string     `json:"state"`
-	Notes             string     `json:"notes"`
+	// LicenceFamily is the licence family the release is under: applied (commercial_conditions)
+	// or pending its review.
+	LicenceFamily string     `json:"licence_family,omitempty"`
+	Gated         bool       `json:"gated"`
+	Modality      string     `json:"modality"`
+	SizeBytes     *int64     `json:"size_bytes,omitempty"`
+	Parameters    *int64     `json:"parameters,omitempty"`
+	Likes         *int64     `json:"likes,omitempty"`
+	Downloads30d  *int64     `json:"downloads_30d,omitempty"`
+	PopularityAt  *time.Time `json:"popularity_at,omitempty"`
+	IntakeBy      string     `json:"intake_by"`
+	IntakeAt      time.Time  `json:"intake_at"`
+	State         string     `json:"state"`
+	Notes         string     `json:"notes"`
 }
 
 // CatalogReleasePatch changes a release's state, notes or licence class. A class change needs
@@ -49,6 +52,9 @@ type CatalogReleasePatch struct {
 	LicenceClass *string `json:"licence_class"`
 	Reviewer     string  `json:"reviewer"`
 	Reason       string  `json:"reason"`
+	// ApprovedWithToken is set by the API once the licence approval token is checked: a review
+	// that loosens the class needs it. A body cannot set it.
+	ApprovedWithToken bool `json:"-"`
 }
 
 // releaseStates are the moves a release record may make.
@@ -61,13 +67,13 @@ var releaseStates = map[string][]string{
 
 const releaseColumns = `release_id, source, repo, revision, licence_id, licence_file_id, licence_url, licence_class,
 licence_reviewed_by, licence_reviewed_at, licence_review_note, gated, modality, size_bytes, parameters, likes,
-downloads_30d, popularity_at, intake_by, intake_at, state, notes`
+downloads_30d, popularity_at, intake_by, intake_at, state, notes, COALESCE(licence_family_id,'')`
 
 func scanRelease(row pgx.Row) (CatalogRelease, error) {
 	var r CatalogRelease
 	err := row.Scan(&r.ID, &r.Source, &r.Repo, &r.Revision, &r.LicenceID, &r.LicenceFileID, &r.LicenceURL,
 		&r.LicenceClass, &r.LicenceReviewedBy, &r.LicenceReviewedAt, &r.LicenceReviewNote, &r.Gated, &r.Modality,
-		&r.SizeBytes, &r.Parameters, &r.Likes, &r.Downloads30d, &r.PopularityAt, &r.IntakeBy, &r.IntakeAt, &r.State, &r.Notes)
+		&r.SizeBytes, &r.Parameters, &r.Likes, &r.Downloads30d, &r.PopularityAt, &r.IntakeBy, &r.IntakeAt, &r.State, &r.Notes, &r.LicenceFamily)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrNotFound
 	}
@@ -89,26 +95,29 @@ func (s *Store) CreateCatalogRelease(ctx context.Context, actor string, r Catalo
 	if r.IntakeBy == "" {
 		r.IntakeBy = actor
 	}
-	r.LicenceClass = modelapi.ClassifyLicence(r.LicenceID, r.LicenceFileID)
-	if r.Gated && r.LicenceClass == modelapi.LicenceCommercial {
-		r.LicenceClass = modelapi.LicenceNeedsReview
-	}
 	id, err := newCatalogID("rel_")
 	if err != nil {
 		return CatalogRelease{}, err
 	}
+	r.ID = id
+	intake := intakeLicenceRecord(r, r.IntakeBy)
+	r.LicenceClass = intake.Class
 	var out CatalogRelease
 	err = s.catalogTx(ctx, func(tx pgx.Tx) error {
 		var err error
 		out, err = scanRelease(tx.QueryRow(ctx, `
 INSERT INTO catalog_releases (release_id, source, repo, revision, licence_id, licence_file_id, licence_url,
-  licence_class, gated, modality, size_bytes, parameters, likes, downloads_30d, popularity_at, intake_by, notes)
-VALUES ($1,$2,$3,$4,lower($5),lower($6),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+  licence_class, gated, modality, size_bytes, parameters, likes, downloads_30d, popularity_at, intake_by, notes,
+  licence_family_id, licence_playground_reason)
+VALUES ($1,$2,$3,$4,lower($5),lower($6),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NULLIF($18,''),$19)
 RETURNING `+releaseColumns, id, r.Source, r.Repo, r.Revision, strings.TrimSpace(r.LicenceID), strings.TrimSpace(r.LicenceFileID),
 			r.LicenceURL, r.LicenceClass, r.Gated, r.Modality, r.SizeBytes, r.Parameters, r.Likes, r.Downloads30d,
-			r.PopularityAt, r.IntakeBy, r.Notes))
+			r.PopularityAt, r.IntakeBy, r.Notes, intake.Family, licenceStart(r.Repo).PlaygroundReason))
 		if err != nil {
 			return fmt.Errorf("create release: %w", err)
+		}
+		if _, err := insertLicenceRecord(ctx, tx, intake); err != nil {
+			return err
 		}
 		return auditCatalog(ctx, tx, actor, "catalog.release.create", id, map[string]any{
 			"repo": r.Repo, "revision": r.Revision, "licence_id": out.LicenceID, "licence_class": out.LicenceClass})
@@ -137,6 +146,9 @@ func (s *Store) UpdateCatalogRelease(ctx context.Context, actor, id string, p Ca
 	if p.LicenceClass != nil && (!modelapi.ValidLicenceClass(*p.LicenceClass) || strings.TrimSpace(p.Reviewer) == "" || strings.TrimSpace(p.Reason) == "") {
 		return CatalogRelease{}, catalogInvalid("a licence class change needs a valid class, the reviewer and a reason")
 	}
+	if p.LicenceClass != nil && *p.LicenceClass == modelapi.LicenceCommercialConditions {
+		return CatalogRelease{}, catalogInvalid("commercial_conditions comes from applying an approved licence family")
+	}
 	var out CatalogRelease
 	err := s.catalogTx(ctx, func(tx pgx.Tx) error {
 		cur, err := scanRelease(tx.QueryRow(ctx, `SELECT `+releaseColumns+` FROM catalog_releases WHERE release_id=$1 FOR UPDATE`, id))
@@ -154,7 +166,10 @@ WHERE release_id=$1`, id, p.State, p.Notes); err != nil {
 			}
 		}
 		if p.LicenceClass != nil && *p.LicenceClass != cur.LicenceClass {
-			if err := reviewReleaseLicence(ctx, tx, id, *p.LicenceClass, p.Reviewer, p.Reason); err != nil {
+			if !p.ApprovedWithToken && !modelapi.StricterOrEqual(*p.LicenceClass, cur.LicenceClass) {
+				return fmt.Errorf("%w: a review that loosens %s to %s", ErrLicenceApprovalRequired, cur.LicenceClass, *p.LicenceClass)
+			}
+			if err := reviewReleaseLicence(ctx, tx, cur, *p.LicenceClass, p.Reviewer, p.Reason); err != nil {
 				return err
 			}
 		}
@@ -164,38 +179,42 @@ WHERE release_id=$1`, id, p.State, p.Notes); err != nil {
 		}
 		return auditCatalog(ctx, tx, actor, "catalog.release.update", id, map[string]any{
 			"state": p.State, "notes_changed": p.Notes != nil, "licence_class": p.LicenceClass,
-			"from_licence_class": cur.LicenceClass, "reviewer": p.Reviewer, "reason": p.Reason})
+			"from_licence_class": cur.LicenceClass, "reviewer": p.Reviewer, "reason": p.Reason,
+			"approved_with_token": p.ApprovedWithToken})
 	})
 	return out, err
 }
 
-func reviewReleaseLicence(ctx context.Context, tx pgx.Tx, id, class, reviewer, reason string) error {
-	if _, err := tx.Exec(ctx, `
-UPDATE catalog_releases SET licence_class=$2, licence_reviewed_by=$3, licence_reviewed_at=clock_timestamp(),
-       licence_review_note=$4, updated_at=clock_timestamp()
-WHERE release_id=$1`, id, class, strings.TrimSpace(reviewer), strings.TrimSpace(reason)); err != nil {
-		return fmt.Errorf("review licence: %w", err)
-	}
-	// Release, then models in key order, then revisions: the catalog's one lock order.
-	if _, err := tx.Exec(ctx, `
-SELECT 1 FROM catalog_models WHERE model_id IN (SELECT model_id FROM catalog_revisions WHERE release_id=$1)
-ORDER BY model_id FOR UPDATE`, id); err != nil {
-		return fmt.Errorf("review licence: %w", err)
-	}
-	rows, err := tx.Query(ctx, `
-UPDATE catalog_revisions SET licence_class=$2 WHERE release_id=$1 AND state <> 'retired' RETURNING model_id`, id, class)
+// reviewReleaseLicence applies a recorded review's class: it settles conflicts the evidence
+// checklist could not (ADR-152 §5). Its record carries the latest evidence and the conflicts the
+// review overrode.
+func reviewReleaseLicence(ctx context.Context, tx pgx.Tx, rel CatalogRelease, class, reviewer, reason string) error {
+	reviewer, reason = strings.TrimSpace(reviewer), strings.TrimSpace(reason)
+	cur := lockedRelease{id: rel.ID, class: rel.LicenceClass, repo: rel.Repo, family: rel.LicenceFamily, gated: rel.Gated}
+	last, ok, err := latestLicenceRecord(ctx, tx, rel.ID)
 	if err != nil {
+		return err
+	}
+	if !ok {
+		last = CatalogLicenceRecord{DeclaredTag: modelapi.NormLicence(rel.LicenceID)}
+	}
+	evClass, conflicts := modelapi.ClassifyEvidence(last.evidence())
+	if err := guardNonCommercial(ctx, tx, cur, evClass, class); err != nil {
+		return err
+	}
+	if class == modelapi.LicenceCommercial && last.TextSource == nil {
+		return catalogConflict("record the licence text's official source before a commercial review")
+	}
+	if _, err := tx.Exec(ctx, `
+UPDATE catalog_releases SET licence_reviewed_by=$2, licence_reviewed_at=clock_timestamp(), licence_review_note=$3
+WHERE release_id=$1`, rel.ID, reviewer, reason); err != nil {
 		return fmt.Errorf("review licence: %w", err)
 	}
-	models, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return fmt.Errorf("review licence: %w", err)
+	last.ID, last.ReleaseID, last.Status, last.Resolves = 0, rel.ID, LicenceDecided, nil
+	last.Family, last.Class, last.Conflicts = rel.LicenceFamily, class, conflicts
+	last.DecidedBy, last.Note = reviewer, "review (overrides the conflicts recorded): "+reason
+	if _, err := insertLicenceRecord(ctx, tx, last); err != nil {
+		return err
 	}
-	slices.Sort(models)
-	for _, m := range slices.Compact(models) {
-		if err := refreshCatalogModel(ctx, tx, m); err != nil {
-			return err
-		}
-	}
-	return nil
+	return setReleaseLicence(ctx, tx, rel.ID, class, rel.LicenceFamily)
 }

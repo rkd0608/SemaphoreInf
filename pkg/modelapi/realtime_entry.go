@@ -30,13 +30,16 @@ type RealtimeEntry struct {
 	StartOnRequest bool            `json:"start_on_request"`
 	WithdrawsAt    *time.Time      `json:"withdraws_at,omitempty"`
 	// Console fields (Plan 39 §9a).
-	StatusLine        string          `json:"status_line"`
-	LicenceBadge      string          `json:"licence_badge,omitempty"`
-	PlaygroundAllowed bool            `json:"playground_allowed"`
-	TestMode          bool            `json:"test_mode"`
-	ReplicaState      string          `json:"replica_state,omitempty"` // warm or cold
-	ControlSchema     json.RawMessage `json:"control_schema,omitempty"`
-	Samples           []Sample        `json:"samples"`
+	StatusLine   string `json:"status_line"`
+	LicenceBadge string `json:"licence_badge,omitempty"`
+	// LicenceConditions are the attribution and restrictions a commercial_conditions model
+	// carries; they pass into the customer terms for that model (ADR-152 §5).
+	LicenceConditions *LicenceConditions `json:"licence_conditions,omitempty"`
+	PlaygroundAllowed bool               `json:"playground_allowed"`
+	TestMode          bool               `json:"test_mode"`
+	ReplicaState      string             `json:"replica_state,omitempty"` // warm or cold
+	ControlSchema     json.RawMessage    `json:"control_schema,omitempty"`
+	Samples           []Sample           `json:"samples"`
 }
 
 // Sample is one recorded sample conversation from a qualification run.
@@ -79,6 +82,16 @@ type LicenceInfo struct {
 	URL               string `json:"url,omitempty"`
 	Class             string `json:"class"`
 	PlaygroundAllowed bool   `json:"playground_allowed"`
+	// Conditions are set for commercial_conditions.
+	Conditions *LicenceConditions `json:"conditions,omitempty"`
+}
+
+// LicenceConditions are an approved licence family's template as applied to a model.
+type LicenceConditions struct {
+	Family       string   `json:"family"`
+	Attribution  string   `json:"attribution"`
+	Restrictions []string `json:"restrictions"`
+	Caps         []string `json:"caps"`
 }
 
 // RealtimeDetail is GET /v1/models/{owner}/{name}[@date] (ADR-152 §7).
