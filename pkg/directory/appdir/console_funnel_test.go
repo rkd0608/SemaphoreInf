@@ -2,6 +2,7 @@ package appdir
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -58,5 +59,26 @@ func TestPgConsoleFunnel(t *testing.T) {
 	}
 	if _, err := f.RecordFunnelEvent(f.ctx, key.Token, f.org, FunnelEventInput{Event: "key_created"}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("service key: %v", err)
+	}
+}
+
+func TestPgConsoleFunnelDailyCap(t *testing.T) {
+	f := newSessionFixture(t)
+	if err := f.Migrate(f.ctx, catalogMigrations+"0059_event_outbox.sql", catalogMigrations+"0122_console_funnel.sql"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < MaxFunnelMarksPerUserDay; i++ {
+		got, err := f.RecordFunnelEvent(f.ctx, f.owner, f.org, FunnelEventInput{Event: "model_page_view", Model: fmt.Sprintf("o/m%d", i)})
+		if err != nil || !got {
+			t.Fatalf("mark %d: %v %v", i, got, err)
+		}
+	}
+	got, err := f.RecordFunnelEvent(f.ctx, f.owner, f.org, FunnelEventInput{Event: "model_page_view", Model: "o/over"})
+	if err != nil || got {
+		t.Fatalf("past the cap: %v %v", got, err)
+	}
+	var n int
+	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM app_events WHERE kind='funnel.model_page_view'`).Scan(&n); err != nil || n != MaxFunnelMarksPerUserDay {
+		t.Fatalf("events %d %v", n, err)
 	}
 }

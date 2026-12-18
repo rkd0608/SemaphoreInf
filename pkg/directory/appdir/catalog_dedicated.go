@@ -77,6 +77,9 @@ func (s *Store) DeployCatalogCopy(ctx context.Context, token, org string, in Cat
 	if err != nil {
 		return CatalogCopy{}, errors.Join(ErrInvalid, errors.New("ref must be owner/name or owner/name@YYYY-MM-DD"))
 	}
+	if !appspec.ValidName(in.App) {
+		return CatalogCopy{}, errors.Join(ErrInvalid, errors.New("app_name must be a lower-case app name"))
+	}
 	if in.Replicas < 1 || in.Replicas > MaxCatalogCopyReplicas {
 		return CatalogCopy{}, errors.Join(ErrInvalid, fmt.Errorf("replicas must be 1 to %d", MaxCatalogCopyReplicas))
 	}
@@ -86,20 +89,22 @@ func (s *Store) DeployCatalogCopy(ctx context.Context, token, org string, in Cat
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('catalog-copy:'||$1||'/'||$2, 0))`, org, in.App); err != nil {
 			return err
 		}
-		src, err := readCatalogCopySource(ctx, tx, ref)
-		if err != nil {
-			return err
-		}
+		// The existing copy is read before the catalog, so a retry still succeeds after the alias
+		// has moved on or the revision has retired: a bare ref matches the copy of any revision.
 		existing, found, err := readCatalogCopy(ctx, tx, org, in.App)
 		if err != nil {
 			return err
 		}
 		if found {
-			if existing.Model != src.model || existing.Revision != src.revision {
+			if existing.Model != ref.Model || (ref.Revision != "" && existing.Revision != ref.Revision) {
 				return ErrCatalogCopyNameTaken
 			}
 			out = existing
 			return nil
+		}
+		src, err := readCatalogCopySource(ctx, tx, ref)
+		if err != nil {
+			return err
 		}
 		if _, err := readOrgApp(ctx, tx, org, in.App); err == nil {
 			return ErrCatalogCopyNameTaken
@@ -222,7 +227,8 @@ func copySpec(src json.RawMessage, app string, replicas int) (json.RawMessage, s
 	}
 	parsed, err := ParseOrgSpec(app, raw)
 	if err != nil {
-		return nil, "", errors.Join(ErrInvalid, err)
+		// The catalog's own spec failing validation is our fault, not the caller's.
+		return nil, "", fmt.Errorf("catalog spec for %s does not validate: %w", app, err)
 	}
 	if parsed.Session.RealtimeAdapter == "" {
 		return nil, "", fmt.Errorf("catalog copy spec: the catalog app does not declare session.realtime_adapter")

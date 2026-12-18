@@ -67,7 +67,7 @@ func (s *Server) catalogCopyReply(w http.ResponseWriter, status int, data any, e
 	case errors.Is(err, appdir.ErrCatalogCopyPayingOnly):
 		replyCode(w, codePaidAccountRequired, nil, "dedicated deploys need a paying organization; add credit first")
 	case errors.Is(err, appdir.ErrCatalogCopyUnsupported):
-		replyCode(w, codeCatalogCopyUnsupported, nil, err.Error())
+		replyCode(w, codeCatalogCopyUnsupported, nil, "this model cannot be deployed as a dedicated copy yet")
 	case errors.Is(err, appdir.ErrNotFound):
 		reply(w, http.StatusNotFound, nil, "model or revision not found")
 	default:

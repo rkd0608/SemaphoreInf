@@ -220,6 +220,11 @@ func TestPgCatalogCopyIdempotentAndConflicts(t *testing.T) {
 		t.Fatalf("copies: %d %v", n, err)
 	}
 	// Another model under the same name, or an ordinary app's name, is refused.
+	// The existing copy is read before the catalog: a pin to another revision of the same model is
+	// a name conflict even when that revision does not exist (not a 404).
+	if _, err := f.DeployCatalogCopy(ctx, owner, org, CatalogCopyInput{Ref: "qwen/qwen3-omni@2026-01-01", App: "lisbon-voice", Replicas: 1}); !errors.Is(err, ErrCatalogCopyNameTaken) {
+		t.Fatalf("other revision: %v", err)
+	}
 	if _, err := f.DeployCatalogCopy(ctx, owner, org, CatalogCopyInput{Ref: "qwen/qwen3-tts", App: "lisbon-voice", Replicas: 1}); !errors.Is(err, ErrCatalogCopyNameTaken) {
 		t.Fatalf("other model: %v", err)
 	}

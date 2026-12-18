@@ -34,6 +34,9 @@ type FunnelEventInput struct {
 	Model string `json:"model,omitempty"`
 }
 
+// MaxFunnelMarksPerUserDay caps one user's new funnel marks per organization per UTC day.
+const MaxFunnelMarksPerUserDay = 200
+
 // ErrFunnelInvalid is an unknown event or a malformed model.
 var ErrFunnelInvalid = errors.New("appdir: invalid funnel event")
 
@@ -45,12 +48,24 @@ func (s *Store) RecordFunnelEvent(ctx context.Context, token, org string, in Fun
 		return false, ErrFunnelInvalid
 	}
 	recorded := false
-	err := s.orgTx(ctx, token, org, OrgReadApps, true, func(tx pgx.Tx, actor orgActor) error {
+	// write=false: a beacon must not take the organization row's FOR UPDATE lock.
+	err := s.orgTx(ctx, token, org, OrgReadApps, false, func(tx pgx.Tx, actor orgActor) error {
 		if actor.kind != "human" {
 			return ErrForbidden
 		}
 		sum := sha256.Sum256([]byte("funnel:" + actor.id))
 		user := hex.EncodeToString(sum[:16])
+		// Bound what one user can write: past the daily cap, events are dropped (not an error).
+		var today int
+		if err := tx.QueryRow(ctx, `
+SELECT count(*) FROM app_funnel_marks
+WHERE org_id=$1 AND user_hash=$2 AND created_at >= date_trunc('day', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
+			org, user).Scan(&today); err != nil {
+			return fmt.Errorf("funnel cap: %w", err)
+		}
+		if today >= MaxFunnelMarksPerUserDay {
+			return nil
+		}
 		tag, err := tx.Exec(ctx, `
 INSERT INTO app_funnel_marks (org_id, user_hash, event, model, day)
 VALUES ($1,$2,$3,$4, CASE WHEN $5 THEN DATE '1970-01-01' ELSE (clock_timestamp() AT TIME ZONE 'UTC')::date END)
