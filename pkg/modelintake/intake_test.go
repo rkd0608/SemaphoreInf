@@ -2,6 +2,7 @@ package modelintake
 
 import (
 	"errors"
+	"github.com/semaphoreinf/platform/pkg/modelintake/intaketest"
 	"net/http"
 	"slices"
 	"strings"
@@ -46,7 +47,7 @@ func TestInspectBuildsReleaseRecordsFromRecordedHubMetadata(t *testing.T) {
 			}
 		})
 	}
-	for _, u := range f.urls() {
+	for _, u := range f.URLs() {
 		if strings.Contains(u, "/resolve/") || strings.HasSuffix(u, ".safetensors") {
 			t.Fatalf("intake asked for weights: %s", u)
 		}
@@ -218,7 +219,7 @@ func TestHubClientRefusesOffHostPaginationAndMapsGated(t *testing.T) {
 	f := newFixtures(t)
 	h := http.Header{}
 	h.Set("Link", `<https://evil.example/api/models?cursor=x>; rel="next"`)
-	f.extra["https://huggingface.co/api/models"] = fixtureReply{body: `[]`, header: h}
+	f.Extra["https://huggingface.co/api/models"] = intaketest.Reply{Body: `[]`, Header: h}
 	c := testClients(f)
 	if _, _, err := c.HF.List(t.Context(), ListQuery{PipelineTag: "audio-to-audio"}, ""); err == nil || !strings.Contains(err.Error(), "off the Hub") {
 		t.Fatalf("err = %v", err)
