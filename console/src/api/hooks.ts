@@ -4,6 +4,7 @@ import { client } from "./runtime";
 import * as s from "./schemas";
 import { collectPages } from "./pages";
 import { fetchUsageReport, type UsageQuery } from "./usage";
+import { replaceWorkerPath } from "../lib/workerReplace";
 
 const LIVE_MS = 5_000;
 const SLOW_MS = 30_000;
@@ -196,9 +197,11 @@ export const useDrainWorker = (org: string, app: string, worker: string) =>
     client.send("POST", `${base(org)}/workers/${seg(worker)}/drain?app=${seg(app)}`, s.workerDrainReceipt),
   );
 
+// A replace that would leave a gap in service (max_replicas full) is refused with 409
+// replace_gap_unconfirmed until it is repeated with allowGap (hardening 2026-12-17).
 export const useReplaceWorker = (org: string, app: string, worker: string) =>
-  useWrite(org, ["workers", "worker", "replacement"], () =>
-    client.send("POST", `${base(org)}/workers/${seg(worker)}/replace?app=${seg(app)}`, s.workerReplacement),
+  useWrite(org, ["workers", "worker", "replacement"], (allowGap: boolean = false) =>
+    client.send("POST", replaceWorkerPath(base(org), worker, app, allowGap), s.workerReplacement),
   );
 
 export const useTraffic = (org: string, app: string) =>

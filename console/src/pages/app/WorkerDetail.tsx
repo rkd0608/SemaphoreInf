@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError } from "../../api/client";
 import { useDrainWorker, useReplaceWorker, useSessions, useWorker, useWorkerReplacement } from "../../api/hooks";
+import { isReplaceGap, REPLACE_GAP_EXPLANATION } from "../../lib/workerReplace";
 import { Sparkline } from "../../components/charts";
 import { EventTimeline } from "../../components/live-panels";
 import { useToast } from "../../components/toast";
@@ -26,7 +27,7 @@ export function WorkerDetail() {
   const drain = useDrainWorker(org.id, app.app, id);
   const replace = useReplaceWorker(org.id, app.app, id);
   const toast = useToast();
-  const [asking, setAsking] = useState<"drain" | "replace" | null>(null);
+  const [asking, setAsking] = useState<"drain" | "replace" | "replace-gap" | null>(null);
 
   if (worker.isPending) {
     return (
@@ -273,22 +274,34 @@ export function WorkerDetail() {
         <Confirm
           open
           onClose={() => setAsking(null)}
-          onConfirm={() =>
-            mutate.mutate(undefined, {
+          onConfirm={() => {
+            const done = {
               onSuccess: () => {
                 toast.ok(asking === "drain" ? "Draining; no new sessions are admitted." : "Replacement requested.");
                 setAsking(null);
               },
-              onError: (error) => toast.fail(error),
-            })
-          }
-          title={asking === "drain" ? "Drain this worker?" : "Replace this worker?"}
+              onError: (error: Error) => {
+                // The API asks to confirm a gap in service: explain it and ask again.
+                if (asking === "replace" && isReplaceGap(error)) {
+                  replace.reset();
+                  setAsking("replace-gap");
+                  return;
+                }
+                toast.fail(error);
+              },
+            };
+            if (asking === "drain") drain.mutate(undefined, done);
+            else replace.mutate(asking === "replace-gap", done);
+          }}
+          title={asking === "drain" ? "Drain this worker?" : asking === "replace-gap" ? "Replace with a gap in service?" : "Replace this worker?"}
           description={
             asking === "drain"
               ? "No new sessions are admitted. The worker stops when its last session ends."
-              : "A new worker starts first. The old one drains only once the new worker is admittable."
+              : asking === "replace-gap"
+                ? REPLACE_GAP_EXPLANATION
+                : "A new worker starts first. The old one drains only once the new worker is admittable."
           }
-          confirmLabel={asking === "drain" ? "Drain worker" : "Replace worker"}
+          confirmLabel={asking === "drain" ? "Drain worker" : asking === "replace-gap" ? "Replace anyway" : "Replace worker"}
           pending={mutate.isPending}
           error={mutate.error ?? undefined}
         />
