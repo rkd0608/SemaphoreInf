@@ -26,10 +26,19 @@ const (
 type LicenceClass string
 
 const (
-	LicenceCommercial    LicenceClass = "commercial"
-	LicenceNonCommercial LicenceClass = "non_commercial"
-	LicenceNeedsReview   LicenceClass = "needs_review"
+	LicenceCommercial           LicenceClass = "commercial"
+	LicenceCommercialConditions LicenceClass = "commercial_conditions"
+	LicenceNeedsAgreement       LicenceClass = "needs_agreement"
+	LicenceNonCommercial        LicenceClass = "non_commercial"
+	LicenceNeedsReview          LicenceClass = "needs_review"
 )
+
+// APIOpen reports whether the class lets API keys and dedicated deploys use a revision without a
+// recorded agreement (ADR-152 §5, amended 2026-12-17). needs_agreement opens only once the catalog
+// records an agreement, which the catalog resolver checks itself.
+func (c LicenceClass) APIOpen() bool {
+	return c == LicenceCommercial || c == LicenceCommercialConditions
+}
 
 // Caller is who is resolving a reference: the paying org and the purpose of its credential.
 type Caller struct {

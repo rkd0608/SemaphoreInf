@@ -60,6 +60,12 @@ func enableModelAPIs(ctx context.Context, server *appapi.Server, db catalogDB, g
 	if err := server.EnableModelCatalog(nil); err != nil {
 		return err
 	}
+	// The user's licence approval token: without it licence approvals are unavailable.
+	if token := getenv("SEMA_LICENCE_APPROVAL_TOKEN"); token != "" {
+		if err := server.SetLicenceApprovalToken(token); err != nil {
+			return fmt.Errorf("SEMA_LICENCE_APPROVAL_TOKEN: %w", err)
+		}
+	}
 	go runCatalogMaintenance(ctx, db)
 	return nil
 }

@@ -132,22 +132,11 @@ func newRTE2EFixture(t *testing.T) *rtE2EFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Catalog apps are organization apps of the catalog org, deployed with full specs (the
-	// gateway reads them at admission). The cold model gets no replica.
-	f.deployCatalogAppSpec(t, rtE2EFakeApp, `{}`)
+	// Catalog apps are organization apps of the catalog org, deployed with full realtime specs
+	// (the gateway reads them at admission): servingModel deployed the two models' apps; the
+	// test model's app is deployed here. The cold model gets no replica.
+	f.deployCatalogAppSpec(t, rtE2EFakeApp, `{"session":{"realtime_adapter":"2026-12-17","idle_timeout_s":120,"max_duration_s":3600}}`)
 	for _, app := range []string{rtE2EApp, rtE2EColdApp, rtE2EFakeApp} {
-		raw := rtE2ESpec(t, app)
-		spec, err := ParseLocalOrgSpec(app, raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		digest, err := spec.Digest()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.DeployOrgApp(ctx, f.owner, f.org, app, raw, digest, nil); err != nil {
-			t.Fatalf("deploy %s: %v", app, err)
-		}
 		if app == rtE2EColdApp {
 			continue
 		}
@@ -193,20 +182,6 @@ func newRTE2EFixture(t *testing.T) *rtE2EFixture {
 	server := httptest.NewServer(front)
 	t.Cleanup(server.Close)
 	return &rtE2EFixture{catalogFixture: f, adapter: adapter, server: server}
-}
-
-// rtE2ESpec is a realtime catalog app's spec: the echo example as a pinned-image adapter.
-func rtE2ESpec(t *testing.T, app string) []byte {
-	t.Helper()
-	spec, _ := echoSpecAs(t, "websocket", nil)
-	spec.Name, spec.Image, spec.Path = app, pinnedFake, "/v1/realtime"
-	spec.SessionsPerReplica, spec.Recycle = 8, "reuse"
-	spec.Session.IdleTimeoutS, spec.Session.MaxDurationS, spec.Session.RealtimeAdapter = 120, 3600, "2026-12-17"
-	raw, err := json.Marshal(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
 }
 
 // payer creates an organization with a human owner. Paying credit is a Stripe top-up; free

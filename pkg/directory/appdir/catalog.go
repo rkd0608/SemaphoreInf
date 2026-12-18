@@ -76,6 +76,9 @@ func mapCatalogPgError(err error) error {
 	if !errors.As(err, &pg) {
 		return err
 	}
+	if pg.ConstraintName == "catalog_models_agreement_playground_reason" {
+		return fmt.Errorf("%w: the model opens in the playground without a recorded reason, which needs_agreement needs", ErrCatalogConflict)
+	}
 	switch pg.Code {
 	case "23514", "22007", "22008", "22P02", "23502", "22001", "22021": // check, bad date/value, not null, too long, bad bytes
 		return fmt.Errorf("%w: %s", ErrCatalogInvalid, pg.Message)

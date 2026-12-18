@@ -112,13 +112,17 @@ FROM catalog_models WHERE model_id=$1 AND legacy IS NULL`, ref.Model).Scan(
 		replacement                       *string
 		spec                              []byte
 		appOwner                          *string
+		open, modelOpen                   bool
 	}
 	err = s.pool.QueryRow(ctx, `
 SELECT r.state, r.app, r.serving_tier, r.licence_class, r.protocol_version, r.capabilities, r.retires_at,
-       to_char(r.replacement,'YYYY-MM-DD'), a.spec, a.tenant_id
+       to_char(r.replacement,'YYYY-MM-DD'), a.spec, a.tenant_id,
+       catalog_licence_api_open(r.release_id, r.licence_class),
+       NOT EXISTS (SELECT 1 FROM catalog_revisions v WHERE v.model_id=r.model_id AND v.state IN ('serving','deprecated')
+                   AND NOT catalog_licence_api_open(v.release_id, v.licence_class))
 FROM catalog_revisions r LEFT JOIN app_registry a ON a.app=r.app AND a.state='active'
 WHERE r.model_id=$1 AND r.revision_id=$2::date`, ref.Model, rev).Scan(
-		&r.state, &r.app, &r.tier, &r.class, &r.protocol, &r.caps, &r.retires, &r.replacement, &r.spec, &r.appOwner)
+		&r.state, &r.app, &r.tier, &r.class, &r.protocol, &r.caps, &r.retires, &r.replacement, &r.spec, &r.appOwner, &r.open, &r.modelOpen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CatalogResolution{}, ErrNotFound
 	}
@@ -135,12 +139,13 @@ WHERE r.model_id=$1 AND r.revision_id=$2::date`, ref.Model, rev).Scan(
 		}
 		return CatalogResolution{}, retired
 	}
-	// The bare alias is gated by the strictest class of the model's serving revisions.
-	class := r.class
+	// The bare alias is gated by the strictest class of the model's serving revisions: it opens
+	// to the API only when every one of them does (an agreement opens needs_agreement).
+	class, open := r.class, r.open
 	if ref.Revision == "" && modelClass != nil {
-		class = modelapi.Strictest(class, *modelClass)
+		class, open = modelapi.Strictest(class, *modelClass), open && r.modelOpen
 	}
-	if modelapi.LicenceRefusal(class, playgroundAllowed, playground) != "" {
+	if modelapi.LicenceRefusal(open, playgroundAllowed, playground) != "" {
 		return CatalogResolution{}, ErrCatalogNotLicensed
 	}
 	if playgroundOnly && !playground {
@@ -161,13 +166,16 @@ WHERE r.model_id=$1 AND r.revision_id=$2::date`, ref.Model, rev).Scan(
 	out := CatalogResolution{
 		ResolvedModel: ref.Model + "@" + rev, Revision: rev, OwnerOrg: owner, App: r.app, LicenceClass: class,
 		ServingTier: r.tier, MaxSessionSeconds: CatalogMaxSessionSeconds, IdleTimeoutSeconds: CatalogIdleTimeoutSeconds,
-		AdapterVersion: r.protocol, Capabilities: r.caps,
+		Capabilities:   r.caps,
 		StartOnRequest: period != nil && *period == now.UTC().Format("2006-01"), TestMode: testMode,
 	}
+	// Publishing checked the adapter; an app redeployed without one is a misconfiguration,
+	// never served.
 	var spec sessionSpec
-	if json.Unmarshal(r.spec, &spec) == nil && spec.Session.RealtimeAdapter != "" {
-		out.AdapterVersion = spec.Session.RealtimeAdapter
+	if err := json.Unmarshal(r.spec, &spec); err != nil || spec.Session.RealtimeAdapter == "" {
+		return CatalogResolution{}, fmt.Errorf("resolve %s: app %s does not declare session.realtime_adapter", ref, r.app)
 	}
+	out.AdapterVersion = spec.Session.RealtimeAdapter
 	if price != nil {
 		out.PriceID, out.MicrosPerMinute = price.ID, price.MicrosPerMinute
 	}

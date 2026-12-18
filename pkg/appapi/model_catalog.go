@@ -15,7 +15,7 @@ import (
 // beside the Model APIs listing, and the operator API that writes the catalog. Both exist only
 // when the API host runs with the database catalog (SEMA_MODEL_CATALOG_DB=1).
 
-// catalogStore is the directory's catalog (migrations 0110-0112).
+// catalogStore is the directory's catalog (migrations 0110-0112 and 0115).
 type catalogStore interface {
 	SetCatalogOwnerOrg(ctx context.Context, actor, org string) error
 	CreateCatalogRelease(ctx context.Context, actor string, r appdir.CatalogRelease) (appdir.CatalogRelease, error)
@@ -31,9 +31,22 @@ type catalogStore interface {
 	SweepCatalogLossCap(ctx context.Context, revenue appdir.CatalogRevenueReader) (appdir.CatalogLossReport, error)
 	SetCatalogRevisionSamples(ctx context.Context, actor, model, rev string, samples []modelapi.Sample) error
 	SeedCatalogTestModels(ctx context.Context, actor string) ([]appdir.CatalogTestModelSeed, error)
+	CatalogLicenceRecords(ctx context.Context, release string) ([]appdir.CatalogLicenceRecord, error)
+	RecordCatalogLicence(ctx context.Context, actor, release string, in appdir.CatalogLicenceRecordInput) (appdir.CatalogLicenceRecord, error)
+	ApplyCatalogLicenceFamily(ctx context.Context, actor, release, family, decidedBy, note string) (appdir.CatalogLicenceRecord, error)
+	RecordCatalogAgreement(ctx context.Context, actor, release string, in appdir.CatalogAgreementInput) (appdir.CatalogAgreement, error)
+	ListLicenceFamilies(ctx context.Context) ([]appdir.CatalogLicenceFamily, error)
+	ProposeLicenceRecord(ctx context.Context, actor, release string, in appdir.LicenceProposal) (appdir.CatalogLicenceRecord, error)
+	ListLicenceProposals(ctx context.Context) ([]appdir.CatalogLicenceRecord, error)
+	ConfirmLicenceProposal(ctx context.Context, actor string, id int64, approval appdir.LicenceApproval, note string) (appdir.CatalogLicenceRecord, error)
+	RejectLicenceProposal(ctx context.Context, actor string, id int64, decidedBy, note string) (appdir.CatalogLicenceRecord, error)
+	PutCatalogLicenceFamily(ctx context.Context, actor, id string, in appdir.CatalogLicenceFamily) (appdir.CatalogLicenceFamily, error)
+	ApproveCatalogLicenceFamily(ctx context.Context, actor, id string, approval appdir.LicenceApproval, note string) (appdir.CatalogLicenceFamily, error)
 	CatalogPublicModels(ctx context.Context) ([]modelapi.RealtimeEntry, error)
 	CatalogPublicModel(ctx context.Context, ref modelapi.CatalogRef) (modelapi.RealtimeDetail, error)
 }
+
+var _ catalogStore = (*appdir.Store)(nil)
 
 // EnableModelCatalog serves the database catalog. Model APIs must be enabled first; revenue
 // may be nil until the shared ledger exists, which makes the loss cap count all cost as loss.
@@ -100,6 +113,7 @@ func (s *Server) catalogOperatorRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/operator/catalog/loss-cap/sweep", op(s.sweepCatalogLossCap))
 	mux.Handle("PUT /v1/operator/catalog/models/{owner}/{name}/revisions/{date}/samples", op(s.putCatalogSamples))
 	mux.Handle("POST /v1/operator/catalog/test-models/seed", op(s.seedCatalogTestModels))
+	s.catalogLicenceRoutes(mux)
 	s.catalogIntakeRoutes(mux, op) // Plan 39 R6
 }
 
@@ -120,6 +134,11 @@ func (s *Server) catalogReply(w http.ResponseWriter, code int, data any, err err
 	switch {
 	case errors.Is(err, appdir.ErrCatalogInvalid):
 		reply(w, http.StatusBadRequest, nil, err.Error())
+	case errors.Is(err, errLicenceApprovalUnset),
+		errors.Is(err, appdir.ErrLicenceApprovalRequired) && s.models.licenceApproval == "":
+		reply(w, http.StatusForbidden, nil, "licence approval is unavailable on this host: SEMA_LICENCE_APPROVAL_TOKEN is not set")
+	case errors.Is(err, appdir.ErrLicenceApprovalRequired):
+		reply(w, http.StatusForbidden, nil, err.Error()+": send it in the "+licenceApprovalHeader+" header")
 	case errors.Is(err, appdir.ErrCatalogConflict), errors.Is(err, appdir.ErrCatalogNotConfigured):
 		reply(w, http.StatusConflict, nil, err.Error())
 	case errors.Is(err, appdir.ErrNotFound):

@@ -29,7 +29,7 @@ func newCatalogFixture(t *testing.T) *catalogFixture {
 	cf := newCostFixture(t, ctx)
 	if err := cf.Migrate(ctx, catalogMigrations+"0096_model_api_credit.sql", catalogMigrations+"0107_compute_billing.sql",
 		catalogMigrations+"0110_model_catalog.sql", catalogMigrations+"0111_catalog_prices.sql",
-		catalogMigrations+"0112_catalog_loss_cap.sql"); err != nil {
+		catalogMigrations+"0112_catalog_loss_cap.sql", catalogMigrations+"0115_catalog_licence_classes.sql"); err != nil {
 		t.Fatal(err)
 	}
 	if err := cf.SetCatalogOwnerOrg(ctx, CatalogOperator, cf.org); err != nil {
@@ -39,12 +39,11 @@ func newCatalogFixture(t *testing.T) *catalogFixture {
 }
 
 // deployCatalogApp registers app in the catalog org, as a real deploy would.
+// deployCatalogApp deploys app as production does: an organization app of the catalog org with
+// a full realtime spec (ADR-064), so the gateway can admit it.
 func (f *catalogFixture) deployCatalogApp(t *testing.T, app string) {
 	t.Helper()
-	f.exec(t, `INSERT INTO app_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING`, f.org)
-	if _, err := f.Deploy(t.Context(), f.org, app, json.RawMessage(`{}`), "digest-"+app, nil); err != nil {
-		t.Fatal(err)
-	}
+	f.deployCatalogAppSpec(t, app, `{"session":{"realtime_adapter":"2026-12-17","idle_timeout_s":120,"max_duration_s":3600}}`)
 }
 
 func (f *catalogFixture) release(t *testing.T, licence, file string) CatalogRelease {
@@ -247,7 +246,11 @@ func TestPgCatalogLicenceReview(t *testing.T) {
 	if _, err := f.UpdateCatalogRelease(ctx, CatalogOperator, rel.ID, CatalogReleasePatch{LicenceClass: &commercial}); !errors.Is(err, ErrCatalogInvalid) {
 		t.Fatalf("unreviewed class change: %v", err)
 	}
-	got, err := f.UpdateCatalogRelease(ctx, CatalogOperator, rel.ID, CatalogReleasePatch{LicenceClass: &commercial, Reviewer: "rakshit", Reason: "licence review 2027-01"})
+	if _, err := f.UpdateCatalogRelease(ctx, CatalogOperator, rel.ID, CatalogReleasePatch{LicenceClass: &commercial, Reviewer: "rakshit",
+		Reason: "x"}); !errors.Is(err, ErrLicenceApprovalRequired) {
+		t.Fatalf("loosening review without the approval token: %v", err)
+	}
+	got, err := f.UpdateCatalogRelease(ctx, CatalogOperator, rel.ID, CatalogReleasePatch{LicenceClass: &commercial, Reviewer: "rakshit", Reason: "licence review 2027-01", ApprovedWithToken: true})
 	if err != nil || got.LicenceClass != commercial || got.LicenceReviewedBy != "rakshit" || got.LicenceReviewedAt == nil {
 		t.Fatalf("review: %+v %v", got, err)
 	}

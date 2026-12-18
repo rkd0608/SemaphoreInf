@@ -78,16 +78,19 @@ func (s *Store) publicEntry(ctx context.Context, m publicModelRow, rev string, n
 		}
 		rev = *m.alias
 	}
-	var engine, version, tier, class string
+	var engine, version, tier, class, release string
 	var caps, controls, samples json.RawMessage
-	var warm bool
+	var warm, open, modelOpen bool
 	// warm: a replica of the revision's app is running now (app_allocations, migration 0006).
 	err := s.pool.QueryRow(ctx, `
 SELECT r.engine_name, r.engine_version, r.serving_tier, r.licence_class, r.capabilities, r.control_schema, r.samples,
        EXISTS (SELECT 1 FROM app_allocations a WHERE a.app = r.app AND a.state = 'running'
-               AND a.org_id = (SELECT owner_org FROM catalog_settings))
+               AND a.org_id = (SELECT owner_org FROM catalog_settings)),
+       r.release_id, catalog_licence_api_open(r.release_id, r.licence_class),
+       NOT EXISTS (SELECT 1 FROM catalog_revisions v WHERE v.model_id=r.model_id AND v.state IN ('serving','deprecated')
+                   AND NOT catalog_licence_api_open(v.release_id, v.licence_class))
 FROM catalog_revisions r WHERE r.model_id=$1 AND r.revision_id=$2::date AND r.state <> 'candidate'`, m.id, rev).Scan(
-		&engine, &version, &tier, &class, &caps, &controls, &samples, &warm)
+		&engine, &version, &tier, &class, &caps, &controls, &samples, &warm, &release, &open, &modelOpen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -97,6 +100,15 @@ FROM catalog_revisions r WHERE r.model_id=$1 AND r.revision_id=$2::date AND r.st
 	e.Revision, e.ServingTier, e.Capabilities, e.Engine = rev, tier, caps, engine+" "+version
 	if m.alias == nil || rev != *m.alias {
 		e.LicenseClass = class
+	} else {
+		open = open && modelOpen
+	}
+	if e.LicenseClass == modelapi.LicenceCommercialConditions {
+		// The alias carries the conditions of every serving revision under one; a pinned
+		// revision its own.
+		if e.LicenceConditions, err = catalogLicenceConditions(ctx, s.pool, m.id, rev, m.alias != nil && rev == *m.alias); err != nil {
+			return e, err
+		}
 	}
 	e.ReplicaState = modelapi.ReplicaCold
 	if warm {
@@ -108,9 +120,9 @@ FROM catalog_revisions r WHERE r.model_id=$1 AND r.revision_id=$2::date AND r.st
 	if err := json.Unmarshal(samples, &e.Samples); err != nil {
 		return e, fmt.Errorf("catalog entry %s: samples: %w", m.id, err)
 	}
-	e.LicenceBadge = modelapi.LicenceBadge(e.LicenseClass)
+	e.LicenceBadge = modelapi.LicenceBadge(e.LicenseClass, open)
 	e.StatusLine = modelapi.StatusLine(modelapi.StatusInputs{Tier: tier, Revision: rev, Licence: e.LicenseClass,
-		TestMode: m.testMode, Replica: e.ReplicaState})
+		LicenceOpen: open, TestMode: m.testMode, Replica: e.ReplicaState})
 	var c struct {
 		Voices []string `json:"voices"`
 	}
@@ -203,15 +215,21 @@ FROM catalog_alias_history WHERE model_id=$1 ORDER BY moved_at DESC, move_id DES
 func (s *Store) detailEvidence(ctx context.Context, d *modelapi.RealtimeDetail, playgroundAllowed bool) error {
 	var conf, bench modelapi.Evidence
 	var licence modelapi.LicenceInfo
+	var release string
 	err := s.pool.QueryRow(ctx, `
 SELECT r.conformance, r.conformance_path, r.conformance_sha256, r.benchmark, r.benchmark_path, r.benchmark_sha256,
-       l.licence_id, l.licence_url, r.licence_class
+       l.licence_id, l.licence_url, r.licence_class, r.release_id
 FROM catalog_revisions r JOIN catalog_releases l USING (release_id)
 WHERE r.model_id=$1 AND r.revision_id=$2::date`, d.ID, d.Revision).Scan(
 		&conf.Data, &conf.Report, &conf.SHA256, &bench.Data, &bench.Report, &bench.SHA256,
-		&licence.ID, &licence.URL, &licence.Class)
+		&licence.ID, &licence.URL, &licence.Class, &release)
 	if err != nil {
 		return fmt.Errorf("catalog evidence: %w", err)
+	}
+	if licence.Class == modelapi.LicenceCommercialConditions {
+		if licence.Conditions, err = catalogLicenceConditions(ctx, s.pool, d.ID, d.Revision, false); err != nil {
+			return err
+		}
 	}
 	licence.PlaygroundAllowed = playgroundAllowed
 	d.Conformance, d.Benchmark, d.Licence = &conf, &bench, &licence

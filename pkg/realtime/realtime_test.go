@@ -195,3 +195,19 @@ func TestStartRefusalsAreTyped(t *testing.T) {
 		t.Fatal("start_unavailable")
 	}
 }
+
+func TestLicenceClassAPIOpen(t *testing.T) {
+	open := map[LicenceClass]bool{
+		LicenceCommercial:           true,
+		LicenceCommercialConditions: true,
+		LicenceNeedsAgreement:       false,
+		LicenceNonCommercial:        false,
+		LicenceNeedsReview:          false,
+		"":                          false,
+	}
+	for class, want := range open {
+		if got := class.APIOpen(); got != want {
+			t.Errorf("%q.APIOpen() = %v, want %v", class, got, want)
+		}
+	}
+}

@@ -44,11 +44,49 @@ func (f *catalogFixture) servingModel(t *testing.T, model, day, licence, app str
 	return rel
 }
 
-func (f *catalogFixture) deployCatalogAppSpec(t *testing.T, app, spec string) {
+// deployCatalogAppSpec deploys app through DeployOrgApp, as the catalog org's operator does:
+// the echo example as a pinned-image realtime app, with overlay's top-level fields replacing
+// the example's and its session fields replacing the example's session.
+func (f *catalogFixture) deployCatalogAppSpec(t *testing.T, app, overlay string) {
 	t.Helper()
-	f.exec(t, `INSERT INTO app_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING`, f.org)
-	if _, err := f.Deploy(t.Context(), f.org, app, json.RawMessage(spec), "digest-"+app, nil); err != nil {
+	_, raw := echoSpecAs(t, "websocket", nil)
+	var spec, extra map[string]any
+	if err := json.Unmarshal(raw, &spec); err != nil {
 		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(overlay), &extra); err != nil {
+		t.Fatal(err)
+	}
+	spec["name"], spec["image"], spec["path"], spec["sessions_per_replica"], spec["recycle"] = app, pinnedFake, "/v1/realtime", 8, "reuse"
+	session, _ := spec["session"].(map[string]any)
+	if session == nil {
+		session = map[string]any{}
+	}
+	for k, v := range extra {
+		if k != "session" {
+			spec[k] = v
+			continue
+		}
+		session = map[string]any{}
+		for sk, sv := range v.(map[string]any) {
+			session[sk] = sv
+		}
+	}
+	spec["session"] = session
+	full, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseLocalOrgSpec(app, full)
+	if err != nil {
+		t.Fatalf("spec %s: %v", app, err)
+	}
+	digest, err := parsed.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.DeployOrgApp(t.Context(), f.owner, f.org, app, full, digest, nil); err != nil {
+		t.Fatalf("deploy %s: %v", app, err)
 	}
 }
 
