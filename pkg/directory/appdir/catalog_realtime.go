@@ -52,6 +52,9 @@ func (c CatalogResolver) Resolve(ctx context.Context, ref realtime.ModelRef, cal
 	}, nil
 }
 
+// catalogStartsPaused is the public message once a loss cap stops a model's starts.
+const catalogStartsPaused = "starts paused until next month"
+
 // RequestStart records a session's request to start a cold catalog model (Plan 39 §9a): a
 // strict payer's user is held to one a day (429 until the next UTC midnight), and a preview
 // start is refused once it would pass the loss cap (503). Unknown models cannot be started.
@@ -78,6 +81,9 @@ func (c CatalogResolver) RequestStart(ctx context.Context, req realtime.StartReq
 		limited := *realtime.ErrStartLimitReached
 		limited.RetryAfter = max(time.Until(d.RetryAt).Round(time.Second), time.Second)
 		return &limited
+	case errors.Is(err, ErrCatalogStartRefused) && (d.Refusal == CatalogStartRefusedModelCap || d.Refusal == CatalogStartRefusedTotalCap):
+		// The public message stays generic; the wrapped reason is for the gateway's logs.
+		return fmt.Errorf("%w (%s)", realtime.ErrStartUnavailable.With(catalogStartsPaused, "model"), d.Refusal)
 	case errors.Is(err, ErrCatalogStartRefused), errors.Is(err, ErrNotFound), errors.Is(err, ErrCatalogInvalid):
 		return realtime.ErrStartUnavailable
 	}

@@ -43,7 +43,7 @@ type CatalogStartRequest struct {
 	OrgID    string
 	UserID   string // the playground user; "" for API keys
 	Purpose  string // api or playground
-	Strict   bool   // a free-credit-only payer: one start per user (or org, without a user) per UTC day
+	Strict   bool   // a free-credit-only payer: one start per user (across orgs; per org without a user) per UTC day
 }
 
 // CatalogStartDecision says whether the start may go ahead and what it was charged.
@@ -107,7 +107,8 @@ func (s *Store) RecordCatalogStartRequest(ctx context.Context, req CatalogStartR
 			day := time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
 			var used int
 			if err := tx.QueryRow(ctx, `
-SELECT count(*) FROM catalog_start_requests WHERE org_id=$1 AND user_id=$2 AND admitted AND requested_at >= $3`,
+SELECT count(*) FROM catalog_start_requests
+WHERE user_id=$2 AND ($2 <> '' OR org_id=$1) AND admitted AND requested_at >= $3`,
 				req.OrgID, req.UserID, day).Scan(&used); err != nil {
 				return fmt.Errorf("start request: %w", err)
 			}

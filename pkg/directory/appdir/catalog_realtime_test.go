@@ -2,6 +2,7 @@ package appdir
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,8 +109,15 @@ func TestPgCatalogResolverRequestStart(t *testing.T) {
 	// Past the loss cap: 503 start_unavailable.
 	f.exec(t, `UPDATE catalog_models SET loss_micros=$1, loss_period=to_char(now() AT TIME ZONE 'UTC','YYYY-MM'), loss_swept_at=clock_timestamp()
 WHERE model_id='qwen/a'`, CatalogModelLossCapMicros)
-	if err := start("qwen/a", "u3", false); !errors.Is(err, realtime.ErrStartUnavailable) {
+	err = start("qwen/a", "u3", false)
+	if !errors.Is(err, realtime.ErrStartUnavailable) || !errors.As(err, &typed) || typed.Message != "starts paused until next month" ||
+		!strings.Contains(err.Error(), "model_loss_cap") {
 		t.Fatalf("loss cap: %v", err)
+	}
+	// The strict limit follows the user across orgs.
+	if err := r.RequestStart(ctx, realtime.StartRequest{PayerOrgID: "org_other", PlaygroundUserID: "u2", ModelRef: "qwen/b",
+		Revision: "2026-12-17", Strict: true}); !errors.Is(err, realtime.ErrStartLimitReached) {
+		t.Fatalf("limit across orgs: %v", err)
 	}
 	if err := start("qwen/nothing", "u3", false); !errors.Is(err, realtime.ErrStartUnavailable) {
 		t.Fatalf("unknown model: %v", err)
