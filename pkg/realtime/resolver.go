@@ -76,6 +76,11 @@ type Resolution struct {
 	// ready, the gateway records the start with StartRequests before the admission that
 	// starts one.
 	StartOnRequest bool
+	// TestMode marks a CPU fake served for test keys (semafore/echo, semafore/fake-turn,
+	// semafore/fake-duplex), set by the catalog, never inferred from the owner. A test key is
+	// refused on any model without it; a live key on a model with it is admitted and is free
+	// (never metered).
+	TestMode bool
 }
 
 // Resolver resolves a model reference for a caller (ADR-151 §3, ADR-152). R4-catalog
