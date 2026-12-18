@@ -229,11 +229,17 @@ func checkHostedAPI(ctx context.Context, client *http.Client, origin string) doc
 
 func checkDoctorIdentity(ctx context.Context, client *http.Client, credentials cliCredentialStore, origin, apiKey string) doctorCheck {
 	if apiKey != "" {
-		value, ok := strings.CutPrefix(apiKey, "svc_")
+		kind := "scoped service key"
+		value, ok := strings.CutPrefix(apiKey, "svc_test_")
+		if ok {
+			kind = "realtime test key (free CPU fakes only)"
+		} else {
+			value, ok = strings.CutPrefix(apiKey, "svc_")
+		}
 		if _, err := hex.DecodeString(value); !ok || len(value) != 64 || err != nil {
 			return doctorCheck{"identity", "fail", "hosted SEMA_API_KEY must be a scoped organization service key"}
 		}
-		return doctorCheck{"identity", "skip", "scoped service key configured. Permissions are checked on organization requests"}
+		return doctorCheck{"identity", "skip", kind + " configured. Permissions are checked on organization requests"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, doctorProbeTimeout)
 	defer cancel()

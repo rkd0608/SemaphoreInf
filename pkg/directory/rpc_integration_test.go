@@ -177,7 +177,7 @@ func TestPgAuthenticatedAgentLifecycleRPC(t *testing.T) {
 	if err = controller.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/v1/realtime/rpc", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}}})
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/v1/legacy-realtime/rpc", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}}})
 	if err != nil {
 		t.Fatal(err)
 	}

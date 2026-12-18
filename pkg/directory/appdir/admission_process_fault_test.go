@@ -38,7 +38,7 @@ func waitAdmissionBarrier(t *testing.T, s *Store) int {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		var pid int
-		err := s.pool.QueryRow(t.Context(), `SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' AND query LIKE '%sema_admit_v1%' AND pid<>pg_backend_pid()`).Scan(&pid)
+		err := s.pool.QueryRow(t.Context(), `SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' AND query LIKE '%sema_admit_v%' AND pid<>pg_backend_pid()`).Scan(&pid)
 		if err == nil {
 			return pid
 		}

@@ -52,7 +52,7 @@ export SEMA_DEV_RESUME_TOKEN=choose-a-local-token
 make dev-session
 ```
 
-The local endpoint is `ws://127.0.0.1:8080/v1/realtime/demo`. It launches the Python fake runner,
+The local endpoint is `ws://127.0.0.1:8080/v1/legacy-realtime/demo`. It launches the Python fake runner,
 relays generated protobuf envelopes, and supports playback acknowledgments and authorized resume.
 It is a local integration environment; real model/GPU qualification is tracked separately.
 

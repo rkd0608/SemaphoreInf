@@ -64,7 +64,7 @@ func newHarnessFixture(t *testing.T, ctx context.Context, replicas, capacity int
 			t.Fatal(err)
 		}
 	}
-	if err := s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0023_app_session_duration_policy.sql"); err != nil {
+	if err := s.Migrate(ctx, "../../../infra/migrations/0017_app_session_grants.sql", "../../../infra/migrations/0108_realtime_grants.sql", "../../../infra/migrations/0023_app_session_duration_policy.sql"); err != nil {
 		t.Fatal(err)
 	}
 	owner, _, err := s.IssueLocalIdentity(ctx, "harness-owner", "harness-owner@example.test")

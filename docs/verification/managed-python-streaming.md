@@ -65,7 +65,7 @@ Choose either --dev-fake (in-memory simulated execution) or --dev-python (actual
 process), never both. The service binds loopback only, default port 8090. No GPU mode is provided.
 
 Create `{"id":"demo","model":"fake"}` at POST /v1/sessions with a bearer Authorization header.
-Once ACTIVE, connect ws://127.0.0.1:8090/v1/realtime/demo with the same header. Send:
+Once ACTIVE, connect ws://127.0.0.1:8090/v1/legacy-realtime/demo with the same header. Send:
 
 ```json
 {"type":"input_audio_buffer.append","audio":"AA=="}

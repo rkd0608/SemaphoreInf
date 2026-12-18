@@ -135,7 +135,7 @@ func TestSeparateProcessAgentRPC(t *testing.T) {
 			t.Fatal("separate agent did not confirm Python readiness", code, body)
 		}
 	}
-	wsURL := "ws://" + httpAddr + "/v1/realtime/process"
+	wsURL := "ws://" + httpAddr + "/v1/legacy-realtime/process"
 	headers := http.Header{"Authorization": []string{"Bearer " + token}}
 	first, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: headers})
 	if err != nil {

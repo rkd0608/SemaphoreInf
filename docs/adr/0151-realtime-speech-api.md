@@ -186,6 +186,10 @@ tied to this grant. The Semafore SDK and playground use them; stock OpenAI brows
 field and connects with direct ICE (§10). The host names above are illustrative; R3 uses the
 deployment's configured TURN relay.
 
+*Amendment (orchestrator, 2026-12-17):* the replica is not known at mint, so the credential minted
+here is peer-less (scoped to the grant, not to a relay peer); admission binds it to the admitted
+replica's relay address, and it carries no relay permission before that.
+
 ### 4.3 What the grant row must carry
 
 Today's row (`app_session_grants`): `token_hash`, `issuer_id` (an app-bound issuer key), `org_id`,
@@ -760,3 +764,6 @@ The questions this ADR raised were answered by the user and are applied above:
    auto-recharge designed; strict free-credit orgs; accrual every 60 s as the balance view (§11.2–11.7).
 6. **Limits and free credit**: 20 live sessions per paying org by default, 1 per playground user, $5
    free credit per verified account (§7.1, §11.5, §11.8).
+7. **Catalog sessions and owner caps** *(orchestrator, 2026-12-17)*: a realtime session paid by an
+   org other than the app's owner is exempt from the owner org's own session and duration limits;
+   payers are capped per payer org (20) and per playground user (1), and replicas cap GPU use.

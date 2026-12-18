@@ -3,7 +3,7 @@ ALTER TABLE app_org_service_keys
     ADD CONSTRAINT app_org_service_keys_scopes_check
     CHECK (cardinality(scopes) > 0 AND
            (scopes <@ ARRAY['apps:read','deploy:write','secrets:bind','logs:read','usage:read'] OR
-            scopes IN (ARRAY['sessions:mint'], ARRAY['sessions:end'])));
+            scopes IN (ARRAY['sessions:mint'], ARRAY['sessions:end']))) NOT VALID;
 
 CREATE TABLE IF NOT EXISTS app_org_session_issuers (
     key_id TEXT PRIMARY KEY REFERENCES app_org_service_keys(key_id),

@@ -26,7 +26,7 @@ func TestPgManagedDeploymentLifecycle(t *testing.T) {
 	if err := store.Migrate(t.Context(), db+"0010_app_organizations.sql", db+"0019_app_organization_archive.sql",
 		db+"0021_app_service_key_rotation_audit.sql", db+"0022_app_service_key_permissions.sql",
 		db+"0011_app_deployment_revisions.sql", db+"0012_local_rollout_workers.sql", db+"0013_local_rollback.sql", db+"0014_local_traffic_controls.sql",
-		db+"0017_app_session_grants.sql", db+"0023_app_session_duration_policy.sql", db+"0024_app_revision_image_identity.sql",
+		db+"0017_app_session_grants.sql", db+"0108_realtime_grants.sql", db+"0023_app_session_duration_policy.sql", db+"0024_app_revision_image_identity.sql",
 		db+"0025_local_startup_reports.sql", db+"0042_org_queue_limits.sql", db+"0074_org_app_delete.sql",
 		db+"0075_service_key_creator.sql", db+"0076_org_registry_limit.sql", db+"0077_app_incarnations.sql",
 		db+"0082_managed_deployments.sql", db+"0099_managed_preparation_outcomes.sql"); err != nil {
