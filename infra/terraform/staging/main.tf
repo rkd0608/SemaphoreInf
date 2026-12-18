@@ -104,7 +104,9 @@ module "turn_b" {
   turn_ports      = var.turn_ports
   worker_ice_port = var.worker_ice_port
   binary_arn      = "${aws_s3_bucket.artifacts.arn}/bootstrap/sema-app"
-  # Both relays share one control token, so a gateway holds one secret.
+  # Both relays share one control token, so a gateway holds one secret. Accepted risk: one
+  # compromised relay host can assign and revoke on the other too (per-relay tokens would need a
+  # token map in the gateway).
   token_arn = "arn:aws:ssm:${var.region}:${var.account_id}:parameter/semaphore/${var.run_id}/turn-control-token"
 }
 

@@ -42,7 +42,8 @@ image=$(docker load -q -i "$scratch/clickhouse.tar" | sed -n 's/^Loaded image: /
 
 conf=/etc/semaphore-clickhouse
 install -d -m 0755 "$conf" /var/lib/semaphore-clickhouse
-install -d -m 0777 /var/lib/semaphore-clickhouse-backups
+# Writable only by the ClickHouse server (uid 101 in its image); root uploads it.
+install -d -m 0750 -o 101 -g 101 /var/lib/semaphore-clickhouse-backups
 cat >"$conf/low-memory.xml" <<'XML'
 <!-- Staging ClickHouse (ADR-101) on a 2 GiB t2.small: small caches, quiet logs, no system log
      tables. The console's events and per-minute rollups are a few thousand rows per run. -->
@@ -127,7 +128,7 @@ set -eu
 day=\$(date -u +%Y-%m-%dT%H%M%SZ)
 rm -rf /var/lib/semaphore-clickhouse-backups/*
 docker exec clickhouse clickhouse-client --query "BACKUP DATABASE analytics TO File('/backups/\$day/')" >/dev/null
-aws s3 sync --only-show-errors --region "$REGION" "/var/lib/semaphore-clickhouse-backups/\$day/" "s3://$BUCKET/clickhouse-backups/\$day/"
+aws s3 sync --only-show-errors --no-follow-symlinks --region "$REGION" "/var/lib/semaphore-clickhouse-backups/\$day/" "s3://$BUCKET/clickhouse-backups/\$day/"
 rm -rf "/var/lib/semaphore-clickhouse-backups/\$day"
 SH
 chmod 0755 /usr/local/sbin/semaphore-clickhouse-backup
