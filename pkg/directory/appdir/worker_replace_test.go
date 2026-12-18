@@ -88,12 +88,12 @@ func TestPgReplaceStartsTheNewWorkerBeforeDrainingTheOld(t *testing.T) {
 	f.ready(old, "old-replica")
 	f.exec("UPDATE app_replicas SET gateway_path_generation=generation WHERE replica_id='old-replica'")
 
-	replacement, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	replacement, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, false)
 	if err != nil || replacement.State != replacementPending || replacement.Revision != revision {
 		t.Fatalf("replace: %+v %v", replacement, err)
 	}
 	// Idempotent while pending.
-	again, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	again, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, false)
 	if err != nil || again.ID != replacement.ID {
 		t.Fatalf("repeat replace: %+v %v", again, err)
 	}
@@ -151,11 +151,11 @@ func TestPgReplaceRequiresNewUniqueCapacityAndScopedApp(t *testing.T) {
 	old := f.open()[f.active()][0]
 	f.ready(old, "existing-one")
 	f.exec("UPDATE app_replicas SET gateway_path_generation=generation")
-	first, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, "", old)
+	first, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, "", old, false)
 	if err != nil || first.App != fleetApp {
 		t.Fatalf("omitted selector %+v %v", first, err)
 	}
-	again, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	again, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, false)
 	if err != nil || again.ID != first.ID {
 		t.Fatal("explicit selector differs", again, err)
 	}
@@ -164,7 +164,7 @@ func TestPgReplaceRequiresNewUniqueCapacityAndScopedApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.ReplaceOrgWorker(f.ctx, scoped.Token, f.org, "", old); !errors.Is(err, ErrForbidden) {
+	if _, err := f.s.ReplaceOrgWorker(f.ctx, scoped.Token, f.org, "", old, false); !errors.Is(err, ErrForbidden) {
 		t.Fatal("read key gained deploy authority", err)
 	}
 	f.scale(ScaleReport{Allocated: 1})
@@ -177,7 +177,7 @@ func TestPgReplaceRequiresNewUniqueCapacityAndScopedApp(t *testing.T) {
 	f.exec("UPDATE app_replicas SET gateway_path_generation=generation")
 	// Move the request timestamp to after both existing workers, then replace the second too.
 	f.exec("UPDATE app_worker_replacements SET requested_at=clock_timestamp() WHERE replacement_id=$1", first.ID)
-	if _, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, second); err != nil {
+	if _, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, second, false); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := f.s.ReconcileReplacements(f.ctx); err != nil || n != 0 {
@@ -188,7 +188,7 @@ func TestPgReplaceRequiresNewUniqueCapacityAndScopedApp(t *testing.T) {
 	if releases != 0 {
 		t.Fatal("premature drain")
 	}
-	if _, err := f.s.ReplaceOrgWorker(f.ctx, scoped.Token, f.org, "foreign", old); err == nil {
+	if _, err := f.s.ReplaceOrgWorker(f.ctx, scoped.Token, f.org, "foreign", old, false); err == nil {
 		t.Fatal("foreign app accepted")
 	}
 	f.cfg.MaxAllocations = 3

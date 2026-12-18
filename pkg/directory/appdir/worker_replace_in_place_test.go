@@ -1,6 +1,7 @@
 package appdir
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,14 @@ func TestPgReplaceAtMaxReplicasOneDrainsFirstAndSaysSo(t *testing.T) {
 	old := f.open()[revision][0]
 	f.ready(old, "only-replica")
 
-	got, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	// Without confirmation the gap is refused and nothing is drained.
+	if _, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, false); !errors.Is(err, ErrReplaceGapUnconfirmed) {
+		t.Fatalf("unconfirmed gap: %v", err)
+	}
+	if f.releaseRequested(old) {
+		t.Fatal("an unconfirmed gap drained the serving worker")
+	}
+	got, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, true)
 	if err != nil || got.Mode != replaceInPlace || got.State != replacementDone || got.DoneAt == nil || !strings.Contains(got.Notice, "gap") {
 		t.Fatalf("replace: %+v %v", got, err)
 	}
@@ -50,7 +58,7 @@ func TestPgReplaceOfAnUnreadyWorkerIsInPlace(t *testing.T) {
 	f := newPreparedFleet(t, 3)
 	f.scale(ScaleReport{Allocated: 1})
 	old := f.open()[f.active()][0]
-	got, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	got, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, false)
 	if err != nil || got.Mode != replaceInPlace || got.State != replacementDone || strings.Contains(got.Notice, "gap") {
 		t.Fatalf("replace: %+v %v", got, err)
 	}
@@ -99,7 +107,10 @@ VALUES ('rpl_old',$1,$2,$3,$4,now()-interval '2 hours')`, f.org, fleetApp, revis
 	if f.releaseRequested(old) {
 		t.Fatal("a stale request drained a serving worker unasked")
 	}
-	got, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	if _, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, false); !errors.Is(err, ErrReplaceGapUnconfirmed) {
+		t.Fatalf("unconfirmed repeat: %v", err)
+	}
+	got, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, true)
 	if err != nil || got.ID != "rpl_old" || got.Mode != replaceInPlace || got.State != replacementDone || !strings.Contains(got.Notice, "gap") {
 		t.Fatalf("repeat: %+v %v", got, err)
 	}
@@ -116,7 +127,7 @@ func TestPgRepeatedReplaceKeepsAStartingSurge(t *testing.T) {
 	revision := f.active()
 	old := f.open()[revision][0]
 	f.ready(old, "serving-replica")
-	first, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	first, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, false)
 	if err != nil || first.Mode != replaceSurge || first.State != replacementPending {
 		t.Fatalf("replace: %+v %v", first, err)
 	}
@@ -124,11 +135,27 @@ func TestPgRepeatedReplaceKeepsAStartingSurge(t *testing.T) {
 	if n := len(f.open()[revision]); n != 2 {
 		t.Fatalf("surge worker not started: %d workers", n)
 	}
-	again, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old)
+	again, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, false)
 	if err != nil || again.ID != first.ID || again.Mode != replaceSurge || again.State != replacementPending {
 		t.Fatalf("repeat: %+v %v", again, err)
 	}
 	if f.releaseRequested(old) {
 		t.Fatal("repeat drained the serving worker before its surge was ready")
+	}
+}
+
+// A worker whose replica is still starting is about to serve: replacing it surges instead of
+// draining it in place, so a rollout or scale-up does not lose the worker it is waiting for.
+func TestPgReplaceOfAStartingWorkerSurges(t *testing.T) {
+	f := newPreparedFleet(t, 3)
+	f.scale(ScaleReport{Allocated: 1})
+	old := f.open()[f.active()][0]
+	f.startingReplica(old, "starting-replica")
+	got, err := f.s.ReplaceOrgWorker(f.ctx, f.key, f.org, fleetApp, old, false)
+	if err != nil || got.Mode != replaceSurge || got.State != replacementPending {
+		t.Fatalf("replace: %+v %v", got, err)
+	}
+	if f.releaseRequested(old) {
+		t.Fatal("a starting worker was drained in place")
 	}
 }

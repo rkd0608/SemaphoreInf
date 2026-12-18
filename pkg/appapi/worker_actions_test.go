@@ -25,7 +25,7 @@ func (f *fakeWorkerActions) DrainOrgWorker(_ context.Context, token, org, app, w
 	return appdir.WorkerRelease{Allocation: worker, RequestedAt: time.Unix(1, 0).UTC()}, nil
 }
 
-func (f *fakeWorkerActions) ReplaceOrgWorker(_ context.Context, token, org, app, worker string) (appdir.WorkerReplacement, error) {
+func (f *fakeWorkerActions) ReplaceOrgWorker(_ context.Context, token, org, app, worker string, _ bool) (appdir.WorkerReplacement, error) {
 	f.note("replace", org, app, worker)
 	if f.err != nil {
 		return appdir.WorkerReplacement{}, f.err

@@ -39,7 +39,7 @@ var appActionFlags = map[string][]string{
 	"resume":      {"name", "org", "output"},
 	"suspend":     {"name", "org", "output"},
 	"drain":       {"name", "org", "worker", "output"},
-	"replace":     {"name", "org", "worker", "output"},
+	"replace":     {"name", "org", "worker", "allow-gap", "output"},
 	"delete":      {"name", "org", "wait", "yes", "output"},
 }
 
