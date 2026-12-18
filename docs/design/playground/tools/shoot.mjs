@@ -1,7 +1,8 @@
 // Full-page screenshots with the system Chrome over the DevTools protocol. No npm dependencies.
 // Usage: node shoot.mjs <jobs.json>
 // jobs.json: [{ "url": "...", "out": "path.png", "width": 1440, "height": 900, "full": true,
-//               "theme": "dark"|"light", "mobile": false, "waitMs": 400 }]
+//               "theme": "dark"|"light", "mobile": false, "waitMs": 400,
+//               "click": "css selector to click first", "clip": {x,y,width,height} }]
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,14 +72,22 @@ for (const job of jobs) {
   const mobile = job.mobile ?? width < 600;
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: job.scale ?? 1, mobile });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: job.theme ?? "dark" }, { name: "prefers-reduced-motion", value: "reduce" }] });
+  if (job.initScript) await send("Page.addScriptToEvaluateOnNewDocument", { source: job.initScript });
   const loaded = once("Page.loadEventFired");
   await send("Page.navigate", { url: job.url });
   await loaded;
   if (job.theme === "light") await send("Runtime.evaluate", { expression: "document.documentElement.dataset.theme='light'" });
   await send("Runtime.evaluate", { expression: "document.fonts.ready.then(()=>1)", awaitPromise: true });
   await sleep(job.waitMs ?? 500);
-  let clip;
-  if (job.full !== false) {
+  if (job.click) {
+    // Click an element (e.g. to open a select's option list) before the shot.
+    const { result: r } = await send("Runtime.evaluate", { expression: `(()=>{const e=document.querySelector(${JSON.stringify(job.click)});e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2]})()`, returnByValue: true });
+    const [x, y] = r.value;
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    await sleep(400);
+  }
+  let clip = job.clip ? { ...job.clip, scale: 1 } : undefined;
+  if (!clip && job.full !== false) {
     const { result } = await send("Runtime.evaluate", { expression: "Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)", returnByValue: true });
     const full = Math.max(height, Math.ceil(result.value));
     await send("Emulation.setDeviceMetricsOverride", { width, height: full, deviceScaleFactor: job.scale ?? 1, mobile });
