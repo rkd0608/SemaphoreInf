@@ -223,6 +223,20 @@ func (s *realtimeSession) run(ctx context.Context) {
 		}
 	}()
 	lowSent, cutAt, failures := false, time.Time{}, 0
+	var failingSince time.Time
+	// startRetry retries a billing start the ledger did not take, sooner than the next accrual
+	// (hardening C10): until it lands, a gateway crash would leave the start unrecorded.
+	var startRetry *time.Timer
+	startBackoff := time.Second
+	defer func() { stopTimer(startRetry) }()
+	retryStart := func() {
+		if s.startRecorded || s.billableFrom.IsZero() {
+			return
+		}
+		stopTimer(startRetry)
+		startRetry = time.NewTimer(startBackoff)
+		startBackoff = min(2*startBackoff, cfg.AccrualInterval)
+	}
 	decide := func(account realtime.Account) {
 		d := realtime.DecideCredit(realtime.CreditState{Account: account, PriceMicrosPerMinute: s.resolution.PriceMicrosPerMinute, MaxSpendMicros: s.maxSpend}, cfg.AccrualInterval)
 		switch {
@@ -269,6 +283,7 @@ func (s *realtimeSession) run(ctx context.Context) {
 			}
 			s.billableFrom = at
 			s.recordStart(ctx)
+			retryStart()
 			decide(s.admission)
 			accrual = time.NewTicker(cfg.AccrualInterval)
 			accrualC = accrual.C
@@ -282,16 +297,29 @@ func (s *realtimeSession) run(ctx context.Context) {
 			if err != nil {
 				// The last decision stands; the next tick charges the whole difference.
 				failures++
+				if failingSince.IsZero() {
+					failingSince = time.Now()
+				}
+				cfg.accrualFailures.Add(1)
 				cfg.Logger.Warn("realtime accrual failed", "session", s.lease.SessionID, "cum_seconds", cum, "failures", failures, "error", err)
-				if failures >= strictAccrualFailures && s.admission.Regime == realtime.RegimeStrict && cutAt.IsZero() {
+				switch {
+				case s.admission.Regime == realtime.RegimeStrict && cutAt.IsZero() && strictAccrualExhausted(cfg, failures, failingSince):
 					left := min(cfg.AccrualInterval, time.Until(maxEnd))
 					cut, cutAt = time.NewTimer(left), time.Now().Add(left)
 					s.control(realtime.ControlGoingAway, realtime.ReasonInsufficientCredit, left)
+				case s.admission.Regime != realtime.RegimeStrict && paidAccrualExhausted(cfg, failures, failingSince):
+					cfg.Logger.Error("realtime paying session ended: accruals kept failing", "session", s.lease.SessionID, "failures", failures)
+					end(realtime.ReasonBillingUnavailable)
+					return
 				}
 				continue
 			}
-			failures = 0
+			failures, failingSince = 0, time.Time{}
 			decide(account)
+		case <-timerC(startRetry):
+			startRetry = nil
+			s.recordStart(ctx)
+			retryStart()
 		case <-timerC(firstEvent):
 			end(realtime.ReasonUnjoined)
 			return
@@ -317,6 +345,21 @@ func (s *realtimeSession) run(ctx context.Context) {
 			s.control(realtime.ControlGoingAway, realtime.ReasonGatewayShutdown, min(left, time.Until(maxEnd)))
 		}
 	}
+}
+
+// strictAccrualExhausted: a strict session's accruals failed for longer than the tolerance, or
+// three times in a row when no tolerance is set (today's rule).
+func strictAccrualExhausted(cfg RealtimeConfig, failures int, since time.Time) bool {
+	if cfg.StrictAccrualTolerance > 0 {
+		return time.Since(since) >= cfg.StrictAccrualTolerance
+	}
+	return failures >= strictAccrualFailures
+}
+
+// paidAccrualExhausted: a paying session's accruals failed the cap's number of times in a row
+// and for at least its window. A zero cap never ends one.
+func paidAccrualExhausted(cfg RealtimeConfig, failures int, since time.Time) bool {
+	return cfg.PaidAccrualFailureCap > 0 && failures >= cfg.PaidAccrualFailureCap && time.Since(since) >= cfg.PaidAccrualFailureWindow
 }
 
 // recordStart records billable_from with the ledger until it succeeds once.

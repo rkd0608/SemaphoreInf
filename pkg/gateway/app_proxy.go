@@ -772,6 +772,8 @@ func (p *AppProxy) relay(parent context.Context, client, upstream *websocket.Con
 			code = websocket.StatusPolicyViolation
 		case "gateway_shutdown", realtime.ReasonDrain:
 			code = websocket.StatusGoingAway
+		case realtime.ReasonBillingUnavailable:
+			code = websocket.StatusTryAgainLater
 		}
 		p.closeWithin(stopCopy, closeFrame{client, code, reason}, closeFrame{upstream, websocket.StatusGoingAway, reason})
 	}

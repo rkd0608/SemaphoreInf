@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appcontrol"
@@ -70,6 +71,18 @@ type RealtimeConfig struct {
 	MaxDurationNotice time.Duration // 60 s
 	ShutdownNotice    time.Duration // time_left sent on a gateway drain, 30 s
 	BillingTimeout    time.Duration // one ledger call, 5 s
+
+	// Accrual failure policy (hardening 2026-12-17); zero values keep today's behaviour.
+	// StrictAccrualTolerance is how long a strict (prepaid) session's accruals may keep failing,
+	// for example through a database failover, before it is cut (0: three failures in a row).
+	// A paying session whose accruals failed PaidAccrualFailureCap times in a row and for at
+	// least PaidAccrualFailureWindow is ended as billing_unavailable (cap 0: never).
+	StrictAccrualTolerance   time.Duration
+	PaidAccrualFailureCap    int
+	PaidAccrualFailureWindow time.Duration
+
+	// accrualFailures counts failed accruals since the process started (admission summary).
+	accrualFailures *atomic.Int64
 }
 
 // RealtimeProxy serves /v1/realtime (WebSocket) and /v1/realtime/calls (WebRTC SDP) as a
@@ -106,6 +119,10 @@ func NewRealtimeProxy(cfg RealtimeConfig) (*RealtimeProxy, error) {
 			return nil, errors.New("realtime proxy: timings must be positive")
 		}
 	}
+	if cfg.StrictAccrualTolerance < 0 || cfg.PaidAccrualFailureCap < 0 || cfg.PaidAccrualFailureWindow < 0 {
+		return nil, errors.New("realtime proxy: accrual failure policy must not be negative")
+	}
+	cfg.accrualFailures = new(atomic.Int64)
 	for _, n := range []struct {
 		value *int
 		def   int
@@ -207,6 +224,9 @@ func (rp *RealtimeProxy) writeError(w http.ResponseWriter, err error) {
 	}
 	writeRealtimeError(w, err)
 }
+
+// AccrualFailures is how many realtime accruals failed since the process started.
+func (rp *RealtimeProxy) AccrualFailures() int64 { return rp.cfg.accrualFailures.Load() }
 
 // realtimeAdmissionError maps an app admission refusal to ADR-151's codes. Owner-side held
 // caps (app_org_session_limits) are the payer's concurrency limit only when the payer is the

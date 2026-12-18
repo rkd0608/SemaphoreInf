@@ -48,6 +48,7 @@ var endReasons = map[string]bool{
 	"idle_timeout": true, "max_duration": true, "gateway_shutdown": true, "handshake_failed": true,
 	"request_too_large": true, "authority_lost": true, "gateway_lost": true, "replica_lost": true,
 	"attach_timeout": true, "relay_setup_failed": true, appcontrol.EndedByOrg: true,
+	"billing_unavailable":              true,
 	appcontrol.ResidentClientLost:      true,
 	appcontrol.ResidentPlaybackInvalid: true,
 }
