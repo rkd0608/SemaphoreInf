@@ -161,13 +161,16 @@ WHERE r.model_id=$1 AND r.revision_id=$2::date`, ref.Model, rev).Scan(
 	out := CatalogResolution{
 		ResolvedModel: ref.Model + "@" + rev, Revision: rev, OwnerOrg: owner, App: r.app, LicenceClass: class,
 		ServingTier: r.tier, MaxSessionSeconds: CatalogMaxSessionSeconds, IdleTimeoutSeconds: CatalogIdleTimeoutSeconds,
-		AdapterVersion: r.protocol, Capabilities: r.caps,
+		Capabilities:   r.caps,
 		StartOnRequest: period != nil && *period == now.UTC().Format("2006-01"), TestMode: testMode,
 	}
+	// Publishing checked the adapter; an app redeployed without one is a misconfiguration,
+	// never served.
 	var spec sessionSpec
-	if json.Unmarshal(r.spec, &spec) == nil && spec.Session.RealtimeAdapter != "" {
-		out.AdapterVersion = spec.Session.RealtimeAdapter
+	if err := json.Unmarshal(r.spec, &spec); err != nil || spec.Session.RealtimeAdapter == "" {
+		return CatalogResolution{}, fmt.Errorf("resolve %s: app %s does not declare session.realtime_adapter", ref, r.app)
 	}
+	out.AdapterVersion = spec.Session.RealtimeAdapter
 	if price != nil {
 		out.PriceID, out.MicrosPerMinute = price.ID, price.MicrosPerMinute
 	}

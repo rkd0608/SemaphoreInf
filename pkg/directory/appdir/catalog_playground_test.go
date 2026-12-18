@@ -35,7 +35,7 @@ func TestPgCatalogTestModels(t *testing.T) {
 	}
 	f.deployCatalogAppSpec(t, "catalog-semafore-echo-20261217", spec(pinnedFake))
 	f.deployCatalogAppSpec(t, "catalog-semafore-fake-turn-20261217", spec(pinnedFake))
-	f.deployCatalogAppSpec(t, "catalog-semafore-fake-duplex-20261217", spec("localhost/semafore-realtime-fake:dev"))
+	// fake-duplex's app is not deployed yet (organization apps need a pinned image anyway).
 
 	got, err := f.SeedCatalogTestModels(ctx, CatalogOperator)
 	if err != nil {
