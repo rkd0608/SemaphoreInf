@@ -81,6 +81,11 @@ resource "aws_iam_role_policy" "service_bootstrap" {
       Effect   = "Allow"
       Action   = "s3:GetObject"
       Resource = "${aws_s3_bucket.artifacts.arn}/bootstrap/*"
+      }], each.key != "analytics" ? [] : [{
+      # Hardening E16: the daily ClickHouse backup, written only under its own prefix.
+      Effect   = "Allow"
+      Action   = ["s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
+      Resource = "${aws_s3_bucket.artifacts.arn}/clickhouse-backups/*"
       }], each.key == "analytics" ? [] : [{
       Effect   = "Allow"
       Action   = "secretsmanager:GetSecretValue"

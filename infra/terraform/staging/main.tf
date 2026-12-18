@@ -39,6 +39,24 @@ resource "aws_s3_bucket_versioning" "artifacts" {
   }
 }
 
+# Hardening E16: ClickHouse backups are kept 30 days. The rule touches only that prefix.
+resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
+  bucket = aws_s3_bucket.artifacts.id
+  rule {
+    id     = "clickhouse-backups"
+    status = "Enabled"
+    filter {
+      prefix = "clickhouse-backups/"
+    }
+    expiration {
+      days = 30
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+  }
+}
+
 module "turn" {
   source     = "../modules/staging-turn"
   depends_on = [aws_route_table_association.public]
