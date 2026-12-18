@@ -39,12 +39,11 @@ func newCatalogFixture(t *testing.T) *catalogFixture {
 }
 
 // deployCatalogApp registers app in the catalog org, as a real deploy would.
+// deployCatalogApp deploys app as production does: an organization app of the catalog org with
+// a full realtime spec (ADR-064), so the gateway can admit it.
 func (f *catalogFixture) deployCatalogApp(t *testing.T, app string) {
 	t.Helper()
-	f.exec(t, `INSERT INTO app_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING`, f.org)
-	if _, err := f.Deploy(t.Context(), f.org, app, json.RawMessage(`{}`), "digest-"+app, nil); err != nil {
-		t.Fatal(err)
-	}
+	f.deployCatalogAppSpec(t, app, `{"session":{"realtime_adapter":"2026-12-17","idle_timeout_s":120,"max_duration_s":3600}}`)
 }
 
 func (f *catalogFixture) release(t *testing.T, licence, file string) CatalogRelease {

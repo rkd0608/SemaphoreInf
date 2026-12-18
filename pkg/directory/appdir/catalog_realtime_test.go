@@ -15,7 +15,7 @@ func TestPgCatalogResolverImplementsContract(t *testing.T) {
 	f.reviewedGPUCost(t, "H100", 3_000_000)
 	f.servingModel(t, "qwen/qwen3-omni", "2026-12-17", "apache-2.0", "catalog-qwen-omni-20261217", false)
 	f.servingModel(t, "nvidia/personaplex", "2026-12-17", "nvidia-open-model-license", "catalog-nvidia-pp-20261217", true)
-	f.deployCatalogAppSpec(t, "voice-plain", `{"session":{"idle_timeout_s":30}}`)
+	f.deployCatalogAppSpec(t, "voice-plain", `{"session":{"idle_timeout_s":30,"max_duration_s":600}}`)
 	r := CatalogResolver{Store: f.Store}
 	api := realtime.Caller{OrgID: "org_customer", Purpose: realtime.PurposeAPI}
 	play := realtime.Caller{OrgID: "org_customer", Purpose: realtime.PurposePlayground}

@@ -306,17 +306,26 @@ func (s *Store) PublishCatalogRevision(ctx context.Context, actor, model, rev st
 		if err != nil {
 			return err
 		}
-		var releaseState, releaseClass string
+		var releaseState, releaseClass, protocol string
+		var adapter *string
 		var appOwned, priced bool
+		// The gateway admits only organization apps (ADR-064): the catalog app must be one of
+		// the catalog org, and its active revision must declare the realtime adapter this
+		// revision's conformance run verified.
 		err = tx.QueryRow(ctx, `
 SELECT l.state, l.licence_class,
-       EXISTS (SELECT 1 FROM app_registry a WHERE a.app=$3 AND a.tenant_id=$4 AND a.state='active'),
+       EXISTS (SELECT 1 FROM app_registry a JOIN app_org_revision_state s ON s.org_id=a.tenant_id AND s.app=a.app
+               WHERE a.app=$3 AND a.tenant_id=$4 AND a.state='active'),
+       (SELECT o.spec->'session'->>'realtime_adapter' FROM app_org_revision_state s
+        JOIN app_org_revisions o ON o.org_id=s.org_id AND o.app=s.app AND o.revision_id=s.active_revision_id
+        WHERE s.org_id=$4 AND s.app=$3),
+       (SELECT protocol_version FROM catalog_revisions WHERE model_id=$1 AND revision_id=$2::date),
        EXISTS (SELECT 1 FROM catalog_prices p JOIN catalog_revisions v USING (model_id, revision_id)
                WHERE p.model_id=$1 AND p.revision_id=$2::date AND p.effective_from <= clock_timestamp()
                  AND p.benchmark_ref=v.benchmark_sha256 AND p.gpu_type=v.gpu_type
                  AND p.gpus_per_replica=v.gpus_per_replica AND p.sessions_per_replica=v.sessions_per_replica)
 FROM catalog_releases l WHERE l.release_id=$5`, model, rev, r.app, owner, r.releaseID).Scan(
-			&releaseState, &releaseClass, &appOwned, &priced)
+			&releaseState, &releaseClass, &appOwned, &adapter, &protocol, &priced)
 		if err != nil {
 			return fmt.Errorf("publish revision: %w", err)
 		}
@@ -330,7 +339,9 @@ FROM catalog_releases l WHERE l.release_id=$5`, model, rev, r.app, owner, r.rele
 		case !r.passed || r.conformanceSHA == "":
 			return catalogConflict("publishing needs a passing conformance report")
 		case !appOwned:
-			return catalogConflict("app %s must be deployed in the catalog org first", r.app)
+			return catalogConflict("app %s must be deployed as an organization app of the catalog org first", r.app)
+		case adapter == nil || *adapter != protocol:
+			return catalogConflict("app %s must declare session.realtime_adapter %q, the protocol its conformance run verified", r.app, protocol)
 		case !priced && r.class == modelapi.LicenceCommercial && !r.playgroundOnly && !r.testMode:
 			return catalogConflict("publishing an API model needs a price in effect, computed from this revision's benchmark; add one or keep it playground-only")
 		}

@@ -1,7 +1,9 @@
 package appdir
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -111,5 +113,69 @@ func TestPgCatalogLossCapWithoutLedgerOnlyAlerts(t *testing.T) {
 	got, err := f.SweepCatalogLossCap(ctx, nil)
 	if err != nil || len(got.Alerts) != 1 || got.Models[0].StartOnRequest {
 		t.Fatalf("no ledger: %+v %v", got, err)
+	}
+}
+
+// Publishing needs what the gateway admits: an organization app of the catalog org whose active
+// revision declares the realtime adapter the revision's conformance run verified (ADR-064,
+// ADR-151 §9). A serving-registry row alone, or a spec without the adapter, is refused.
+func TestPgCatalogPublishNeedsAnAdmittableOrgApp(t *testing.T) {
+	f := newCatalogFixture(t)
+	ctx := t.Context()
+	f.reviewedGPUCost(t, "H100", 3_000_000)
+	const model = "qwen/qwen3-omni"
+	if err := f.PutCatalogModel(ctx, CatalogOperator, model, CatalogModelInput{DisplayName: "Omni", Category: "speech_to_speech"}); err != nil {
+		t.Fatal(err)
+	}
+	candidate := func(day, app string) {
+		t.Helper()
+		rel := f.release(t, "apache-2.0", "apache-2.0")
+		if _, err := f.AddCatalogRevision(ctx, CatalogOperator, model, revisionInput(rel.ID, day, app, true)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.AddCatalogPrice(ctx, CatalogOperator, model, day, CatalogPriceInput{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func(day, want string) {
+		t.Helper()
+		if _, err := f.PublishCatalogRevision(ctx, CatalogOperator, model, day); !errors.Is(err, ErrCatalogConflict) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("publish %s: %v, want a conflict about %q", day, err, want)
+		}
+	}
+	// A bare serving-registry row (the pre-organization path) is not an organization app.
+	candidate("2026-12-17", "catalog-qwen-omni-20261217")
+	f.exec(t, `INSERT INTO app_tenants (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING`, f.org)
+	if _, err := f.Deploy(ctx, f.org, "catalog-qwen-omni-20261217", json.RawMessage(`{"session":{"realtime_adapter":"2026-12-17"}}`), "d", nil); err != nil {
+		t.Fatal(err)
+	}
+	refused("2026-12-17", "organization app")
+	// An organization app without the adapter, or with another protocol version.
+	candidate("2026-12-18", "catalog-qwen-omni-20261218")
+	f.deployCatalogAppSpec(t, "catalog-qwen-omni-20261218", `{"session":{"idle_timeout_s":120,"max_duration_s":3600}}`)
+	refused("2026-12-18", "realtime_adapter")
+	candidate("2026-12-19", "catalog-qwen-omni-20261219")
+	f.deployCatalogAppSpec(t, "catalog-qwen-omni-20261219", `{"session":{"realtime_adapter":"2026-11-01","idle_timeout_s":120,"max_duration_s":3600}}`)
+	refused("2026-12-19", "realtime_adapter")
+	// The production path publishes, and resolves with the app's declared adapter.
+	candidate("2026-12-20", "catalog-qwen-omni-20261220")
+	f.deployCatalogApp(t, "catalog-qwen-omni-20261220")
+	if _, err := f.PublishCatalogRevision(ctx, CatalogOperator, model, "2026-12-20"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.MoveCatalogAlias(ctx, CatalogOperator, model, "2026-12-20", "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.PutCatalogModel(ctx, CatalogOperator, model, CatalogModelInput{DisplayName: "Omni", Category: "speech_to_speech", Status: "live"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.ResolveCatalogModel(ctx, mustRef(t, model), false)
+	if err != nil || res.AdapterVersion != "2026-12-17" {
+		t.Fatalf("resolve: %+v %v", res, err)
+	}
+	// An app that later loses its adapter is a misconfiguration: an internal error, never served.
+	f.exec(t, `UPDATE app_registry SET spec = spec #- '{session,realtime_adapter}' WHERE app='catalog-qwen-omni-20261220'`)
+	if _, err := f.ResolveCatalogModel(ctx, mustRef(t, model), false); err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "realtime_adapter") {
+		t.Fatalf("adapter lost: %v", err)
 	}
 }

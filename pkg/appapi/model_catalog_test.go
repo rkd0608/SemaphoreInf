@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/modelapi"
 )
 
@@ -109,8 +111,20 @@ func TestPgModelCatalogOperatorAndPublicRoutes(t *testing.T) {
 		t.Fatalf("price: %v", price)
 	}
 	must(http.StatusConflict, "POST", model+"/revisions/2026-12-17/publish", nil)
-	if _, err := store.Deploy(ctx, org.ID, app, json.RawMessage(`{"session":{"realtime_adapter":"2026-12-17"}}`), "d", nil); err != nil {
+	// The catalog org's operator deploys the revision's app as any organization app: a full
+	// realtime spec through the org apps route, which the gateway can admit.
+	raw, err := os.ReadFile("../../apps/examples/echo.json")
+	if err != nil {
 		t.Fatal(err)
+	}
+	spec, err := appspec.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Name, spec.Path = app, "/v1/realtime"
+	spec.Session.RealtimeAdapter, spec.Session.IdleTimeoutS, spec.Session.MaxDurationS = "2026-12-17", 120, 3600
+	if got, out := call("PUT", "/v1/orgs/"+org.ID+"/apps/"+app, owner, map[string]any{"spec": spec}); got != http.StatusOK {
+		t.Fatalf("deploy %s: %d %v", app, got, out)
 	}
 	must(http.StatusOK, "POST", model+"/revisions/2026-12-17/publish", nil)
 	must(http.StatusBadRequest, "POST", model+"/alias", map[string]any{"revision": "2026-12-17"})
@@ -144,7 +158,7 @@ func TestPgModelCatalogOperatorAndPublicRoutes(t *testing.T) {
 		t.Fatalf("realtime entry: %v", omni)
 	}
 	got, detail := call("GET", "/v1/models/qwen/qwen3-omni@2026-12-17", "", nil)
-	raw, _ := json.Marshal(detail)
+	raw, _ = json.Marshal(detail)
 	if got != http.StatusOK || strings.Contains(string(raw), app) || strings.Contains(string(raw), "sha256:"+catalogTestSHA) {
 		t.Fatalf("detail: %d %s", got, raw)
 	}
