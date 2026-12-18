@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
+	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appapi"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
@@ -45,6 +47,9 @@ func newRealtimeFrontDoor(store *appdir.Store, proxy *gateway.AppProxy) (*gatewa
 		return nil, fmt.Errorf("SEMA_REALTIME_CORS_ORIGINS: %w", err)
 	}
 	cfg.CORSOrigins = origins
+	if err := realtimeAccrualPolicy(&cfg, os.Getenv); err != nil {
+		return nil, err
+	}
 	// Optional R4 pieces, found on what realtimeServices returns: the start ledger (R4-catalog)
 	// and the test-mode ledger (R4-billing). Without them cold models admit as capacity allows
 	// and test sessions are unmetered.
@@ -59,6 +64,41 @@ func newRealtimeFrontDoor(store *appdir.Store, proxy *gateway.AppProxy) (*gatewa
 		cfg.TestBilling = test.TestModeBilling()
 	}
 	return gateway.NewRealtimeProxy(cfg)
+}
+
+// realtimeAccrualPolicy reads the accrual failure policy (hardening C9). Unset keeps today's:
+// strict sessions are cut after three failed accruals, paying sessions run on.
+//
+//	SEMA_REALTIME_STRICT_ACCRUAL_TOLERANCE    how long a strict session's accruals may fail (e.g. 2m)
+//	SEMA_REALTIME_PAID_ACCRUAL_FAILURE_CAP    failed accruals in a row that end a paying session
+//	SEMA_REALTIME_PAID_ACCRUAL_FAILURE_WINDOW and for at least this long (e.g. 5m)
+func realtimeAccrualPolicy(cfg *gateway.RealtimeConfig, getenv func(string) string) error {
+	durations := []struct {
+		name  string
+		value *time.Duration
+	}{
+		{"SEMA_REALTIME_STRICT_ACCRUAL_TOLERANCE", &cfg.StrictAccrualTolerance},
+		{"SEMA_REALTIME_PAID_ACCRUAL_FAILURE_WINDOW", &cfg.PaidAccrualFailureWindow},
+	}
+	for _, d := range durations {
+		raw := getenv(d.name)
+		if raw == "" {
+			continue
+		}
+		v, err := time.ParseDuration(raw)
+		if err != nil || v < 0 || v > time.Hour {
+			return fmt.Errorf("%s: want a duration from 0 to 1h, got %q", d.name, raw)
+		}
+		*d.value = v
+	}
+	if raw := getenv("SEMA_REALTIME_PAID_ACCRUAL_FAILURE_CAP"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 0 || v > 1000 {
+			return fmt.Errorf("SEMA_REALTIME_PAID_ACCRUAL_FAILURE_CAP: want 0 to 1000, got %q", raw)
+		}
+		cfg.PaidAccrualFailureCap = v
+	}
+	return nil
 }
 
 // enableConsoleFunnel turns on the console's funnel beacon when SEMA_CONSOLE_FUNNEL=1 (off by
