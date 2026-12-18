@@ -68,12 +68,14 @@ type clientSecretRequest struct {
 }
 
 type clientSecretTerms struct {
-	ResolvedModel     string                 `json:"resolved_model"`
-	MaxSessionSeconds int                    `json:"max_session_seconds"`
-	MaxSpendMicros    int64                  `json:"max_spend_micros,omitempty"`
-	Locked            []string               `json:"locked"`
-	EndUserID         string                 `json:"end_user_id,omitempty"`
-	ICEServers        []appcontrol.ICEServer `json:"ice_servers,omitempty"`
+	ResolvedModel     string `json:"resolved_model"`
+	MaxSessionSeconds int    `json:"max_session_seconds"`
+	// IdleTimeoutSeconds is the resolved model's idle timeout, so a client can show its caps.
+	IdleTimeoutSeconds int                    `json:"idle_timeout_seconds"`
+	MaxSpendMicros     int64                  `json:"max_spend_micros,omitempty"`
+	Locked             []string               `json:"locked"`
+	EndUserID          string                 `json:"end_user_id,omitempty"`
+	ICEServers         []appcontrol.ICEServer `json:"ice_servers,omitempty"`
 }
 
 type clientSecretResponse struct {
@@ -239,7 +241,7 @@ func (rp *RealtimeProxy) mintClientSecret(ctx context.Context, key string, minte
 		Value: value, ExpiresAt: expires.Unix(), Session: req.Session,
 		XSemafore: clientSecretTerms{
 			ResolvedModel: res.ResolvedModel, MaxSessionSeconds: terms.MaxSessionSeconds,
-			MaxSpendMicros: terms.MaxSpendMicros, Locked: terms.Locked, EndUserID: terms.EndUserID,
+			IdleTimeoutSeconds: res.IdleTimeoutSeconds, MaxSpendMicros: terms.MaxSpendMicros, Locked: terms.Locked, EndUserID: terms.EndUserID,
 		},
 	}
 	if rp.cfg.ICE != nil {

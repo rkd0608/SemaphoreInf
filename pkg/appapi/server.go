@@ -46,6 +46,7 @@ type Server struct {
 	agents                     AgentStore
 	orgs                       organizationStore
 	playground                 *realtimePlayground
+	funnel                     funnelStore
 	orgKey                     []byte
 	managedDeployments         managedDeploymentStore
 	sourceUploads              buildSourceUploadStore
@@ -223,8 +224,14 @@ func (s *Server) Handler() http.Handler {
 		if s.playground != nil {
 			s.playgroundRoutes(orgMux)
 		}
+		if s.funnel != nil {
+			s.consoleFunnelRoutes(orgMux)
+		}
 		if s.models != nil {
 			s.modelOrgRoutes(orgMux)
+			if s.models.dedicated != nil {
+				s.catalogDedicatedRoutes(orgMux)
+			}
 			s.modelPublicRoutes(mux)
 		}
 		organizations := s.withOrgRequestID(s.organizationAuth(orgMux))

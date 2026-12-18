@@ -157,6 +157,48 @@
       "meaning": "The image is built for a newer CUDA major version than the drivers of every GPU worker that could run it.",
       "fix": "Use an image built for the CUDA version the message names, such as a vLLM -cu129 build.",
       "anchor": "image_cuda_incompatible"
+    },
+    {
+      "code": "licence_agreement_required",
+      "status": 403,
+      "meaning": "The model's licence needs a recorded agreement with the licensor before it can be deployed dedicated.",
+      "fix": "Use the playground, or ask Semafore about the agreement.",
+      "anchor": "licence_agreement_required"
+    },
+    {
+      "code": "licence_non_commercial",
+      "status": 403,
+      "meaning": "The model's licence forbids commercial use, so it cannot be deployed dedicated.",
+      "fix": "Use the playground, or pick a model whose licence allows commercial use.",
+      "anchor": "licence_non_commercial"
+    },
+    {
+      "code": "licence_under_review",
+      "status": 403,
+      "meaning": "The model's licence is still being reviewed, so it cannot be deployed dedicated yet.",
+      "fix": "Use the playground until the review is recorded.",
+      "anchor": "licence_under_review"
+    },
+    {
+      "code": "catalog_copy_name_taken",
+      "status": 409,
+      "meaning": "The app name already holds an app that is not a copy of this model revision.",
+      "fix": "Choose another app name.",
+      "anchor": "catalog_copy_name_taken"
+    },
+    {
+      "code": "paid_account_required",
+      "status": 402,
+      "meaning": "Dedicated deploys are for organizations that have added credit.",
+      "fix": "Add credit in the console, then deploy again.",
+      "anchor": "paid_account_required"
+    },
+    {
+      "code": "catalog_copy_unsupported",
+      "status": 422,
+      "meaning": "This catalog model cannot be copied into another organization yet.",
+      "fix": "Use the hosted API on the model instead.",
+      "anchor": "catalog_copy_unsupported"
     }
   ],
   "exit_codes": [

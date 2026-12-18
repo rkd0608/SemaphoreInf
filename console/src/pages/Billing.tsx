@@ -200,11 +200,15 @@ export function Billing() {
     if (topup === "success") {
       toast.ok("Payment received. Your credit updates as soon as it clears.");
       refreshBilling();
-      // Gap: no first_paid_at signal yet; the funnel keeps only the first per browser and org.
-      if (REALTIME_CONSOLE) funnel("first_top_up", org.id);
     }
     setParams({}, { replace: true });
   }, [topup, setParams, toast, refreshBilling, org.id]);
+
+  // The first paid top-up, from the API's first_paid_at (the funnel keeps one per browser and org).
+  const firstPaid = billing.data?.first_paid_at;
+  useEffect(() => {
+    if (REALTIME_CONSOLE && firstPaid) funnel("first_top_up", org.id);
+  }, [firstPaid, org.id]);
 
   const a = billing.data;
   const limitRatio = a && a.monthly_limit_micros ? a.month_spent_micros / a.monthly_limit_micros : null;

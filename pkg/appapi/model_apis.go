@@ -45,6 +45,8 @@ type modelAPIs struct {
 	// licenceApproval is the user's licence approval token (SEMA_LICENCE_APPROVAL_TOKEN); ""
 	// leaves licence approvals unavailable.
 	licenceApproval string
+	// dedicated serves apps:from-catalog, nil unless EnableCatalogDedicated ran.
+	dedicated catalogCopyStore
 }
 
 // EnableModelAPIs adds the Model APIs routes. The directory store must hold the credit ledger.
@@ -63,6 +65,13 @@ type billingView struct {
 	CheckoutEnabled bool  `json:"checkout_enabled"`
 	MinTopUpMicros  int64 `json:"min_topup_micros"`
 	MaxTopUpMicros  int64 `json:"max_topup_micros"`
+	// The console's realtime fields (Plan 39 R5b), only while the playground is enabled.
+	*appdir.RealtimeBillingStatus
+}
+
+// realtimeBillingStore reads the console's realtime billing fields.
+type realtimeBillingStore interface {
+	RealtimeBillingStatus(ctx context.Context, token, org string) (appdir.RealtimeBillingStatus, error)
 }
 
 func (m *modelAPIs) billing(a appdir.CreditAccount) billingView {
@@ -89,7 +98,15 @@ func (s *Server) modelOrgRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /v1/orgs/{org}/billing", func(w http.ResponseWriter, r *http.Request) {
 		a, err := m.credit.CreditAccount(r.Context(), bearer(r), r.PathValue("org"))
-		s.orgReply(w, http.StatusOK, m.billing(a), err)
+		view := m.billing(a)
+		if rt, ok := m.credit.(realtimeBillingStore); ok && err == nil && s.playground != nil {
+			status, rerr := rt.RealtimeBillingStatus(r.Context(), bearer(r), r.PathValue("org"))
+			if rerr != nil {
+				err = rerr
+			}
+			view.RealtimeBillingStatus = &status
+		}
+		s.orgReply(w, http.StatusOK, view, err)
 	})
 	mux.HandleFunc("GET /v1/orgs/{org}/billing/charges", func(w http.ResponseWriter, r *http.Request) {
 		if p, ok := m.credit.(interface {

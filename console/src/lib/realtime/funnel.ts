@@ -1,7 +1,8 @@
 // The seven funnel events of Plan 39 §9a. The console had no telemetry, so this is a small typed
-// emitter: each event goes to a window CustomEvent ("semafore:funnel") and to a beacon URL when
-// one is configured. "First" events are sent once per organization per browser. Nothing personal
-// is sent: the org id, the model ref and the event name only.
+// emitter: each event goes to a window CustomEvent ("semafore:funnel") and, with VITE_SEMA_FUNNEL=1,
+// to the API's POST /v1/orgs/{org}/funnel (signed-in users only; the API keeps a hash of the user
+// and dedupes per day). "First" events are sent once per organization per browser. Nothing
+// personal is sent: the event name and the model ref only.
 
 export const FUNNEL_EVENTS = [
   "model_page_view",
@@ -32,8 +33,13 @@ export interface FunnelSink {
 
 const STORE_PREFIX = "semafore.funnel.";
 
-/** The browser sink: localStorage for "once", a DOM event, and an optional beacon. */
-export function browserSink(beaconUrl: string | undefined): FunnelSink {
+/** The API's funnel route for an organization, or null for an anonymous visitor. */
+export function funnelBeaconPath(org: string | null): string | null {
+  return org && /^[A-Za-z0-9_-]{1,80}$/.test(org) ? `/v1/orgs/${org}/funnel` : null;
+}
+
+/** The browser sink: localStorage for "once", a DOM event, and the API beacon when enabled. */
+export function browserSink(beacon: boolean): FunnelSink {
   const storage = (): Storage | null => {
     try {
       return typeof window === "undefined" ? null : window.localStorage;
@@ -47,8 +53,9 @@ export function browserSink(beaconUrl: string | undefined): FunnelSink {
     send: (record) => {
       if (typeof window === "undefined") return;
       window.dispatchEvent(new CustomEvent("semafore:funnel", { detail: record }));
-      if (beaconUrl && beaconUrl.startsWith("/") && !beaconUrl.startsWith("//") && typeof navigator.sendBeacon === "function") {
-        navigator.sendBeacon(beaconUrl, new Blob([JSON.stringify(record)], { type: "application/json" }));
+      const path = beacon ? funnelBeaconPath(record.org) : null;
+      if (path && typeof navigator.sendBeacon === "function") {
+        navigator.sendBeacon(path, new Blob([JSON.stringify({ event: record.event, ...(record.model ? { model: record.model } : {}) })], { type: "application/json" }));
       }
     },
   };
@@ -69,6 +76,6 @@ let defaultSink: FunnelSink | null = null;
 
 /** The app's funnel: emit("model_page_view", org, model). */
 export function funnel(event: FunnelEvent, org: string | null, model?: string): boolean {
-  defaultSink ??= browserSink(import.meta.env.VITE_SEMA_FUNNEL_URL);
+  defaultSink ??= browserSink(import.meta.env.VITE_SEMA_FUNNEL === "1");
   return emitFunnel(defaultSink, event, org, model);
 }

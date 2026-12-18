@@ -66,6 +66,12 @@ func enableModelAPIs(ctx context.Context, server *appapi.Server, db catalogDB, g
 			return fmt.Errorf("SEMA_LICENCE_APPROVAL_TOKEN: %w", err)
 		}
 	}
+	// Dedicated copies of catalog revisions (Plan 39 R5b): off unless asked for.
+	if getenv("SEMA_CATALOG_DEDICATED") == "1" {
+		if err := server.EnableCatalogDedicated(); err != nil {
+			return fmt.Errorf("SEMA_CATALOG_DEDICATED: %w", err)
+		}
+	}
 	go runCatalogMaintenance(ctx, db)
 	return nil
 }

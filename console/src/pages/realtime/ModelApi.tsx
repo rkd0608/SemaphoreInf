@@ -14,17 +14,17 @@ import { funnel } from "../../lib/realtime/funnel";
 import { realtimeSnippet } from "../../lib/realtime/snippets";
 
 /**
- * Gap B6: there is no "first API session" signal yet. Until there is, a charge for this model
- * made with a named key (the playground's charges have no key) counts as one.
+ * The first API session: the billing read's first_api_session_at (any model) when the API sends
+ * it; otherwise a charge for this model made with a named key (the playground's have no key).
  */
-function useFirstApiSession(orgId: string, model: string, enabled: boolean): boolean {
+function useFirstApiSession(orgId: string, model: string, enabled: boolean, serverSignal: boolean): boolean {
   const charges = useQuery({
     queryKey: ["rt-charges", orgId],
     enabled,
     refetchInterval: 15_000,
     queryFn: ({ signal }) => client.get(`/v1/orgs/${seg(orgId)}/billing/charges`, billingCharges, signal),
   });
-  const seen = (charges.data?.charges ?? []).some((c) => c.kind === "charge" && c.key_name !== undefined && c.key_name !== "" && c.model !== undefined && c.model.split("@")[0] === model);
+  const seen = serverSignal || (charges.data?.charges ?? []).some((c) => c.key_name !== undefined && c.key_name !== "" && c.model !== undefined && c.model.split("@")[0] === model);
   useEffect(() => {
     if (seen) funnel("first_api_session", orgId, model);
   }, [seen, orgId, model]);
@@ -33,7 +33,8 @@ function useFirstApiSession(orgId: string, model: string, enabled: boolean): boo
 
 export function ModelApi({ detail, orgId, billing, onGetCode, onCreateKey, keyReason }: { detail: RealtimeDetail; orgId: string | null; billing: RealtimeBilling | undefined; onGetCode: () => void; onCreateKey: () => void; keyReason: string | null }) {
   const lic = licenceView(detail.license_class, detail.playground_allowed);
-  const firstSession = useFirstApiSession(orgId ?? "", detail.id, orgId !== null && lic.api);
+  const serverSignal = billing?.first_api_session_at != null;
+  const firstSession = useFirstApiSession(orgId ?? "", detail.id, orgId !== null && lic.api && !serverSignal, serverSignal);
   const paying = billing?.regime === "paying";
   const steps: { what: string; small: string; state: "done" | "now" | "" }[] = [
     { what: "Talk in the playground", small: "free credit works here", state: orgId ? "done" : "now" },

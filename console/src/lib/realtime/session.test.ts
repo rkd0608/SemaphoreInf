@@ -143,3 +143,16 @@ describe("helpers", () => {
     expect(clock(299.9)).toBe("4:59");
   });
 });
+
+describe("session caps (R5b)", () => {
+  it("reads caps from session.capabilities, as the adapter sends them", () => {
+    const s = run([
+      { type: "start", at: 1_000 },
+      { type: "granted", at: 1_050, resolvedModel: "a/b@2026-12-17", maxSessionSeconds: 300, idleTimeoutSeconds: 60 },
+      { type: "connecting", at: 1_100, transport: "webrtc" },
+      { type: "server", at: 2_000, event: { type: "session.created", session: { id: "s", capabilities: { max_session_seconds: 600, idle_timeout_seconds: 45 } } } },
+    ]);
+    expect(s.maxSessionSeconds).toBe(600);
+    expect(s.idleTimeoutSeconds).toBe(45);
+  });
+});

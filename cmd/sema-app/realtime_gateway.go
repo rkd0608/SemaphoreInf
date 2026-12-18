@@ -39,6 +39,12 @@ func newRealtimeFrontDoor(store *appdir.Store, proxy *gateway.AppProxy) (*gatewa
 	if header := os.Getenv("SEMA_REALTIME_CLIENT_IP_HEADER"); header != "" {
 		cfg.ClientIP = gateway.ForwardedClientIP(header)
 	}
+	// Browser access for the console's test mode when it is served from another origin.
+	origins, err := gateway.ParseRealtimeCORSOrigins(os.Getenv("SEMA_REALTIME_CORS_ORIGINS"))
+	if err != nil {
+		return nil, fmt.Errorf("SEMA_REALTIME_CORS_ORIGINS: %w", err)
+	}
+	cfg.CORSOrigins = origins
 	// Optional R4 pieces, found on what realtimeServices returns: the start ledger (R4-catalog)
 	// and the test-mode ledger (R4-billing). Without them cold models admit as capacity allows
 	// and test sessions are unmetered.
@@ -53,6 +59,15 @@ func newRealtimeFrontDoor(store *appdir.Store, proxy *gateway.AppProxy) (*gatewa
 		cfg.TestBilling = test.TestModeBilling()
 	}
 	return gateway.NewRealtimeProxy(cfg)
+}
+
+// enableConsoleFunnel turns on the console's funnel beacon when SEMA_CONSOLE_FUNNEL=1 (off by
+// default). Events go to the app_events outbox, which the telemetry shipper copies on.
+func enableConsoleFunnel(server *appapi.Server, getenv func(string) string) error {
+	if getenv("SEMA_CONSOLE_FUNNEL") != "1" {
+		return nil
+	}
+	return server.EnableConsoleFunnel()
 }
 
 // enableRealtimePlayground turns on the console's playground secrets when

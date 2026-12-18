@@ -490,6 +490,8 @@ export const billingAccount = z.object({
   checkout_enabled: z.boolean(),
   min_topup_micros: z.number().int().positive(),
   max_topup_micros: z.number().int().positive(),
+  /** When the first paid top-up landed; sent with the realtime playground enabled. */
+  first_paid_at: z.string().nullish(),
 });
 export type BillingAccount = z.infer<typeof billingAccount>;
 

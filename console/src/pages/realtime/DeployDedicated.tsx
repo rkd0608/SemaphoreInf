@@ -68,7 +68,9 @@ export function DeployDedicated() {
     );
   }
 
-  const unavailable = deploy.error instanceof ApiError && (deploy.error.kind === "not_found" || deploy.error.status === 405);
+  // A route the API does not serve (SEMA_CATALOG_DEDICATED off) is a bare 404 with no error code;
+  // a 404 with code not_found means the model or revision is gone.
+  const unavailable = deploy.error instanceof ApiError && ((deploy.error.kind === "not_found" && deploy.error.code === undefined) || deploy.error.status === 405);
   const d = detail.dedicated;
   return (
     <>

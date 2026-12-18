@@ -138,13 +138,16 @@ function onServer(state: SessionState, at: number, event: unknown): SessionState
   switch (type) {
     case "session.created": {
       const session = isRecord(event.session) ? event.session : {};
+      // The adapter puts the session's caps in session.capabilities (ADR-151 §5.3); x_semafore
+      // is read too.
       const x = isRecord(session.x_semafore) ? session.x_semafore : {};
+      const caps = isRecord(session.capabilities) ? session.capabilities : {};
       next = {
         ...next,
         phase: "live",
         liveAt: next.liveAt ?? at,
-        maxSessionSeconds: num(x.max_session_seconds) ?? next.maxSessionSeconds,
-        idleTimeoutSeconds: num(x.idle_timeout_seconds) ?? next.idleTimeoutSeconds,
+        maxSessionSeconds: num(caps.max_session_seconds) ?? num(x.max_session_seconds) ?? next.maxSessionSeconds,
+        idleTimeoutSeconds: num(caps.idle_timeout_seconds) ?? num(x.idle_timeout_seconds) ?? next.idleTimeoutSeconds,
       };
       return { ...next, turns: [...next.turns, { id: `sys-${next.seq}`, role: "system", text: `Connected · ${next.resolvedModel ?? "model"} · ${next.transport ?? ""}`.trim(), done: true }] };
     }
