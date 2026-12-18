@@ -73,7 +73,7 @@ export function MeterBar(p: MeterBarProps) {
           {clock(p.connectedS)}
           {cap !== null && <small>/ {clock(cap)}</small>}
         </span>
-        <span className="sub">{p.host === "app" ? "app spec session cap" : p.host === "test" ? "test session" : p.regime === "paying" ? "API session cap" : "playground session cap"}</span>
+        <span className="sub">{p.host === "app" ? "app spec session cap" : p.host === "test" ? "test session" : "playground session cap"}</span>
       </div>
       {p.host === "app" ? (
         <div>

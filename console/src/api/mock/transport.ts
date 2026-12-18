@@ -433,7 +433,8 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
       const issued = { id: token("key").slice(0, 14), name, app: body.app ? String(body.app) : undefined, scopes, expires_at: iso(Date.now() + ttl * 1000) };
       state.keys[orgId] = [issued, ...(state.keys[orgId] ?? [])];
       record(orgId, "key.issue", `key/${name}`);
-      return { ...issued, token: token("svc") };
+      // Test keys (scope realtime:test) carry the svc_test_ prefix, as the API issues them.
+      return { ...issued, token: token(scopes.includes("realtime:test") ? "svc_test" : "svc") };
     }],
     ["POST", new RegExp(`^${O}/keys/([^/]+)/rotate$`), (m, body) => {
       const orgId = org(m[1]).id;
