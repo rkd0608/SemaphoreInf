@@ -117,6 +117,9 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 }
 
 // Close releases the pools.
+// Ping checks that the database answers (the API's /readyz).
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+
 func (s *Store) Close() {
 	s.pool.Close()
 	if s.liveness != nil {

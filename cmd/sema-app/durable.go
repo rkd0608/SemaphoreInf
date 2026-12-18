@@ -920,6 +920,7 @@ func runAPI(ctx context.Context, store *appdir.Store, listen string, secret []by
 		}
 		handler = split
 	}
+	handler = newAPIReadiness(ctx, store, apiReadyCache).wrap(handler)
 	return serveHTTP(ctx, listen, handler, "deploy api ready")
 }
 
