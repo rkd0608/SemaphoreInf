@@ -113,7 +113,10 @@ export function createModelDemo(now: number = Date.now()): ModelDemo {
     checkout_enabled: true,
     min_topup_micros: 5 * MICROS,
     max_topup_micros: 1_000 * MICROS,
-  });
+    // R4's realtime fields: a paying org may go to -$25 before sessions stop.
+    regime: "paying",
+    floor_micros: -25 * MICROS,
+  }) as BillingAccount;
 
   return {
     account,
