@@ -61,6 +61,15 @@ func newRealtimeFrontDoor(store *appdir.Store, proxy *gateway.AppProxy) (*gatewa
 	return gateway.NewRealtimeProxy(cfg)
 }
 
+// enableConsoleFunnel turns on the console's funnel beacon when SEMA_CONSOLE_FUNNEL=1 (off by
+// default). Events go to the app_events outbox, which the telemetry shipper copies on.
+func enableConsoleFunnel(server *appapi.Server, getenv func(string) string) error {
+	if getenv("SEMA_CONSOLE_FUNNEL") != "1" {
+		return nil
+	}
+	return server.EnableConsoleFunnel()
+}
+
 // enableRealtimePlayground turns on the console's playground secrets when
 // SEMA_REALTIME_PLAYGROUND=1 (off by default). It needs the same R4 resolver as --realtime.
 func enableRealtimePlayground(server *appapi.Server, store *appdir.Store, getenv func(string) string) error {

@@ -39,6 +39,7 @@ var undocumentedRoutes = map[string]string{
 	"/v1/orgs":                              "mount point that hands /v1/orgs to the organization routes listed one by one",
 	"GET /v1/models/{owner}/{name}":         "the database model catalog's page route (ADR-152 §7), off unless SEMA_MODEL_CATALOG_DB=1; documented when the catalog ships",
 	"POST /v1/orgs/{org}/apps:from-catalog": "dedicated copies of catalog revisions (Plan 39 R5b), off unless SEMA_CATALOG_DEDICATED=1; documented when the catalog ships",
+	"POST /v1/orgs/{org}/funnel":            "the console's own funnel beacon (Plan 39 R5b), off unless SEMA_CONSOLE_FUNNEL=1; not a customer API",
 	"/v1/orgs/":                             "mount point that hands /v1/orgs/... to the organization routes listed one by one",
 }
 
