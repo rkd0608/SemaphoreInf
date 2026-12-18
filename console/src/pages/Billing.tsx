@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { REALTIME_CONSOLE } from "../lib/realtime/flags";
+import { funnel } from "../lib/realtime/funnel";
 import { useNavigate, useSearchParams } from "react-router";
 import { useBilling, useCharges, useCheckout, useRefreshBilling, useSetLimit } from "../api/modelHooks";
 import type { BillingAccount, BillingCharge } from "../api/schemas";
@@ -198,9 +200,11 @@ export function Billing() {
     if (topup === "success") {
       toast.ok("Payment received. Your credit updates as soon as it clears.");
       refreshBilling();
+      // Gap: no first_paid_at signal yet; the funnel keeps only the first per browser and org.
+      if (REALTIME_CONSOLE) funnel("first_top_up", org.id);
     }
     setParams({}, { replace: true });
-  }, [topup, setParams, toast, refreshBilling]);
+  }, [topup, setParams, toast, refreshBilling, org.id]);
 
   const a = billing.data;
   const limitRatio = a && a.monthly_limit_micros ? a.month_spent_micros / a.monthly_limit_micros : null;

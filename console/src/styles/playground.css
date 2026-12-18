@@ -1174,3 +1174,9 @@ body:has(.pg-drawer) .pg-drawer-foot {
 .check span a {
   display: inline;
 }
+
+/* Public catalog pages (/explore): no sidebar, a slim top bar. */
+.pg-public { min-height: 100vh; background: var(--bg); }
+.pg-public-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+.pg-public-top .brand { text-decoration: none; color: var(--text); }
+.pg-public .content { max-width: 1200px; margin: 0 auto; padding: 24px; }

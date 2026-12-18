@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { REALTIME_CONSOLE } from "../lib/realtime/flags";
 import { NavLink, Outlet, useLocation, useNavigate, useOutletContext } from "react-router";
 import { signOut, useApps, useIdentity, useCapabilities } from "../api/hooks";
 import { isDemo } from "../api/runtime";
@@ -25,6 +26,12 @@ const WORK: readonly NavItem[] = [
   { to: "", label: "Overview", icon: "overview", end: true },
   { to: "apps", label: "Apps", icon: "apps" },
   { to: "models", label: "Models", icon: "models", tag: "New" },
+  ...(REALTIME_CONSOLE
+    ? ([
+        { to: "catalog", label: "Realtime", icon: "mic", tag: "Preview" },
+        { to: "test-mode", label: "Test mode", icon: "code" },
+      ] as const)
+    : []),
   { to: "usage", label: "Usage", icon: "usage" },
 ];
 const MANAGE: readonly NavItem[] = [

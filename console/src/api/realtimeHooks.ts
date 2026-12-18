@@ -78,3 +78,37 @@ export function useDeployDedicated(org: string) {
     onSettled: () => void queries.invalidateQueries({ queryKey: ["apps", org] }),
   });
 }
+
+/**
+ * Test mode (Plan 39 §9a): mints a client secret at the gateway with a svc_test_ key held only in
+ * this tab's memory, optionally forcing an outcome with x_semafore.simulate. The gateway answers
+ * in OpenAI's shape, not the console envelope.
+ */
+export async function mintTestSecret(gateway: URL, key: string, session: Record<string, unknown>, simulate: Record<string, unknown> | null, signal?: AbortSignal): Promise<rs.PlaygroundSecret> {
+  if (!/^svc_test_[A-Za-z0-9_-]{16,}$/.test(key)) throw new RealtimeRefusal(0, "invalid_api_key", "That is not a test key (svc_test_…).", null);
+  let response: Response;
+  try {
+    response = await transport(new URL("/v1/realtime/client_secrets", gateway).href, {
+      method: "POST",
+      credentials: "omit",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ session, ...(simulate ? { x_semafore: { simulate } } : {}) }),
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new RealtimeRefusal(0, "network", "The gateway could not be reached.", null);
+  }
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (!response.ok) throw parseRefusal(response.status, body, response.headers.get("Retry-After"));
+  const raw = typeof body === "object" && body !== null && (body as { ok?: unknown }).ok === true ? (body as { data?: unknown }).data : body;
+  const parsed = rs.playgroundSecret.safeParse(raw);
+  if (!parsed.success) throw new RealtimeRefusal(response.status, "invalid_response", "The gateway returned a client secret this console does not understand.", null);
+  return parsed.data;
+}

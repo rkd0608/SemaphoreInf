@@ -33,7 +33,7 @@ export const appStatus = z.object({
   available_slots: z.number(),
   session_path: z.string(),
   // The serving revision's GPU set per replica (Plan 38): count 0 is CPU only.
-  spec_summary: z.looseObject({ gpu: z.object({ type: z.string().optional().default(""), count: z.number().optional().default(0) }).optional() }).optional(),
+  spec_summary: z.looseObject({ gpu: z.object({ type: z.string().optional().default(""), count: z.number().optional().default(0) }).optional(), realtime_adapter: z.string().optional() }).optional(),
 });
 export type AppStatus = z.infer<typeof appStatus>;
 

@@ -258,6 +258,11 @@ export function createDemoTransport(state: DemoState = createDemoState()): Trans
       if (typeof session.model !== "string") throw new HttpError(400, "session.model is required");
       return rtSecret(session.model);
     }],
+    ["POST", /^\/v1\/realtime\/client_secrets$/, (_m, body) => {
+      const session = (body.session ?? {}) as { model?: unknown };
+      if (typeof session.model !== "string") throw new HttpError(400, "session.model is required");
+      return rtSecret(session.model, true);
+    }],
     ["POST", new RegExp(`^${O}/apps:from-catalog$`), (m, body) => {
       const orgId = org(m[1]).id;
       const name = String(body.app_name ?? "");

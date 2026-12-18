@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { REALTIME_CONSOLE } from "../../lib/realtime/flags";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 import { useLoginProviders } from "../../api/hooks";
 import { isDemo } from "../../api/runtime";
@@ -163,6 +164,10 @@ export function Login() {
 
 /** /signup: Auth0 creates the account; the console then asks for an organization. */
 export function Signup() {
+  const [params] = useSearchParams();
+  // The realtime catalog sends visitors here with ?return=/go/models/…; elsewhere sign-up lands on "/".
+  const back = REALTIME_CONSOLE ? safeReturn(params.get("return")) : "/";
+  const fromModel = back.startsWith("/go/models/");
   const [codeStep, setCodeStep] = useState(false);
   if (isLocalConsole()) return <Navigate to="/login" replace />;
   const onStep = (step: "email" | "code") => setCodeStep(step === "code");
@@ -172,11 +177,11 @@ export function Signup() {
         {!codeStep && (
           <AuthHead
             eyebrow="Step 1 of 2 · Account"
-            title={<>Ship your first <em>live</em> session today</>}
-            sub="About ten minutes from install to a live endpoint with the CPU echo template. After you sign up, name your organization and you're in."
+            title={fromModel ? <>Talk to it <em>live</em></> : <>Ship your first <em>live</em> session today</>}
+            sub={fromModel ? "Sign up and get $5 of free credit for the playground. No card. Name your organization and you land in the playground." : "About ten minutes from install to a live endpoint with the CPU echo template. After you sign up, name your organization and you're in."}
           />
         )}
-        <SignInChoices returnPath="/" signup onStep={onStep} codeStep={codeStep} />
+        <SignInChoices returnPath={back} signup onStep={onStep} codeStep={codeStep} />
         {!codeStep && (
           <>
             <p className="au-hint" style={{ textAlign: "center" }}>
