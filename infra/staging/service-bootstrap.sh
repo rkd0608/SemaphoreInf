@@ -295,11 +295,11 @@ else:
     # run s5-20261214-0317-8d36).
     values.setdefault("SEMA_WORKER_EC2_REGION", environ["REGION"])
     if fleet is None:
-        command = (f"controller --id {environ['NODE_NAME']}-{run_id} --cluster {run_id} --provider ec2"
+        command = (f"controller --id controller-{run_id} --cluster {run_id} --leader-id {environ['NODE_NAME']} --provider ec2"
                    f" --max-allocations 2 --instance-hourly-cost-micros {price}")
     else:
         # Prices and caps are in the catalog (ADR-106).
-        command = (f"controller --id {environ['NODE_NAME']}-{run_id} --cluster {run_id}"
+        command = (f"controller --id controller-{run_id} --cluster {run_id} --leader-id {environ['NODE_NAME']}"
                    " --provider-catalog /opt/semaphore/providers.json"
                    f" --provider-profile {','.join(fleet['profiles'])} --max-allocations 2")
 
