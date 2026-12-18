@@ -225,6 +225,9 @@ func (s *Server) Handler() http.Handler {
 		}
 		if s.models != nil {
 			s.modelOrgRoutes(orgMux)
+			if s.models.dedicated != nil {
+				s.catalogDedicatedRoutes(orgMux)
+			}
 			s.modelPublicRoutes(mux)
 		}
 		organizations := s.withOrgRequestID(s.organizationAuth(orgMux))

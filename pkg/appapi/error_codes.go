@@ -50,6 +50,8 @@ var ErrorCodes = []ErrorCode{
 	codeStageRequired, codeCandidateUnready, codeSecretsUnavailable, codeSuspensionPending,
 	codeOrgArchiving, codeResourceState, codeStagedLimit, codePushRateLimited, codeListPaging,
 	codeInsufficientCredit, codeSpendLimit, codeImageCUDA,
+	codeLicenceAgreementRequired, codeLicenceNonCommercial, codeLicenceUnderReview,
+	codeCatalogCopyNameTaken, codePaidAccountRequired, codeCatalogCopyUnsupported,
 }
 
 // statusCodes is the generic code for an error status that has no specific code.

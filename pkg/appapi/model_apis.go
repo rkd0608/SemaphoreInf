@@ -45,6 +45,8 @@ type modelAPIs struct {
 	// licenceApproval is the user's licence approval token (SEMA_LICENCE_APPROVAL_TOKEN); ""
 	// leaves licence approvals unavailable.
 	licenceApproval string
+	// dedicated serves apps:from-catalog, nil unless EnableCatalogDedicated ran.
+	dedicated catalogCopyStore
 }
 
 // EnableModelAPIs adds the Model APIs routes. The directory store must hold the credit ledger.
