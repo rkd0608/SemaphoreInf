@@ -104,6 +104,7 @@ func summarizeSpec(raw []byte) *AppSpecSummary {
 	return &AppSpecSummary{
 		Protocol: spec.Protocol, Recycle: spec.Recycle, SessionsPerReplica: spec.SessionsPerReplica,
 		MinWarm: spec.Scaling.MinWarm, MaxReplicas: spec.Scaling.MaxReplicas, GPU: spec.GPU,
+		RealtimeAdapter: spec.Session.RealtimeAdapter,
 	}
 }
 
