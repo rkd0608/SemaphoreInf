@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -71,6 +72,23 @@ func scanIntake(row pgx.Row) (CatalogReleaseIntake, error) {
 		return i, ErrNotFound
 	}
 	return i, err
+}
+
+// maxClockSkew bounds how far ahead of the store's clock a reported time may be; a far
+// future time would freeze the monotonic intake fields.
+const maxClockSkew = 5 * time.Minute
+
+// boundedStrings reports whether list has at most n elements of at most size characters.
+func boundedStrings(list []string, n, size int) bool {
+	if len(list) > n {
+		return false
+	}
+	for _, s := range list {
+		if utf8.RuneCountInString(s) > size {
+			return false
+		}
+	}
+	return true
 }
 
 var (
