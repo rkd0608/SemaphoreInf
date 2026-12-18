@@ -59,6 +59,10 @@ type RealtimeConfig struct {
 	// session needs its capacity (10 s).
 	PlaygroundShedNotice time.Duration
 
+	// CORSOrigins are the console origins allowed to call client_secrets and /calls from a
+	// browser (ParseRealtimeCORSOrigins); empty answers no CORS, as before.
+	CORSOrigins map[string]bool
+
 	// Timing; zero values take ADR-151's.
 	FirstEventTimeout time.Duration // 10 s
 	AccrualInterval   time.Duration // 60 s
@@ -77,6 +81,7 @@ type RealtimeProxy struct {
 	mu       sync.Mutex
 	sessions map[*realtimeSession]struct{}
 	gate     *realtimeGate
+	handler  http.Handler
 }
 
 // NewRealtimeProxy validates cfg and registers the proxy's drain notice.
@@ -116,6 +121,7 @@ func NewRealtimeProxy(cfg RealtimeConfig) (*RealtimeProxy, error) {
 		cfg.Logger = cfg.Proxy.cfg.Logger
 	}
 	rp := &RealtimeProxy{cfg: cfg, proxy: cfg.Proxy, sessions: map[*realtimeSession]struct{}{}, gate: newRealtimeGate()}
+	rp.handler = realtimeCORS(cfg.CORSOrigins, http.HandlerFunc(rp.route))
 	cfg.Proxy.onDrain(func() { rp.notifyShutdown(cfg.ShutdownNotice) })
 	return rp, nil
 }
@@ -127,6 +133,10 @@ func IsRealtimePath(path string) bool {
 }
 
 func (rp *RealtimeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rp.handler.ServeHTTP(w, r)
+}
+
+func (rp *RealtimeProxy) route(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/v1/realtime":
 		rp.serveSocket(w, r)
