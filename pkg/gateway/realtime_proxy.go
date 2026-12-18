@@ -81,6 +81,16 @@ type RealtimeConfig struct {
 	PaidAccrualFailureCap    int
 	PaidAccrualFailureWindow time.Duration
 
+	// Shared rate limits (hardening 2026-12-17), enforced through RateLimiter across every
+	// gateway; a zero rate leaves that limit off (today's behaviour). Paying and playground
+	// admissions spend one token from the payer org's bucket and one from the credential's
+	// (API key or grant); client-secret mints spend one from the org's mint bucket. A limiter
+	// error lets the request through: admission itself needs the same database.
+	RateLimiter                           realtime.RateLimiter
+	OrgSessionsPerMinute, OrgSessionBurst int
+	KeySessionsPerMinute, KeySessionBurst int
+	OrgMintsPerMinute, OrgMintBurst       int
+
 	// accrualFailures counts failed accruals since the process started (admission summary).
 	accrualFailures *atomic.Int64
 }
@@ -117,6 +127,11 @@ func NewRealtimeProxy(cfg RealtimeConfig) (*RealtimeProxy, error) {
 		}
 		if *d.value < 0 {
 			return nil, errors.New("realtime proxy: timings must be positive")
+		}
+	}
+	for _, limit := range [][2]int{{cfg.OrgSessionsPerMinute, cfg.OrgSessionBurst}, {cfg.KeySessionsPerMinute, cfg.KeySessionBurst}, {cfg.OrgMintsPerMinute, cfg.OrgMintBurst}} {
+		if limit[0] < 0 || limit[1] < 0 || (limit[0] > 0 && (limit[1] == 0 || cfg.RateLimiter == nil)) {
+			return nil, errors.New("realtime proxy: a shared rate needs a positive burst and a rate limiter")
 		}
 	}
 	if cfg.StrictAccrualTolerance < 0 || cfg.PaidAccrualFailureCap < 0 || cfg.PaidAccrualFailureWindow < 0 {
@@ -628,6 +643,10 @@ func (rp *RealtimeProxy) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := rp.resolve(ctx, ref, caller, terms)
 	if err != nil {
+		rp.writeError(w, err)
+		return
+	}
+	if err := rp.allowSession(ctx, caller, handshake.key+handshake.grant); err != nil {
 		rp.writeError(w, err)
 		return
 	}

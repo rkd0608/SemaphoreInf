@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/appapi"
@@ -48,6 +49,9 @@ func newRealtimeFrontDoor(store *appdir.Store, proxy *gateway.AppProxy) (*gatewa
 	}
 	cfg.CORSOrigins = origins
 	if err := realtimeAccrualPolicy(&cfg, os.Getenv); err != nil {
+		return nil, err
+	}
+	if err := realtimeRateLimits(&cfg, store, os.Getenv); err != nil {
 		return nil, err
 	}
 	// Optional R4 pieces, found on what realtimeServices returns: the start ledger (R4-catalog)
@@ -97,6 +101,38 @@ func realtimeAccrualPolicy(cfg *gateway.RealtimeConfig, getenv func(string) stri
 			return fmt.Errorf("SEMA_REALTIME_PAID_ACCRUAL_FAILURE_CAP: want 0 to 1000, got %q", raw)
 		}
 		cfg.PaidAccrualFailureCap = v
+	}
+	return nil
+}
+
+// realtimeRateLimits reads the shared (Postgres, migration 0126) rate limits, each as
+// "<per minute>/<burst>". Unset leaves that limit off, as today.
+//
+//	SEMA_REALTIME_ORG_SESSION_RATE  admissions per payer organization, e.g. 120/30
+//	SEMA_REALTIME_KEY_SESSION_RATE  admissions per API key or grant, e.g. 60/10
+//	SEMA_REALTIME_ORG_MINT_RATE     client-secret mints per organization, e.g. 600/100
+func realtimeRateLimits(cfg *gateway.RealtimeConfig, limiter realtime.RateLimiter, getenv func(string) string) error {
+	limits := []struct {
+		name        string
+		rate, burst *int
+	}{
+		{"SEMA_REALTIME_ORG_SESSION_RATE", &cfg.OrgSessionsPerMinute, &cfg.OrgSessionBurst},
+		{"SEMA_REALTIME_KEY_SESSION_RATE", &cfg.KeySessionsPerMinute, &cfg.KeySessionBurst},
+		{"SEMA_REALTIME_ORG_MINT_RATE", &cfg.OrgMintsPerMinute, &cfg.OrgMintBurst},
+	}
+	for _, l := range limits {
+		raw := getenv(l.name)
+		if raw == "" {
+			continue
+		}
+		rate, burst, ok := strings.Cut(raw, "/")
+		r, err1 := strconv.Atoi(rate)
+		b, err2 := strconv.Atoi(burst)
+		if !ok || err1 != nil || err2 != nil || r < 1 || r > 100_000 || b < 1 || b > 100_000 {
+			return fmt.Errorf("%s: want <per minute>/<burst>, each 1-100000, got %q", l.name, raw)
+		}
+		*l.rate, *l.burst = r, b
+		cfg.RateLimiter = limiter
 	}
 	return nil
 }

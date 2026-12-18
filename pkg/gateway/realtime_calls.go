@@ -88,6 +88,10 @@ func (rp *RealtimeProxy) serveCalls(w http.ResponseWriter, r *http.Request) {
 		rp.writeError(w, err)
 		return
 	}
+	if err := rp.allowSession(ctx, caller, grant); err != nil {
+		rp.writeError(w, err)
+		return
+	}
 	slot, maxWait, err := rp.gateAdmission(ctx, r, caller, res, terms, maxWait)
 	if err != nil {
 		rp.writeError(w, err)
