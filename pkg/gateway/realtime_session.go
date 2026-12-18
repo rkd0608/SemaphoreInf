@@ -383,6 +383,12 @@ func (s *realtimeSession) settle(ctx context.Context) {
 	}
 	// A start the ledger never recorded would leave the session uncharged.
 	s.recordStart(ctx)
+	if !s.billableFrom.IsZero() && !s.startRecorded {
+		// Accepted gap (orchestrator, 2026-12-17): it is not billed from connect time, but it
+		// is counted in the admission summary and logged with the session.
+		s.rp.cfg.startsUnrecorded.Add(1)
+		s.rp.cfg.Logger.Error("realtime session ended with its billing start unrecorded; it will not be charged", "session", s.lease.SessionID)
+	}
 	if _, err := s.billing.Settle(ctx, s.lease.SessionID); err != nil {
 		// The directory's session-end path settles from the same record (ADR-151 §11.5).
 		s.rp.cfg.Logger.Error("realtime settlement deferred to the directory", "session", s.lease.SessionID, "error", err)

@@ -661,17 +661,17 @@ func (g *Gateway) Run(ctx context.Context) error {
 		call, cancel := context.WithTimeout(ctx, g.cfg.TTL/3)
 		err := g.cfg.Store.Renew(call, member)
 		cancel()
-		switch {
-		case err == nil:
-			lastOK = time.Now()
-		case errors.Is(err, ErrFenced) || time.Since(lastOK) >= g.cfg.TTL:
-			g.cfg.Logger.Error("gateway lease lost; closing its sessions", "epoch", member.Epoch, "error", err)
-			g.fence()
-			continue
-		default:
-			g.cfg.Logger.Warn("gateway lease renewal failed; retrying within lease", "error", err)
+		if err != nil {
+			fence, reason := renewalVerdict(err, time.Since(lastOK), g.cfg.TTL, g.cfg.Store.memberGrace)
+			if fence {
+				g.cfg.Logger.Error("gateway lease lost; closing its sessions", "epoch", member.Epoch, "reason", reason, "error", err)
+				g.fence(reason)
+			} else {
+				g.cfg.Logger.Warn("gateway lease renewal failed; sessions continue, admissions wait", "error", err, "since_renewal", time.Since(lastOK).Round(time.Second))
+			}
 			continue
 		}
+		lastOK = time.Now()
 		if _, err := g.cfg.Store.Sweep(ctx); err != nil && ctx.Err() == nil {
 			g.cfg.Logger.Warn("sweep failed", "error", err)
 		}
@@ -729,13 +729,35 @@ func busyRetryDelay() time.Duration {
 	return 5*time.Millisecond + time.Duration(mathrand.Int64N(int64(15*time.Millisecond)))
 }
 
-func (g *Gateway) fence() {
+// EndDatabaseUnreachable ends a gateway's sessions when the database stayed unreachable past
+// the outage grace.
+const EndDatabaseUnreachable = "database_unreachable"
+
+// renewalVerdict decides what a failed renewal means. A fence (the epoch superseded or the
+// lease swept) closes sessions at once. An unreachable database is ridden out for the outage
+// grace (at least the lease), then sessions close as database_unreachable; with no grace the
+// lease alone bounds it, as before.
+func renewalVerdict(err error, sinceOK, ttl, grace time.Duration) (bool, string) {
+	switch {
+	case err == nil:
+		return false, ""
+	case errors.Is(err, ErrFenced):
+		return true, "authority_lost"
+	case grace <= 0 && sinceOK >= ttl:
+		return true, "authority_lost"
+	case grace > 0 && sinceOK >= max(grace, ttl):
+		return true, EndDatabaseUnreachable
+	}
+	return false, ""
+}
+
+func (g *Gateway) fence(reason string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.fenced = true
 	for _, s := range g.sessions {
 		if s.cancel != nil {
-			s.cancel(appcontrol.SessionEnded{Reason: "authority_lost"})
+			s.cancel(appcontrol.SessionEnded{Reason: reason})
 		}
 	}
 }

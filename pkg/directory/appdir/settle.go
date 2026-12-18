@@ -105,13 +105,16 @@ func (s *Store) Sweep(ctx context.Context) (SweepResult, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var result SweepResult
+	// A lease lapsed within the outage grace may still revive: its sessions wait (they are
+	// billed to the member's last renewal whenever they end here).
+	grace := s.memberGrace.Seconds()
 	result.ReplicaLost, result.ReplicasLost, err = settleAgentReplicas(ctx, tx,
-		`r.agent_epoch <> a.epoch OR a.expires_at <= now()`)
+		`r.agent_epoch <> a.epoch OR a.expires_at <= now() - make_interval(secs => $1::float8)`, grace)
 	if err != nil {
 		return SweepResult{}, err
 	}
 	result.GatewayLost, err = settleGatewaySessions(ctx, tx, "gateway_lost",
-		`(s.gateway_epoch <> m.epoch OR m.expires_at <= now()) AND s.detached_until IS NULL AND NOT `+unclaimedAttachment)
+		`(s.gateway_epoch <> m.epoch OR m.expires_at <= now() - make_interval(secs => $2::float8)) AND s.detached_until IS NULL AND NOT `+unclaimedAttachment, grace)
 	if err != nil {
 		return SweepResult{}, err
 	}

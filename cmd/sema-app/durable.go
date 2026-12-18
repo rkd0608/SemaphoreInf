@@ -36,7 +36,6 @@ import (
 	"github.com/semaphoreinf/platform/pkg/provider/dockerprov"
 	"github.com/semaphoreinf/platform/pkg/provider/ec2prov"
 	"github.com/semaphoreinf/platform/pkg/provisioning"
-	"github.com/semaphoreinf/platform/pkg/turnrelay"
 	"github.com/semaphoreinf/platform/pkg/webconsole"
 )
 
@@ -181,6 +180,12 @@ func runDurable(command string, args []string) error {
 		return err
 	}
 	defer store.Close()
+	// Every role sweeps and renews with the same database-outage grace (hardening 2026-12-17).
+	outageGrace, err := appdir.MemberOutageGraceFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	store.SetMemberOutageGrace(outageGrace)
 	// The crash-loop guard's bound (ADR-144); the API and controller must read the same values.
 	startGuard, err := appdir.StartGuardPolicyFromEnv(os.Getenv)
 	if err != nil {
@@ -318,7 +323,7 @@ func runDurable(command string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if relays != nil && !*sessionGrants {
+	if len(relays) > 0 && !*sessionGrants {
 		return errors.New("--turn-control-url needs --session-grants")
 	}
 	if *realtimeFront && !*sessionGrants {
@@ -436,8 +441,12 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 		slots[i] = plan.slot
 	}
 	labels := map[string]string{"semaphore.agent": id}
+	outageGrace, err := appdir.MemberOutageGraceFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	cfg := appdir.AgentConfig{
-		Directory: dir, ID: id, Address: advertise, TTL: ttl, Slots: slots, Metrics: agentMetrics, Serving: serving,
+		Directory: dir, ID: id, Address: advertise, TTL: ttl, OutageGrace: outageGrace, Slots: slots, Metrics: agentMetrics, Serving: serving,
 		SlotPort: func(slot int) int {
 			if claimPort != 0 {
 				return claimPort
@@ -557,8 +566,12 @@ func runContainedAgent(ctx context.Context, dir appdir.AgentDirectory, id, adver
 	}
 	slot := layout[0].slot
 	slot.SpecSHA256 = receipt.SpecSHA256
+	outageGrace, err := appdir.MemberOutageGraceFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	cfg := appdir.AgentConfig{
-		Directory: dir, ID: id, Address: advertise, TTL: ttl, Slots: []appdir.Slot{slot},
+		Directory: dir, ID: id, Address: advertise, TTL: ttl, OutageGrace: outageGrace, Slots: []appdir.Slot{slot},
 		SlotPort: func(int) int { return 0 }, // the spec's own port inside this container
 		NewReplica: func(_ context.Context, _ int, spec appspec.Spec) (appcontrol.ManagedReplica, error) {
 			return agent.NewContainedFleetReplica(spec, receipt, layout[0].gpus, nil)
@@ -1133,7 +1146,7 @@ func (d drainBounds) validate() error {
 	return nil
 }
 
-func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants, serverTiming bool, allowedOrigins []string, relays *turnrelay.Client, reg prometheus.Registerer, links workerPathConfig, realtimeFront bool) (result error) {
+func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen string, ttl time.Duration, bounds admissionBounds, drain drainBounds, sessionGrants, serverTiming bool, allowedOrigins []string, relays []appdir.RelayControl, reg prometheus.Registerer, links workerPathConfig, realtimeFront bool) (result error) {
 	if err := gateway.ValidateAllowedOrigins(allowedOrigins); err != nil {
 		return err
 	}
@@ -1164,8 +1177,8 @@ func runDurableGateway(ctx context.Context, store *appdir.Store, id, listen stri
 		// The same credential probes prepared replicas through their ingress and dials them.
 		cfg.Ingress = ingressClient
 	}
-	if relays != nil {
-		cfg.Relays = appdir.TURNRelays{Control: relays}
+	if len(relays) > 0 {
+		cfg.Relays = appdir.TURNRelays{Relays: relays}
 	}
 	authority, err := appdir.NewGateway(ctx, cfg)
 	if err != nil {

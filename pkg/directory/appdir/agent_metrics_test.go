@@ -80,7 +80,7 @@ func TestKeepLeaseCountsRenewFailuresAndFencing(t *testing.T) {
 	defer fence(nil)
 	done := make(chan struct{})
 	go func() {
-		keepLease(ctx, dir, Member{ID: "agent", Epoch: 3, TTL: 300 * time.Millisecond}, fence, slog.New(slog.DiscardHandler), m)
+		keepLease(ctx, dir, Member{ID: "agent", Epoch: 3, TTL: 300 * time.Millisecond}, 0, fence, slog.New(slog.DiscardHandler), m)
 		close(done)
 	}()
 	select {
@@ -96,5 +96,29 @@ func TestKeepLeaseCountsRenewFailuresAndFencing(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(m.leaseLosses); got != 1 {
 		t.Fatalf("lease losses = %v", got)
+	}
+}
+
+// With an outage grace, a worker keeps serving through failed renewals well past its lease,
+// and still fences at once when the directory says it is fenced.
+func TestKeepLeaseRidesAnOutageWithinTheGrace(t *testing.T) {
+	m := newAgentMetrics(t)
+	down := errors.New("directory unavailable")
+	dir := &renewOnly{errs: []error{down, down, down, down, down, down, down, down, nil, ErrFenced}}
+	ctx, fence := context.WithCancelCause(context.Background())
+	defer fence(nil)
+	done := make(chan struct{})
+	go func() {
+		// 100 ms ticks: eight failures are 800 ms, past the 300 ms lease, inside the grace.
+		keepLease(ctx, dir, Member{ID: "agent", Epoch: 3, TTL: 300 * time.Millisecond}, 5*time.Second, fence, slog.New(slog.DiscardHandler), m)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("keepLease did not fence")
+	}
+	if got := testutil.ToFloat64(m.renewFailures); got != 8 {
+		t.Fatalf("renew failures = %v, want 8 ridden out before the fence", got)
 	}
 }

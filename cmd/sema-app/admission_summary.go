@@ -23,6 +23,7 @@ type admissionCounter interface {
 
 type accrualCounter interface {
 	AccrualFailures() int64
+	StartsUnrecorded() int64
 }
 
 // admissionSummary logs what changed since its last line.
@@ -32,13 +33,14 @@ type admissionSummary struct {
 
 	last         appdir.AdmissionCounts
 	lastAccruals int64
+	lastStarts   int64
 }
 
 func (s *admissionSummary) log(log *slog.Logger) {
 	now := s.gateway.AdmissionCounts()
-	var accruals int64
+	var accruals, starts int64
 	if s.accruals != nil {
-		accruals = s.accruals.AccrualFailures()
+		accruals, starts = s.accruals.AccrualFailures(), s.accruals.StartsUnrecorded()
 	}
 	admitted := now.Admitted - s.last.Admitted
 	capacity := now.CapacityRefused - s.last.CapacityRefused
@@ -55,8 +57,9 @@ func (s *admissionSummary) log(log *slog.Logger) {
 		"breaker_opened", now.BreakerOpened-s.last.BreakerOpened,
 		"failover_retries", now.FailoverRetries-s.last.FailoverRetries,
 		"accrual_failures", accruals-s.lastAccruals,
+		"billing_start_unrecorded", starts-s.lastStarts,
 		"interval_seconds", int(admissionSummaryInterval/time.Second))
-	s.last, s.lastAccruals = now, accruals
+	s.last, s.lastAccruals, s.lastStarts = now, accruals, starts
 }
 
 // runAdmissionSummary logs a summary every interval until ctx ends.

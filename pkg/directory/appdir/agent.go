@@ -89,6 +89,11 @@ type AgentConfig struct {
 	Directory   AgentDirectory
 	ID, Address string
 	TTL, Tick   time.Duration
+	// OutageGrace keeps the worker's replicas serving while renewal cannot reach the directory
+	// (a database failover), up to this long past the last renewal; a fenced renewal still
+	// stops them at once. Zero keeps the old rule (the lease alone). The directory sweeps with
+	// the same grace (SEMA_GATEWAY_DB_OUTAGE_GRACE).
+	OutageGrace time.Duration
 	Slots       []Slot
 	// Serving, when set, is the worker ingress's local serving set (ADR-117); the agent keeps
 	// it in step with its own transitions and reconciles.
@@ -170,7 +175,7 @@ func RunAgent(ctx context.Context, cfg AgentConfig) error {
 	run := &agentRun{cfg: cfg, member: member, retirement: retirement, startup: startup, slots: make([]agentSlot, len(cfg.Slots))}
 	inner, fence := context.WithCancelCause(ctx)
 	defer fence(nil)
-	go keepLease(inner, cfg.Directory, member, fence, cfg.Logger, cfg.Metrics)
+	go keepLease(inner, cfg.Directory, member, cfg.OutageGrace, fence, cfg.Logger, cfg.Metrics)
 	// Output shipping has its own loop: a slow or stuck log read never delays starts,
 	// recycles or retirements (OPS-03, ADR-067).
 	var shipping sync.WaitGroup
@@ -225,7 +230,7 @@ func (a *agentRun) shipLoop(ctx context.Context, every time.Duration) {
 // keepLease renews every TTL/3. Transient failures are retried until the lease deadline; past
 // it, or on ErrFenced, the member fences itself, because the directory may already have ended
 // everything it owned.
-func keepLease(ctx context.Context, store AgentDirectory, m Member, fence context.CancelCauseFunc, log *slog.Logger, metrics *AgentMetrics) {
+func keepLease(ctx context.Context, store AgentDirectory, m Member, grace time.Duration, fence context.CancelCauseFunc, log *slog.Logger, metrics *AgentMetrics) {
 	ticker := time.NewTicker(m.TTL / 3)
 	defer ticker.Stop()
 	lastOK := time.Now()
@@ -238,18 +243,18 @@ func keepLease(ctx context.Context, store AgentDirectory, m Member, fence contex
 		call, cancel := context.WithTimeout(ctx, m.TTL/3)
 		err := store.Renew(call, m)
 		cancel()
-		switch {
-		case err == nil:
+		if err == nil {
 			lastOK = time.Now()
-		case errors.Is(err, ErrFenced) || time.Since(lastOK) >= m.TTL:
+			continue
+		}
+		if lost, _ := renewalVerdict(err, time.Since(lastOK), m.TTL, grace); lost {
 			log.Error("lease lost; self-fencing", "member", m.ID, "epoch", m.Epoch, "error", err)
 			metrics.leaseLost()
 			fence(ErrFenced)
 			return
-		default:
-			metrics.renewFailed()
-			log.Warn("lease renewal failed; retrying within lease", "member", m.ID, "error", err)
 		}
+		metrics.renewFailed()
+		log.Warn("lease renewal failed; replicas keep serving within the outage grace", "member", m.ID, "error", err)
 	}
 }
 

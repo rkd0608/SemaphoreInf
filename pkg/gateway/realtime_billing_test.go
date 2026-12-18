@@ -138,3 +138,14 @@ func TestRealtimeUnreachableAppAnswersInOpenAIShape(t *testing.T) {
 		t.Fatalf("%d %s retry %q", status, code, resp.Header.Get("Retry-After"))
 	}
 }
+
+// A session whose billing start never lands is counted when it ends (it goes uncharged:
+// the accepted gap), so the admission summary can report it.
+func TestRealtimeUnrecordedStartIsCounted(t *testing.T) {
+	f := newRTFixture(t, func(c *RealtimeConfig) { c.AccrualInterval = time.Hour })
+	f.billing.FailStarts = 1 << 20
+	c := f.mustDial(t, "?model=qwen/qwen3-omni", keyHeader(rtKey))
+	readFrame(t, c)
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	rtWaitFor(t, func() bool { return f.realtime.StartsUnrecorded() == 1 })
+}

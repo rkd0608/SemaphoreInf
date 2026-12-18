@@ -112,7 +112,7 @@ WHERE replica_id=$1 RETURNING generation`, id, endpoint, ingress.identity).Scan(
 		t.Helper()
 		g, err := NewGateway(ctx, GatewayConfig{
 			Store: s, ID: id, TTL: time.Minute, Tick: 50 * time.Millisecond,
-			QueueTimeout: 100 * time.Millisecond, SessionGrants: true, Relays: TURNRelays{Control: control}, Ingress: client,
+			QueueTimeout: 100 * time.Millisecond, SessionGrants: true, Relays: TURNRelays{Relays: []RelayControl{control}}, Ingress: client,
 		})
 		if err != nil {
 			t.Fatal(err)

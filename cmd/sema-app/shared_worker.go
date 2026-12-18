@@ -542,7 +542,11 @@ func (r *sharedAllocationRuntime) Run(ctx context.Context, d appapi.HostDelegati
 	if len(a.Devices) == 0 {
 		slotGPUType = ""
 	}
-	cfg := appdir.AgentConfig{Directory: directory, ID: a.Allocation, Address: d.Plan.PrivateHost, TTL: r.ttl, Serving: serving, Slots: []appdir.Slot{{GPUType: slotGPUType, GPUCount: spec.GPU.Count, SpecSHA256: d.Plan.SpecSHA256}}, SlotPort: func(int) int { return a.Port }, Pull: agentPull(nil, nil, agent.PullWithAuth), LoadRuntimeSecrets: directory.RuntimeSecrets,
+	outageGrace, err := appdir.MemberOutageGraceFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	cfg := appdir.AgentConfig{Directory: directory, ID: a.Allocation, Address: d.Plan.PrivateHost, TTL: r.ttl, OutageGrace: outageGrace, Serving: serving, Slots: []appdir.Slot{{GPUType: slotGPUType, GPUCount: spec.GPU.Count, SpecSHA256: d.Plan.SpecSHA256}}, SlotPort: func(int) int { return a.Port }, Pull: agentPull(nil, nil, agent.PullWithAuth), LoadRuntimeSecrets: directory.RuntimeSecrets,
 		NewReplica: func(context.Context, int, appspec.Spec) (appcontrol.ManagedReplica, error) {
 			return nil, errors.New("shared host allocation requires an exact image revision")
 		},

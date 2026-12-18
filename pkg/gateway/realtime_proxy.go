@@ -93,6 +93,9 @@ type RealtimeConfig struct {
 
 	// accrualFailures counts failed accruals since the process started (admission summary).
 	accrualFailures *atomic.Int64
+	// startsUnrecorded counts sessions that ended with their billing start unrecorded (they
+	// go uncharged).
+	startsUnrecorded *atomic.Int64
 }
 
 // RealtimeProxy serves /v1/realtime (WebSocket) and /v1/realtime/calls (WebRTC SDP) as a
@@ -137,7 +140,7 @@ func NewRealtimeProxy(cfg RealtimeConfig) (*RealtimeProxy, error) {
 	if cfg.StrictAccrualTolerance < 0 || cfg.PaidAccrualFailureCap < 0 || cfg.PaidAccrualFailureWindow < 0 {
 		return nil, errors.New("realtime proxy: accrual failure policy must not be negative")
 	}
-	cfg.accrualFailures = new(atomic.Int64)
+	cfg.accrualFailures, cfg.startsUnrecorded = new(atomic.Int64), new(atomic.Int64)
 	for _, n := range []struct {
 		value *int
 		def   int
@@ -242,6 +245,9 @@ func (rp *RealtimeProxy) writeError(w http.ResponseWriter, err error) {
 
 // AccrualFailures is how many realtime accruals failed since the process started.
 func (rp *RealtimeProxy) AccrualFailures() int64 { return rp.cfg.accrualFailures.Load() }
+
+// StartsUnrecorded is how many sessions ended with their billing start unrecorded.
+func (rp *RealtimeProxy) StartsUnrecorded() int64 { return rp.cfg.startsUnrecorded.Load() }
 
 // realtimeAdmissionError maps an app admission refusal to ADR-151's codes. Owner-side held
 // caps (app_org_session_limits) are the payer's concurrency limit only when the payer is the

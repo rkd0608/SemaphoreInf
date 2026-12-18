@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/semaphoreinf/platform/pkg/metrics"
+	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/turnrelay"
 )
 
@@ -119,10 +120,20 @@ func runTurnRelay(args []string) (result error) {
 	return serveHTTP(ctx, cmd.control, handler, "turn relay control ready")
 }
 
-// gatewayRelays connects a durable gateway to the relay control API when configured.
-func gatewayRelays(controlURL string, getenv func(string) string) (*turnrelay.Client, error) {
-	if controlURL == "" {
+// gatewayRelays connects a durable gateway to the relay control APIs when configured:
+// --turn-control-url may list several relays, comma-separated (one per zone), sharing
+// SEMA_TURN_CONTROL_TOKEN. Each session is assigned on every relay.
+func gatewayRelays(controlURLs string, getenv func(string) string) ([]appdir.RelayControl, error) {
+	if controlURLs == "" {
 		return nil, nil
 	}
-	return turnrelay.NewClient(controlURL, getenv("SEMA_TURN_CONTROL_TOKEN"))
+	var relays []appdir.RelayControl
+	for _, raw := range strings.Split(controlURLs, ",") {
+		client, err := turnrelay.NewClient(strings.TrimSpace(raw), getenv("SEMA_TURN_CONTROL_TOKEN"))
+		if err != nil {
+			return nil, err
+		}
+		relays = append(relays, client)
+	}
+	return relays, nil
 }

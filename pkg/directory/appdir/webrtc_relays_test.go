@@ -45,7 +45,7 @@ func realRelay(t *testing.T) (*turnrelay.Relay, WebRTCRelays) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return relay, TURNRelays{Control: client}
+	return relay, TURNRelays{Relays: []RelayControl{client}}
 }
 
 func (f *webrtcFixture) relayState(t *testing.T, ctx context.Context, session string) (assigned, revoked bool) {

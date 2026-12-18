@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,9 +28,19 @@ type WebRTCRelays interface {
 	LastActivity(ctx context.Context, sessionID string) (time.Time, error)
 }
 
-// TURNRelays is WebRTCRelays backed by the platform relay's control API.
+// RelayControl is one relay's control API (turnrelay.Client).
+type RelayControl interface {
+	Assign(context.Context, turnrelay.AssignRequest) (turnrelay.AssignResponse, error)
+	Revoke(context.Context, string) error
+	Stats(context.Context, string) (turnrelay.Stats, error)
+}
+
+// TURNRelays is WebRTCRelays backed by the platform relays' control APIs. With more than one
+// relay (one per zone, hardening 2026-12-17) every session is assigned on each and the client
+// gets every relay's ICE servers, so it can fall back to another zone; a session needs only
+// one relay to answer.
 type TURNRelays struct {
-	Control *turnrelay.Client
+	Relays []RelayControl
 }
 
 func (t TURNRelays) SetUp(ctx context.Context, lease appcontrol.Lease, expires time.Time) (appcontrol.ICEConfiguration, error) {
@@ -37,23 +48,66 @@ func (t TURNRelays) SetUp(ctx context.Context, lease appcontrol.Lease, expires t
 	if err != nil {
 		return appcontrol.ICEConfiguration{}, fmt.Errorf("replica has no IP ICE address: %q", lease.ICEAddress)
 	}
-	a, err := t.Control.Assign(ctx, turnrelay.AssignRequest{Session: relayID(lease), Peer: peer.String(), Expires: expires})
-	if err != nil {
-		return appcontrol.ICEConfiguration{}, err
+	if len(t.Relays) == 0 {
+		return appcontrol.ICEConfiguration{}, errors.New("no TURN relay configured")
 	}
-	return a.ICE, nil
+	req := turnrelay.AssignRequest{Session: relayID(lease), Peer: peer.String(), Expires: expires}
+	results := make([]turnrelay.AssignResponse, len(t.Relays))
+	errs := make([]error, len(t.Relays))
+	var wg sync.WaitGroup
+	for i, relay := range t.Relays {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i], errs[i] = relay.Assign(ctx, req)
+		}()
+	}
+	wg.Wait()
+	var out appcontrol.ICEConfiguration
+	for i, relay := range t.Relays {
+		if errs[i] != nil {
+			// It may have half-made the assignment: close it; it expires by itself anyway.
+			_ = relay.Revoke(context.WithoutCancel(ctx), req.Session)
+			continue
+		}
+		out.ICEServers = append(out.ICEServers, results[i].ICE.ICEServers...)
+		if out.ICETransportPolicy == "" {
+			out.ICETransportPolicy = results[i].ICE.ICETransportPolicy
+		}
+	}
+	if len(out.ICEServers) == 0 {
+		return appcontrol.ICEConfiguration{}, errors.Join(errs...)
+	}
+	return out, nil
 }
 
+// Revoke returns nil only when every relay confirmed closure.
 func (t TURNRelays) Revoke(ctx context.Context, sessionID string) error {
-	return t.Control.Revoke(ctx, sessionID)
+	var errs []error
+	for _, relay := range t.Relays {
+		errs = append(errs, relay.Revoke(ctx, sessionID))
+	}
+	return errors.Join(errs...)
 }
 
+// LastActivity is the latest media any relay saw for the session.
 func (t TURNRelays) LastActivity(ctx context.Context, sessionID string) (time.Time, error) {
-	stats, err := t.Control.Stats(ctx, sessionID)
-	if errors.Is(err, turnrelay.ErrUnknownSession) {
-		return time.Time{}, nil
+	var latest time.Time
+	var errs []error
+	for _, relay := range t.Relays {
+		stats, err := relay.Stats(ctx, sessionID)
+		switch {
+		case errors.Is(err, turnrelay.ErrUnknownSession):
+		case err != nil:
+			errs = append(errs, err)
+		case stats.LastPeerActivity.After(latest):
+			latest = stats.LastPeerActivity
+		}
 	}
-	return stats.LastPeerActivity, err
+	if latest.IsZero() {
+		return time.Time{}, errors.Join(errs...)
+	}
+	return latest, nil
 }
 
 // relayExpiry is when a session's relay closes by itself: the latest moment the session can

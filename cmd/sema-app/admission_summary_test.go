@@ -12,10 +12,12 @@ import (
 type fakeAdmissionCounts struct {
 	counts   appdir.AdmissionCounts
 	accruals int64
+	starts   int64
 }
 
 func (f *fakeAdmissionCounts) AdmissionCounts() appdir.AdmissionCounts { return f.counts }
 func (f *fakeAdmissionCounts) AccrualFailures() int64                  { return f.accruals }
+func (f *fakeAdmissionCounts) StartsUnrecorded() int64                 { return f.starts }
 
 // The summary logs per-interval deltas and the capacity refusal ratio in percent; the field
 // names are the CloudWatch metric filters' interface.
@@ -26,7 +28,7 @@ func TestAdmissionSummaryLogsDeltasAndRefusalRatio(t *testing.T) {
 	s := admissionSummary{gateway: src, accruals: src}
 	s.log(log) // first pass sets the baseline
 	src.counts = appdir.AdmissionCounts{Admitted: 13, CapacityRefused: 3 + 2, OtherRefused: 1, BreakerOpened: 1, FailoverRetries: 4}
-	src.accruals = 7
+	src.accruals, src.starts = 7, 2
 	buf.Reset()
 	s.log(log)
 	var line map[string]any
@@ -36,6 +38,7 @@ func TestAdmissionSummaryLogsDeltasAndRefusalRatio(t *testing.T) {
 	want := map[string]float64{
 		"admitted": 3, "capacity_refused": 3, "other_refused": 1, "breaker_opened": 1,
 		"failover_retries": 4, "accrual_failures": 7, "capacity_refusal_pct": 50,
+		"billing_start_unrecorded": 2,
 	}
 	if line["msg"] != admissionSummaryMessage {
 		t.Fatalf("msg %v", line["msg"])
