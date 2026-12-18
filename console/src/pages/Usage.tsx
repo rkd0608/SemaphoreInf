@@ -5,6 +5,7 @@ import { client } from "../api/runtime";
 import { usageReportPath } from "../api/usage";
 import { Icon } from "../components/Icon";
 import { useOrg } from "../components/Shell";
+import { Pager, usePaged } from "../components/pager";
 import { useToast } from "../components/toast";
 import { Badge, Card, Empty, LoadError, PageHead, Segmented, SkeletonRows } from "../components/ui";
 import { byApp, byRevision, EndReasons, Ranked, revisionLabel, UsageKpis, UsageTrend } from "../components/usage-panels";
@@ -13,13 +14,10 @@ import { formatMinutes, formatUtc, shortId, titleCase } from "../lib/format";
 import { HOUR, hourOf, RANGE_PRESETS, usageWindow, type RangePreset } from "../lib/time";
 import { useNow } from "../lib/useNow";
 
-const PAGE = 50;
-
 export function Usage() {
   const { org } = useOrg();
   const [range, setRange] = useState<RangePreset>("7d");
   const [app, setApp] = useState("");
-  const [shown, setShown] = useState(PAGE);
   const [exporting, setExporting] = useState(false);
   const toast = useToast();
   const hour = hourOf(useNow());
@@ -29,6 +27,7 @@ export function Usage() {
   const usage = useUsage(org.id, query);
   const costs = useCosts(org.id, range, app || undefined);
   const newest = useMemo(() => [...(usage.data?.sessions ?? [])].reverse(), [usage.data]);
+  const paged = usePaged(newest, `${app}|${range}`);
 
   const download = async () => {
     setExporting(true);
@@ -53,7 +52,7 @@ export function Usage() {
         sub="Settled sessions by the UTC time they ended. The totals here are the same numbers as the CSV export."
         actions={
           <>
-            <select className="select" aria-label="App" value={app} onChange={(e) => { setApp(e.target.value); setShown(PAGE); }}>
+            <select className="select" aria-label="App" value={app} onChange={(e) => setApp(e.target.value)}>
               <option value="">All apps</option>
               {(apps.data ?? []).map((a) => (
                 <option key={a.app} value={a.app}>
@@ -61,7 +60,7 @@ export function Usage() {
                 </option>
               ))}
             </select>
-            <Segmented label="Time range" value={range} options={RANGE_PRESETS} onChange={(r) => { setRange(r); setShown(PAGE); }} />
+            <Segmented label="Time range" value={range} options={RANGE_PRESETS} onChange={setRange} />
             <button className="btn" type="button" onClick={() => void download()} disabled={exporting || usage.isPending}>
               <Icon name="download" />
               {exporting ? "Preparing…" : "Export CSV"}
@@ -119,7 +118,7 @@ export function Usage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {newest.slice(0, shown).map((s) => (
+                      {paged.rows.map((s) => (
                         <tr key={s.session_id}>
                           <td className="mono" title={s.session_id}>
                             {shortId(s.session_id)}
@@ -137,13 +136,7 @@ export function Usage() {
                     </tbody>
                   </table>
                 </div>
-                {newest.length > shown && (
-                  <div style={{ padding: 14, textAlign: "center", borderTop: "1px solid var(--border)" }}>
-                    <button className="btn btn-sm" type="button" onClick={() => setShown((n) => n + PAGE)}>
-                      Show {Math.min(PAGE, newest.length - shown)} more of {(newest.length - shown).toLocaleString("en-US")}
-                    </button>
-                  </div>
-                )}
+                <Pager paged={paged} noun="sessions" />
               </>
             )}
           </Card>

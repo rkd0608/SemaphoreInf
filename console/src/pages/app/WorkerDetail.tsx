@@ -215,7 +215,7 @@ export function WorkerDetail() {
           {sessions.length === 0 ? (
             <Empty title="No live sessions">{w.phase === "ready" || w.phase === "idle" ? "It is ready for the next one." : undefined}</Empty>
           ) : (
-            <div className="table-wrap">
+            <div className="table-wrap scroll-region">
               <table className="data">
                 <thead>
                   <tr>

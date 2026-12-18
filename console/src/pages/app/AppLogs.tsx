@@ -107,12 +107,12 @@ export function AppLogs() {
               {rows.length === 0 ? "Worker activity and application output appear here as they arrive." : undefined}
             </Empty>
           ) : (
-            <div className="log" ref={box} onScroll={(e) => {
+            <div className="log live-log" ref={box} onScroll={(e) => {
               const el = e.currentTarget;
               atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-            }} tabIndex={0} aria-label={`Logs for ${app.app}`} style={{ marginTop: 12, maxHeight: 560 }}>
+            }} tabIndex={0} aria-label={`Logs for ${app.app}`} style={{ marginTop: 12 }}>
               {shown.map((r) => (
-                <div key={r.key} style={{ display: "grid", gridTemplateColumns: "96px 92px minmax(0, 1fr)", gap: 12, color: r.dropped ? "var(--warn)" : r.stream === "stderr" ? "var(--bad)" : undefined }}>
+                <div key={r.key} className="log-row" style={{ color: r.dropped ? "var(--warn)" : r.stream === "stderr" ? "var(--bad)" : undefined }}>
                   <span className="faint">{time(r.at)}</span>
                   <span className="faint" title={r.replica}>
                     {shortId(r.replica)}

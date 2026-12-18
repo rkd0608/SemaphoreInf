@@ -3,6 +3,7 @@ import { useApps, useIssueKey, useKeys, useRevokeKey, useRotateKey } from "../ap
 import type { ServiceKey } from "../api/schemas";
 import { Icon } from "../components/Icon";
 import { OneTimeSecret } from "../components/OneTimeSecret";
+import { Pager, usePaged } from "../components/pager";
 import { useOrg } from "../components/Shell";
 import { useToast } from "../components/toast";
 import { AdminsOnly, Badge, Card, Confirm, Empty, errorText, LoadError, Modal, PageHead, SkeletonRows } from "../components/ui";
@@ -40,6 +41,7 @@ export function Keys() {
   const { org } = useOrg();
   const manage = can(org.role, "manage_keys");
   const keys = useKeys(org.id, manage);
+  const paged = usePaged(keys.data ?? []);
   const apps = useApps(org.id);
   const issue = useIssueKey(org.id);
   const rotate = useRotateKey(org.id);
@@ -118,7 +120,7 @@ export function Keys() {
                 </tr>
               </thead>
               <tbody>
-                {keys.data.map((key) => {
+                {paged.rows.map((key) => {
                   const status = keyState(key, now);
                   const usable = status.state !== "revoked" && status.state !== "expired";
                   return (
@@ -169,6 +171,7 @@ export function Keys() {
             </table>
           </div>
         )}
+        {keys.data && keys.data.length > 0 && <Pager paged={paged} noun="keys" />}
       </Card>
       )}
 
