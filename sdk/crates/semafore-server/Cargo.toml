@@ -41,5 +41,9 @@ tokio = { workspace = true, features = ["test-util"] }
 # The WebRTC tests drive a real client peer.
 str0m.workspace = true
 
+[[example]]
+name = "glass_world"
+required-features = ["webrtc", "video"]
+
 [lints]
 workspace = true

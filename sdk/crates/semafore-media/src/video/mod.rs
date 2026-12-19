@@ -8,6 +8,7 @@
 //! - [`VideoEncoder`]: the backend trait. [`vp8`] (feature `vp8`) is the libvpx VP8 realtime
 //!   encoder used on hosts without a hardware encoder (H100 has no NVENC); `nvenc` (feature
 //!   `nvenc`) is a compile-gated placeholder for GPUs that have one.
+//! - [`stamp`]: a burned-in clock band for glass-to-glass probes.
 //! - [`pipeline`]: drop-not-queue hand-off. At most one frame waits for the encoder; a newer
 //!   frame replaces it. Keyframe requests (PLI/FIR, resets, a dropped encoded frame) and
 //!   bandwidth estimates reach the encoder through [`VideoFeedback`].
@@ -16,6 +17,7 @@ pub mod frame;
 #[cfg(feature = "nvenc")]
 pub mod nvenc;
 pub mod pipeline;
+pub mod stamp;
 #[cfg(feature = "vp8")]
 pub mod vp8;
 

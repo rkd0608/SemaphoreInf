@@ -56,6 +56,12 @@ type Probe struct {
 	// StreamTiming records an http_stream session's time to first matched chunk from request
 	// send, and its server-sent data events per second.
 	StreamTiming bool `json:"stream_timing,omitempty"`
+	// GlassToGlass makes a WebRTC probe read the burned-in wall-clock stamp
+	// (semafore_media::video::stamp) from every decoded frame and report generation-to-display
+	// latency on the browser's clock, with counter gaps as lost frames (Plan 40 A2). The app is
+	// a Semafore runtime: Setup texts (runtime.hello first) open the control channel, and Media
+	// may be empty. Exact only where the browser and the app share a clock.
+	GlassToGlass bool `json:"glass_to_glass,omitempty"`
 }
 
 // Prices are declared estimate inputs, never billing.
@@ -117,7 +123,7 @@ func (w Workload) Validate() error {
 		w.SessionSeconds > 24*3600 || math.IsNaN(w.SessionSeconds) || w.DialTimeoutS < 1 || w.DialTimeoutS > 3600 ||
 		w.ArrivalIntervalMS < 0 || w.ArrivalIntervalMS > 24*3600*1000:
 		return errors.New("workload: positive bounded session_seconds and dial_timeout_s required")
-	case w.Transport != "http_stream" && (len(w.Probe.Media) == 0 || w.Probe.CadenceMS < 1 || w.Probe.CadenceMS > 24*3600*1000 ||
+	case w.Transport != "http_stream" && ((len(w.Probe.Media) == 0 && !w.Probe.GlassToGlass) || w.Probe.CadenceMS < 1 || w.Probe.CadenceMS > 24*3600*1000 ||
 		w.Probe.MaxGapMS < 0 || w.Probe.MaxGapMS > 24*3600*1000):
 		return errors.New("workload: probe media and a positive cadence_ms required")
 	case w.Prices.GPUHourUSD < 0 || w.Prices.ControlPlaneHourUSD < 0 || w.MinWarm < 0:
@@ -145,6 +151,20 @@ func (w Workload) Validate() error {
 	}
 	if w.Probe.StreamTiming && w.Transport != "http_stream" {
 		return errors.New("workload: stream_timing is for http_stream probes")
+	}
+	if w.Probe.GlassToGlass && w.Transport != "webrtc" {
+		return errors.New("workload: glass_to_glass is for WebRTC probes")
+	}
+	if w.Transport == "webrtc" && w.Probe.GlassToGlass {
+		if w.Probe.FirstMedia != (FirstMedia{}) || w.Probe.EchoTiming {
+			return errors.New("workload: a glass_to_glass probe takes no first_media or echo_timing")
+		}
+		for _, m := range append(append([]Message{}, w.Probe.Setup...), w.Probe.Media...) {
+			if m.Base64 != "" || m.Text == "" {
+				return errors.New("workload: glass_to_glass setup and media are text control frames")
+			}
+		}
+		return nil
 	}
 	if w.Transport == "webrtc" {
 		if len(w.Probe.Setup) != 0 || w.Probe.FirstMedia != (FirstMedia{}) || w.Probe.EchoTiming {
