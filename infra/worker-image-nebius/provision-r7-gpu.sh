@@ -25,8 +25,11 @@ for artifact in json.load(open('manifest.json')).values():
         raise SystemExit('frozen runtime artifact mismatch')
 PY
 apt-get update
+# pigz: dockerd decompresses layers with `unpigz` whenever it is on its PATH (ADR-150 item 3),
+# several times faster than Go's single-threaded gzip on a many-core GPU host.
 apt-get install -y --no-install-recommends ca-certificates build-essential dkms \
-  "linux-headers-$(uname -r)" uidmap iptables kmod
+  "linux-headers-$(uname -r)" uidmap iptables kmod pigz
+command -v unpigz >/dev/null || { echo 'pigz did not provide unpigz' >&2; exit 1; }
 # The driverless base avoids replacing an in-use driver with a different version.
 if command -v nvidia-smi >/dev/null; then
   echo 'R7 clean builder unexpectedly contains an NVIDIA driver' >&2
@@ -94,8 +97,10 @@ done < <(find "$work/toolkit-deb" -name '*.deb' -type f | sort)
 [ "${#packages[@]}" -eq 4 ] || { echo 'expected four frozen NVIDIA packages' >&2; exit 1; }
 apt-get install -y --no-install-recommends "${packages[@]}"
 install -d -m 0755 /etc/docker /etc/cdi /opt/semaphore
+# Hardening (ADR-069) plus six parallel layer downloads (Docker's default is three). The
+# toolkit merges its nvidia runtime into this file below, keeping every key.
 cat > /etc/docker/daemon.json <<'JSON'
-{"userns-remap":"default","no-new-privileges":true,"features":{"cdi":true}}
+{"userns-remap":"default","no-new-privileges":true,"features":{"cdi":true},"max-concurrent-downloads":6}
 JSON
 nvidia-ctk runtime configure --runtime=docker
 cat > /etc/systemd/system/docker.service <<'UNIT'
@@ -133,9 +138,11 @@ install -m 0644 gpu-profile.json /opt/semaphore/gpu-profile.json
 systemctl daemon-reload
 systemctl enable --now semaphore-cdi.service docker.service
 docker pull --platform linux/amd64 python@sha256:b95327ce1439e687237841b0210677aeadd62d55a060a5f6bcb9c15bf6251dd3
-# Plan-23 Phase 2: optionally pre-pull digest-pinned app runtimes. Docker keeps layers by
-# content digest, so a worker's later pull of the same manifest from the placement mirror
-# reuses them and fetches only the manifest and config.
+# Pre-pull digest-pinned runtimes: by default the catalog engine images for this GPU type and
+# driver (nebius_gpu_bake.py, engine_prepull.py; ADR-150 item 3), optionally fixture runtimes
+# (Plan-23 Phase 2). Docker keeps layers by content digest, so a worker's later pull of an app
+# built on the same engine, or of the same manifest from the placement mirror, reuses them and
+# fetches only the app's own layers, the manifest and the config. Tags are refused.
 for ref in ${R7_PREPULL_IMAGES:-}; do
   if [[ ! "$ref" =~ ^[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$ ]]; then
     echo 'R7 prepull image is not digest-pinned' >&2
@@ -144,6 +151,9 @@ for ref in ${R7_PREPULL_IMAGES:-}; do
   timeout 1800 docker pull --platform linux/amd64 "$ref"
   docker image inspect "$ref" >/dev/null
 done
+grep -q '"max-concurrent-downloads": *6' /etc/docker/daemon.json &&
+  grep -q '"userns-remap": *"default"' /etc/docker/daemon.json ||
+  { echo 'docker daemon.json lost its download or hardening settings' >&2; exit 1; }
 df -h /
 /opt/semaphore/sema-app worker-preflight --gpu-profile /opt/semaphore/gpu-profile.json
 apt-get clean

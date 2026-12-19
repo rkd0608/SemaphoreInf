@@ -18,6 +18,7 @@ import (
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/provider/scratch"
 )
 
 const (
@@ -127,6 +128,11 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 	if err != nil {
 		return appdir.CreateResult{}, fmt.Errorf("%w: %w", appdir.ProviderInvalidProfile, err)
 	}
+	disk, err := l.profile.ScratchPlan(spec)
+	if err != nil {
+		return appdir.CreateResult{}, fmt.Errorf("%w: %w", appdir.ProviderInvalidProfile, err)
+	}
+	logScratchPlan(ctx, req.AllocationID, disk)
 	p, labels := l.profile, l.labels(req.Cluster, req.AllocationID)
 	op, err := l.instances.Create(ctx, &compute.CreateInstanceRequest{
 		Metadata: &common.ResourceMetadata{ParentId: p.Project, Name: req.AllocationID, Labels: labels},
@@ -137,7 +143,7 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 				AttachMode: compute.AttachedDiskSpec_READ_WRITE,
 				Type: &compute.AttachedDiskSpec_ManagedDisk{ManagedDisk: &compute.ManagedDisk{
 					Name: req.AllocationID + "-boot", Labels: labels,
-					Spec: p.bootDiskSpec(),
+					Spec: p.bootDiskSpec(disk.SizeGiB),
 				}},
 			},
 			NetworkInterfaces: []*compute.NetworkInterfaceSpec{{
@@ -161,6 +167,18 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 	}
 	slog.WarnContext(ctx, "nebius worker create failed", "allocation", req.AllocationID, "error", err)
 	return appdir.CreateResult{}, classifyCreate(err)
+}
+
+// logScratchPlan records the boot disk a start gets. A plan that does not fit is a warning,
+// not a refusal: its requirement includes estimated image and cache sizes.
+func logScratchPlan(ctx context.Context, allocation string, plan scratch.Plan) {
+	attrs := []any{"allocation", allocation, "kind", plan.Kind, "size_gib", plan.SizeGiB,
+		"required_gib", plan.RequiredGiB, "throughput_mibps", plan.ThroughputMiBps}
+	if !plan.Fits {
+		slog.WarnContext(ctx, "nebius boot disk is capped below the revision's estimated need", attrs...)
+		return
+	}
+	slog.InfoContext(ctx, "nebius scratch plan", attrs...)
 }
 
 func detailOf[T serviceerror.Detail](err error) bool {

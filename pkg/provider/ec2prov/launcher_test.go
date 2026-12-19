@@ -120,6 +120,13 @@ func TestLauncherRunsOnePinnedPrivateWorkerWithCredentialFreeUserData(t *testing
 	if form.Get("NetworkInterface.1.SecurityGroupId.2") != "" || form.Get("SecurityGroupId.1") != "" || form.Get("SubnetId") != "" {
 		t.Fatal("the request carried security groups or a subnet outside the single pinned interface")
 	}
+	// ADR-153's root-volume mapping is opt-in: a profile without root_volume or scratch keeps
+	// the AMI's own root volume, so live CPU workers launch exactly as before.
+	for key := range form {
+		if strings.HasPrefix(key, "BlockDeviceMapping.") {
+			t.Fatalf("a profile without root_volume or scratch sent %s = %q", key, form.Get(key))
+		}
+	}
 	auth := stub.headers[0].Get("Authorization")
 	if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential="+launcherKey+"/") || !strings.Contains(auth, "/us-east-1/ec2/aws4_request") {
 		t.Fatalf("request was not signed for EC2: %q", auth)

@@ -70,6 +70,9 @@ type ReplicaStart struct {
 	ReadySeconds      *float64 `json:"ready_seconds,omitempty"`
 	AdmittableSeconds *float64 `json:"admittable_seconds,omitempty"`
 	IdleSeconds       *float64 `json:"idle_seconds,omitempty"`
+	// StartupCache is the start's cache outcome (ADR-153): hit, miss or captured; empty for
+	// a revision without a startup cache.
+	StartupCache string `json:"startup_cache,omitempty"`
 }
 
 func secondsBetween(from, to time.Time) *float64 {
@@ -111,6 +114,9 @@ func (b *startBuilder) open(name string, at time.Time) {
 // apply folds one event into the start.
 func (b *startBuilder) apply(e ReplicaEvent) {
 	switch {
+	case e.Kind == timelineStartupCache:
+		// A capture lands after the start is admittable; it still belongs to this start.
+		b.start.StartupCache = e.Name
 	case e.Kind == "release" && !b.closed:
 		b.start.ReleaseEvidence = e.ReleaseEvidence
 	case e.Kind == timelineSession:

@@ -5,6 +5,9 @@ import (
 	"fmt"
 
 	compute "github.com/nebius/gosdk/proto/nebius/compute/v1"
+
+	"github.com/semaphoreinf/platform/pkg/appspec"
+	"github.com/semaphoreinf/platform/pkg/provider/scratch"
 )
 
 // Boot disk types a profile may name (ADR-150). A worker writes its weights and its image to
@@ -18,7 +21,10 @@ const (
 
 	// nvmeDiskUnitGiB is the allocation unit of the NVMe-backed types; their size must be a
 	// multiple of it.
-	nvmeDiskUnitGiB = 93
+	nvmeDiskUnitGiB = scratch.NebiusNVMeUnitGiB
+
+	minBootDiskGiB = 20
+	maxBootDiskGiB = 4096
 )
 
 var bootDiskTypes = map[string]compute.DiskSpec_DiskType{
@@ -29,7 +35,7 @@ var bootDiskTypes = map[string]compute.DiskSpec_DiskType{
 }
 
 func (p Profile) validateBootDisk() error {
-	if p.DiskGiB < 20 || p.DiskGiB > 4096 {
+	if p.DiskGiB < minBootDiskGiB || p.DiskGiB > maxBootDiskGiB {
 		return errors.New("nebius profile: boot disk must be 20-4096 GiB")
 	}
 	if _, ok := bootDiskTypes[p.DiskType]; !ok {
@@ -38,17 +44,63 @@ func (p Profile) validateBootDisk() error {
 	if p.nvmeDisk() && p.DiskGiB%nvmeDiskUnitGiB != 0 {
 		return fmt.Errorf("nebius profile: a %s boot disk must be a multiple of %d GiB", p.DiskType, nvmeDiskUnitGiB)
 	}
+	return p.validateScratch()
+}
+
+// validateScratch checks the profile's scratch capability (ADR-153). Nebius GPU presets have no
+// local NVMe the launcher mounts, and disk_gib stays the floor, so only max_gib and
+// target_fill_seconds may be set, and only on an NVMe-backed disk whose throughput scales with
+// its size.
+func (p Profile) validateScratch() error {
+	c := p.Scratch
+	if c == (scratch.Config{}) {
+		return nil
+	}
+	if err := c.Validate(); err != nil {
+		return fmt.Errorf("nebius profile: %w", err)
+	}
+	if c.LocalNVMeGiB != 0 || c.MinGiB != 0 {
+		return errors.New("nebius profile: scratch takes max_gib and target_fill_seconds only; disk_gib is the floor")
+	}
+	if !p.nvmeDisk() {
+		return fmt.Errorf("nebius profile: scratch sizing needs a %s or %s boot disk", DiskNonReplicated, DiskIOM3)
+	}
+	if c.MaxGiB != 0 && (c.MaxGiB < p.DiskGiB || c.MaxGiB > maxBootDiskGiB || c.MaxGiB%nvmeDiskUnitGiB != 0) {
+		return fmt.Errorf("nebius profile: scratch max_gib must be a multiple of %d GiB between disk_gib and %d", nvmeDiskUnitGiB, maxBootDiskGiB)
+	}
 	return nil
+}
+
+// scratchTier is the profile's boot disk as a scratch tier. An NVMe-backed disk scales per
+// 93 GiB unit from disk_gib up to the scratch cap (default 2,325 GiB, about 2 GiB/s); any
+// other type stays exactly disk_gib, as before the scratch tier existed.
+func (p Profile) scratchTier() scratch.Tier {
+	if !p.nvmeDisk() {
+		return scratch.Tier{MinGiB: p.DiskGiB, MaxGiB: p.DiskGiB, UnitGiB: 1}
+	}
+	tier := scratch.NebiusNVMeTier(p.DiskGiB, p.Scratch.MaxGiB)
+	tier.TargetFillSeconds = p.Scratch.TargetFillSeconds
+	return tier
+}
+
+// ScratchPlan is the boot disk a revision gets: the profile's disk_gib unless the revision's
+// bytes (weights from its spec, image and startup cache estimated) or the fill-time target
+// need more, rounded to whole units and capped. The weights are known here because the spec
+// carries the artifact manifest; once the controller passes the image's compressed size and
+// the startup cache size on the create request, they replace the estimates (scratch.FromSpec).
+func (p Profile) ScratchPlan(spec appspec.Spec) (scratch.Plan, error) {
+	return scratch.ScratchPlan(p.scratchTier(), scratch.FromSpec(spec))
 }
 
 func (p Profile) nvmeDisk() bool { return p.DiskType == DiskNonReplicated || p.DiskType == DiskIOM3 }
 
-// bootDiskSpec is the managed boot disk a worker VM is created with. Network SSD disks are
-// always encrypted; the NVMe-backed types are encrypted only on request, so a profile that
-// names one asks for platform-managed encryption, keeping customer weights encrypted at rest.
-func (p Profile) bootDiskSpec() *compute.DiskSpec {
+// bootDiskSpec is the managed boot disk a worker VM is created with, sizeGiB large (the
+// scratch plan's size). Network SSD disks are always encrypted; the NVMe-backed types are
+// encrypted only on request, so a profile that names one asks for platform-managed encryption,
+// keeping customer weights encrypted at rest.
+func (p Profile) bootDiskSpec(sizeGiB int64) *compute.DiskSpec {
 	spec := &compute.DiskSpec{
-		Size:   &compute.DiskSpec_SizeGibibytes{SizeGibibytes: p.DiskGiB},
+		Size:   &compute.DiskSpec_SizeGibibytes{SizeGibibytes: sizeGiB},
 		Type:   bootDiskTypes[p.DiskType],
 		Source: &compute.DiskSpec_SourceImageId{SourceImageId: p.ImageID},
 	}

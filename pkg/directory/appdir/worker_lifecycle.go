@@ -18,10 +18,11 @@ const ownedPreparedStarting = `replica_id=$1 AND agent_id=$2 AND agent_epoch=$3 
 
 // validStartupReport accepts only the platform's phase and reason codes, never free text.
 func validStartupReport(phase appcontrol.StartupPhase, reason string) bool {
-	switch phase {
-	case "", appcontrol.StartupSpec, appcontrol.StartupPull, appcontrol.StartupConfigure,
-		appcontrol.StartupArtifacts, appcontrol.StartupSecrets, appcontrol.StartupCreate,
-		appcontrol.StartupImage, appcontrol.StartupMount, appcontrol.StartupApplication, appcontrol.StartupWarmup:
+	switch {
+	case phase == "", phase == appcontrol.StartupSpec, phase == appcontrol.StartupPull, phase == appcontrol.StartupConfigure,
+		phase == appcontrol.StartupArtifacts, phase == appcontrol.StartupSecrets, phase == appcontrol.StartupCreate,
+		phase == appcontrol.StartupImage, phase == appcontrol.StartupMount, phase == appcontrol.StartupApplication,
+		phase == appcontrol.StartupWarmup, phase == appcontrol.StartupCache, appcontrol.ValidEnginePhase(phase):
 	default:
 		return false
 	}

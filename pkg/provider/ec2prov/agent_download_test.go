@@ -30,8 +30,8 @@ func TestStockImageWorkerPreparesDockerAndDownloadsThePinnedAgent(t *testing.T) 
 	}
 	order := []string{
 		"'https://get.example.test/agent/sema-app'",
-		"dnf -y -q --setopt=tsflags=nodocs --disableplugin=generate_completion_cache install docker",
-		`{"userns-remap":"default","no-new-privileges":true}`,
+		"dnf -y -q --setopt=tsflags=nodocs --disableplugin=generate_completion_cache install docker pigz",
+		`{"userns-remap":"default","no-new-privileges":true,"max-concurrent-downloads":6}`,
 		"systemctl enable --now docker",
 		"docker pull --platform linux/amd64 '" + agent.WorkerHelperImage + "'",
 		`wait "$download"`,

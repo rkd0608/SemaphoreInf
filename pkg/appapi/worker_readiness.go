@@ -138,6 +138,12 @@ func (s *Server) preparedAgentCall(w http.ResponseWriter, r *http.Request, store
 		err = d.ConfirmStopped(ctx, m, req.IDs)
 	case "reaped":
 		err = d.ConfirmReaped(ctx, m)
+	case startupCacheOpLookup, startupCacheOpUpload, startupCacheOpRegister, startupCacheOpOutcome:
+		data, err = serveStartupCache(ctx, s.startupCacheObjects(), d, m, path, req)
+		if errors.Is(err, errStartupCacheUnavailable) {
+			reply(w, http.StatusServiceUnavailable, nil, startupCacheUnconfigured)
+			return
+		}
 	case "secrets":
 		// Opened with the organization secret sealer: KMS when configured (CORE-02e).
 		if s.orgSealer == nil {

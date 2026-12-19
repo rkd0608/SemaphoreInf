@@ -110,6 +110,13 @@ type EngineSupervisor struct {
 	AfterStop   func(context.Context) error
 	Output      io.Writer
 	Environment func() []string
+	// Progress, when set with ProgressSilence, keeps a start alive while the app reports
+	// progress, up to ProgressLimit, and fails it after ProgressSilence without any (ADR-153).
+	Progress        *StartupProgress
+	ProgressSilence time.Duration
+	ProgressLimit   time.Duration
+	// OnPhase receives each reported phase on the starting goroutine.
+	OnPhase func(PhaseEvent)
 
 	mu          sync.Mutex
 	cmd         *exec.Cmd
@@ -288,10 +295,15 @@ func (s *EngineSupervisor) launch(ctx context.Context) error {
 	if healthy == nil {
 		healthy = httpHealthy
 	}
-	deadline := time.Now().Add(time.Duration(s.Launch.StartupTimeoutS) * time.Second)
+	started := time.Now()
+	budget := time.Duration(s.Launch.StartupTimeoutS) * time.Second
+	if s.Progress != nil {
+		s.Progress.Reset()
+	}
 	for {
 		select {
 		case <-done:
+			s.drainPhases()
 			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			err := s.stop(cleanup)
 			cancel()
@@ -299,9 +311,11 @@ func (s *EngineSupervisor) launch(ctx context.Context) error {
 		default:
 		}
 		if healthy(ctx, s.Launch.HealthURL) == nil {
+			s.drainPhases()
 			return nil
 		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
+		s.drainPhases()
+		if s.Progress.Expired(time.Now(), started, budget, s.ProgressLimit, s.ProgressSilence) || ctx.Err() != nil {
 			_ = s.stop(context.Background())
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return ctx.Err()
@@ -309,6 +323,19 @@ func (s *EngineSupervisor) launch(ctx context.Context) error {
 			return appcontrol.ErrStartupHealthTimeout
 		}
 		time.Sleep(s.poll())
+	}
+}
+
+// drainPhases hands reported phases to OnPhase on the starting goroutine, so a checkpoint
+// never runs concurrently with the start that owns it.
+func (s *EngineSupervisor) drainPhases() {
+	if s.Progress == nil {
+		return
+	}
+	for _, e := range s.Progress.Drain() {
+		if s.OnPhase != nil {
+			s.OnPhase(e)
+		}
 	}
 }
 

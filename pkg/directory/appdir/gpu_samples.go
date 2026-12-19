@@ -36,6 +36,10 @@ type GPUReading struct {
 	// supports (optional for older agents).
 	DriverVersion string `json:"driver_version,omitempty"`
 	CUDAVersion   string `json:"cuda_version,omitempty"`
+	// ComputeCap and SMCount identify the GPU SKU for startup caches (ADR-153; optional for
+	// older agents).
+	ComputeCap string `json:"compute_cap,omitempty"`
+	SMCount    int    `json:"sm_count,omitempty"`
 }
 
 // GPUPoint is one point of a worker's trend: mean use and memory across its devices.
@@ -89,6 +93,10 @@ func validGPUSample(gpus []GPUReading) error {
 			return fmt.Errorf("%w: driver version", ErrInvalid)
 		case g.CUDAVersion != "" && !driverVersion.MatchString(g.CUDAVersion):
 			return fmt.Errorf("%w: cuda version", ErrInvalid)
+		case g.ComputeCap != "" && !computeCapability.MatchString(g.ComputeCap):
+			return fmt.Errorf("%w: compute capability", ErrInvalid)
+		case g.SMCount < 0 || g.SMCount > 1024:
+			return fmt.Errorf("%w: sm count", ErrInvalid)
 		}
 		seen[g.Index] = true
 		if g.UUID != "" {
@@ -100,6 +108,9 @@ func validGPUSample(gpus []GPUReading) error {
 
 // driverVersion is a dotted numeric version such as 570.86.15 or 12.8.
 var driverVersion = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,4}){0,3}$`)
+
+// computeCapability is a CUDA compute capability such as 9.0.
+var computeCapability = regexp.MustCompile(`^[0-9]{1,2}\.[0-9]{1,2}$`)
 
 func printable(s string) bool {
 	for _, r := range s {
