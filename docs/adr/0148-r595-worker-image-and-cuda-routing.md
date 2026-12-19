@@ -5,27 +5,30 @@ validation). **Nothing paid has run.** The R595 image is not built: `images.json
 `pending_bake`, and no placement uses it. The rollout below needs the user's fresh approval at
 each paid step.
 
-**Proposed amendment (ADR-153 gVisor decision, 2026-12-18; needs the user's decision before the
-R595 bake).** gVisor's nvproxy, which customer GPU containers and their snapshots now run on,
-supports a fixed list of drivers. At gVisor `release-20261214.0` (read 2026-12-18 in
-`pkg/sentry/devices/nvproxy/version.go`) the only supported R595 build is **595.112.07**; our
-pin **595.112.13 is not in the table at all**, so nvproxy refuses it, and its
-`--nvproxy-allow-unsupported-driver` flag does not help (it covers only versions registered as
-unsupported, and unknown versions "always fail to start").
-- **Proposed: bake 595.112.07 instead of 595.112.13.** The R595 image is not baked yet, so the
-  change costs no rebake. 595.112.07 is published with a `.sha256sum` (NVIDIA download server,
-  dated 2026-10-20). Before the swap, two checks are open: that `nvidia-fabricmanager` and
-  `libnvidia-nscq` `595.112.07-1ubuntu1` exist in NVIDIA's ubuntu2404 repository (only
-  `cuda-compat-13-2_595.112.07` was confirmed), and that no NVIDIA security bulletin names
-  595.112.13 as the fix for an issue in 595.112.07 (the bulletin search was not readable). CUDA
-  13.2 needs 595.45.04 or newer, so 595.112.07 serves the same apps. The worker's
-  `driver_version` and every catalog placement's declared driver move with it.
-- **Fallback:** keep 595.112.13 and start runsc with `--nvproxy-driver-version=595.112.07`, which
-  forces that ABI on an unlisted driver. gVisor documents this as not officially supported, and
-  whether the ABI matches is unverified; the paid gVisor evaluation would have to prove it.
-- Either way, gVisor releases move the list: pinning a driver and a gVisor release together is
-  part of every future driver change, and a driver change invalidates every snapshot (ADR-153).
-- Details: [`coldstart-c1-userns-restore-options.md`](../verification/coldstart-c1-userns-restore-options.md), "Driver pin for nvproxy".
+**Amendment proposal not adopted; driver pin unchanged (user, 2026-12-18: "Keep .13").** The
+image keeps **595.112.13**. On 2026-12-18 C1 proposed moving to 595.112.07, the only R595 build gVisor's
+nvproxy registers, because customer GPU containers and their snapshots now run under gVisor (ADR-153
+Amended). The user first agreed ("Use 595.112.07"), then reversed it after the security check:
+- **Why 595.112.07 was rejected:** NVIDIA security bulletin 5950 ("GPU Display Driver Update -
+  December 2026", published 2026-12-07, updated 2026-12-09,
+  github.com/NVIDIA/product-security/blob/main/2026/5950/5950.md) lists **CVE-2026-65152**, CVSS
+  8.8 (a local, unprivileged attacker with GPU device access modifies read-only memory through
+  the kernel driver). Its Linux R595 rows name every version before 595.112.13 as affected, and
+  595.112.13 as the fix. That attacker is exactly a tenant's container, so the fleet keeps the fix.
+- **How gVisor runs on 595.112.13:** runsc starts with `--nvproxy-driver-version=595.112.07`. The
+  open-gpu-kernel-modules diff 595.112.07...595.112.13 is one commit, and none of its 17 files is
+  an SDK parameter header (`src/common/sdk/nvidia/inc`) or a UVM ioctl header: it adds permission
+  checks, the CVE fix. That is the evidence gVisor uses to register a build on an older ABI.
+  `snapshot.NvproxyPolicy` makes the flag the default on 595.112.13, runs 595.112.07 natively, and
+  refuses any other host driver without an explicit operator override.
+- gVisor documents the forced ABI as not officially supported. The paid gVisor evaluation must
+  pass the ADR-127 protocol with it on 595.112.13 (desk study §8a). The upstream registration of
+  595.112.13 on the 595.112.07 ABI is drafted for the user to submit:
+  [`coldstart-c1-gvisor-nvproxy-595-112-13-registration.md`](../verification/coldstart-c1-gvisor-nvproxy-595-112-13-registration.md).
+- The NVIDIA ubuntu2404 repository has `nvidia-fabricmanager`, `libnvidia-nscq` and `nvidia-imex`
+  at 595.112.13-1ubuntu1 (checked 2026-12-18), so nothing in this ADR's bake changes.
+- Every future driver change must pick a version the pinned gVisor release lists, or extend the
+  policy with the same header evidence. A driver change invalidates every snapshot (ADR-153).
 
 ## Context
 

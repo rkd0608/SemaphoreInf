@@ -14,7 +14,7 @@ confirmed, it is marked **unverified**.
 
 | Component | Version to use | Why, and what it requires |
 |---|---|---|
-| NVIDIA driver | **R595** (595.112.13, ADR-148). R575 is ruled out. | NVIDIA Snapshot requires kernel driver **≥ 580** ([prerequisites](https://github.com/ai-dynamo/snapshot/blob/main/docs/get-started/prerequisites.md)).<br>CRIU 4.3's CUDA plugin uses the driver-API backend on r580+ and falls back to the `cuda-checkpoint` CLI on r565/r570.<br>580 adds GPU migration: restore onto another device of the same chip with `--device-map`.<br>Our serving image (575.57.08) can only use the slower CLI path, with no migration.<br>**The spike therefore needs the R595 image, or R595 installed on the spike VM.** |
+| NVIDIA driver | **R595** (595.112.13, ADR-148; kept 2026-12-18 for the CVE-2026-65152 fix, with gVisor on the forced 595.112.07 ABI). R575 is ruled out. | NVIDIA Snapshot requires kernel driver **≥ 580** ([prerequisites](https://github.com/ai-dynamo/snapshot/blob/main/docs/get-started/prerequisites.md)).<br>CRIU 4.3's CUDA plugin uses the driver-API backend on r580+ and falls back to the `cuda-checkpoint` CLI on r565/r570.<br>580 adds GPU migration: restore onto another device of the same chip with `--device-map`.<br>Our serving image (575.57.08) can only use the slower CLI path, with no migration.<br>**The spike therefore needs the R595 image, or R595 installed on the spike VM.** |
 | Driver match on restore | Exact build | NVIDIA Snapshot refuses a restore across driver builds (`mustMatch` in [api/compat/checks.go](https://github.com/ai-dynamo/snapshot/blob/main/api/compat/checks.go); its code comment cites a failure between 560.35.03 and 560.35.05).<br>NVIDIA itself publishes no rule.<br>`snapshot.Manifest.Compatible` already requires exact driver, CUDA, CRIU and cuda-checkpoint versions. |
 | CRIU | **4.3.1** (2026-11-12), built from source with `cuda_plugin` | 4.3 is the first release with NVIDIA's restore speed-ups:<br>– native AIO for private-VMA restore (#3022)<br>– parallel memfd restore through `asyncd` (#3021)<br>– `--image-io-mode direct` (O_DIRECT, #3066)<br>The CUDA plugin first shipped in 4.0 (2024-09).<br>4.3 reworked the plugin: driver-API backend, plus `cuda_plugin.device-map=`, `.backend=` and `.timeout=` options.<br>The PPA build (`4.3-1ppa2.24.04` for noble) is **not confirmed** to ship `cuda_plugin.so`, so the bake builds from the pinned source.<br>Ubuntu 24.04 has no `criu` package in the archive.<br>The external-memory provider (#3119) is merged to `criu-dev` only and is not in a release. |
 | cuda-checkpoint | NVIDIA binary (no tags; last commit "615 Features", 2026-11-20) | Only GPU mode `manual` needs it.<br>Distributed as a binary under the NVIDIA SDK EULA, so **licence review is needed** before baking it into an image.<br>Actions: `lock`, `checkpoint`, `restore`, `unlock`, `--get-state`, `--toggle`, `--get-restore-tid`.<br>Not supported: UVM, IPC created with `cuMemExportToShareableHandle`, MIG, MPS.<br>No rollback on error.<br>On 610+, legacy `cuIpcGetMemHandle` IPC works through job files. |
@@ -223,11 +223,10 @@ Tests (`go test -race ./pkg/agent/snapshot/... ./cmd/sema-snapshot-spike/`): pas
 
 The user chose gVisor for customer snapshots (2026-12-18), so the paid evaluation now covers both runtimes. They run **on the same VM, back to back**: the runc run above first, then a runsc run with the same models and the same protocol (`sema-snapshot-spike --runtime runsc`, hardened profile on).
 
-**Driver for the VM:** install **595.112.07**, not ADR-148's 595.112.13.
-- nvproxy at gVisor `release-20261214.0` supports only 595.112.07 in the R595 branch. CRIU's CUDA plugin works on either (it needs ≥ 580).
-- So one driver serves both runs, and the comparison is not skewed by a driver change.
-- This needs one approved download pin of the 595.112.07 `.run` (published with a `.sha256sum`) and of the gVisor tarball, besides the CRIU pins.
-- Optional extra hour: reinstall 595.112.13 and repeat the 0.6B runsc restores with `--nvproxy-driver-version=595.112.07`, to decide ADR-148's fallback.
+**Driver for the VM: 595.112.13, the fleet pin** (user, 2026-12-18: "Keep .13"; 595.112.07 is affected by CVE-2026-65152, NVIDIA bulletin 5950).
+- Both runs use it, so the comparison is not skewed by a driver change. CRIU's CUDA plugin needs ≥ 580.
+- nvproxy at gVisor `release-20261214.0` lists only 595.112.07 in the R595 branch, so the runsc run uses `--nvproxy-driver-version=595.112.07`. That is the default for this driver in the spike, the agent and `provision-snapshot.sh`.
+- The driver `.run` is already pinned (`artifacts-r595.json`). The gVisor tarball needs one approved download pin, besides the CRIU pins.
 
 **runsc run, after the runc run:**
 1. `WORKER_SNAPSHOT_RUNSC=1 provision-snapshot.sh`: install runsc, register the Docker runtime, check AppArmor.
@@ -254,13 +253,13 @@ The user chose gVisor for customer snapshots (2026-12-18), so the paid evaluatio
 | Per-engine overhead, both runtimes | 2 | $9.00 |
 | runsc restore protocol, 0.6B and 8B | 5 | $22.50 |
 | **Total, one VM** | **18** | **$81.00** |
-| Optional: forced ABI on 595.112.13 | +1 | +$4.50 |
 
 - Cap: **≈ $100**, which covers the 5×93 GiB network SSD over the longer run, boot and driver time, and slack. As before, the cap holds by cutting GPU hours: the runsc restore protocol shrinks to 0.6B only, not more spend.
 - Kept up afterwards, the VM still costs $4.50/h (≈ $108/day) until the user says to tear it down.
 - No stage dependency.
 
 **Exit criteria for gVisor:**
-- The same ADR-127 set under runsc, plus the hardened check.
+- **runsc with the forced ABI passes the ADR-127 protocol on 595.112.13.** The host runs the fleet driver, runsc uses `--nvproxy-driver-version=595.112.07`, and the manifests record `nvproxy_forced: true`. The pass covers 30/30 restores, identical outputs, clean isolation, every process restored, the GPU released, p95 ≤ 15 s, and the hardened check. A pass is also the hardware evidence the upstream registration draft cites (`coldstart-c1-gvisor-nvproxy-595-112-13-registration.md`).
+- If runsc fails in a way that points at the forced ABI (nvproxy errors on an ioctl or control), stop. Record the call, and run `tools/nvidia_driver_differ` before anything else.
 - Per-engine overhead recorded: steady-state prompt time within 10% of runc, as a target rather than a gate. The user decides on a worse number.
 - If runsc fails while runc passes: catalog engines go ahead on runc + option E (ADR-153 Amended), and customer snapshots wait. The failure reason and the gVisor issue are recorded.

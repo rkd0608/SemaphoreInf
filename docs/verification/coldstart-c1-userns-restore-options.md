@@ -64,7 +64,7 @@ One point frames all the options below:
 - ADR-131 already names gVisor for customer containers on shared hosts. This option makes snapshots and cross-org sharing one runtime decision instead of two.
 
 Costs:
-- **Driver support:** nvproxy supports an explicit list of driver versions. The newest R595 build in `version.go` on 2026-12-18 was 595.104.02, and our pinned **595.112.13 is not listed**. We would pin a listed driver or use nvproxy's "unsupported driver" registration (added 2026-06-12).
+- **Driver support:** nvproxy supports an explicit list of driver versions, and our pinned **595.112.13 is not listed**. Decided 2026-12-18: keep 595.112.13 and force the 595.112.07 ABI. See "Driver pin for nvproxy" below.
 - **Compatibility:** nvproxy's ioctl allowlist may reject what some engines need.
 - **Overhead:** syscall overhead on the CPU side, measured per engine.
 - **Restore:** gVisor's own restore restores the sandbox, not one process tree, so the store format changes.
@@ -120,7 +120,7 @@ Notes:
    - This serves ADR-153's main targets (catalog TTS, vision and Omni, sold per use) without weakening ADR-069 for customer code.
 2. **Next: evaluate C (gVisor nvproxy)** as the single runtime for customer containers on shared hosts, which ADR-131 already requires. If it passes, it also gives customer containers snapshots.
    - Run it as a time-boxed paid check, alongside or after the C1 spike.
-   - It needs a driver that nvproxy lists, or a supported-driver registration.
+   - Driver: 595.112.13 on the forced 595.112.07 ABI (decided 2026-12-18, see below).
 3. **Drop A for now.** High effort, no prior art, and NVIDIA declined it. Revisit only if C fails and customers need snapshots on dedicated hosts; there, B already gives VM-level isolation between orgs.
 
 ## Decisions for the user (answered 2026-12-18)
@@ -152,15 +152,17 @@ Read-only, from gVisor's source and docs at its latest release, **`release-20261
 - A third-party issue (gvisor/gvisor#16724, 2026-10-30) reports single-GPU restore with a p50 of 0.314 s on H100 with driver 610.57.04. Not reproduced by us.
 - **Correction to option C above:** gVisor's docs and blog do not mention Modal. The Modal claim rests on Modal's own blog post only.
 
-**Proposal for the user** (recorded as a proposed amendment in ADR-148):
-1. **Preferred: bake 595.112.07 instead of 595.112.13.** The R595 image is not baked, so nothing is rebaked.
-   - 595.112.07 is on NVIDIA's download server with a `.sha256sum`.
-   - Open checks before the swap: that the Fabric Manager and NSCQ `595.112.07` packages exist, and that no NVIDIA bulletin makes 595.112.13 a security fix over 595.112.07.
-2. **Fallback: keep 595.112.13 and force the 595.112.07 ABI.** Unsupported by gVisor, and ABI compatibility is unverified until the paid evaluation.
-3. **Effect on the R595 bake:**
-   - `artifacts-r595.json`, `h100-r595.json` and the ADR-148 checks move to the new driver.
-   - `provision-snapshot.sh` (with `WORKER_SNAPSHOT_RUNSC=1`) refuses to register runsc on an unlisted driver unless `RUNSC_NVPROXY_DRIVER_VERSION` is set.
-   - Every future driver bump must pick a version listed by the pinned gVisor release, or move gVisor with it.
+**Decision (user, 2026-12-18: "Keep .13"; this supersedes "Use 595.112.07" from earlier the same day).**
+1. **The fleet keeps 595.112.13 (ADR-148 unchanged).** 595.112.07 was rejected after the security check:
+   - NVIDIA bulletin 5950 (2026-12-07, updated 2026-12-09) lists CVE-2026-65152 (CVSS 8.8, kernel-mode driver, local unprivileged attacker with GPU device access).
+   - It names every R595 Linux version before 595.112.13 as affected.
+   - The packages check passed: `nvidia-fabricmanager`, `libnvidia-nscq` and `nvidia-imex` exist at both builds in NVIDIA's ubuntu2404 repository.
+2. **runsc runs with `--nvproxy-driver-version=595.112.07` on 595.112.13, by default.**
+   - Evidence: the open-gpu-kernel-modules diff 595.112.07...595.112.13 is one commit, and none of its 17 files is under `src/common/sdk/nvidia/inc` or a UVM ioctl header. The changes are permission checks for read-only memory.
+   - `snapshot.NvproxyPolicy` holds the rule: 595.112.13 is forced to 595.112.07, 595.112.07 runs natively, and any other driver is refused with `nvproxy_driver_unapproved` unless an operator override is set.
+   - The spike (`--nvproxy-driver-override`), the agent (`SEMAFORE_NVPROXY_DRIVER_OVERRIDE`, plus a check of the runsc arguments in `daemon.json`) and `provision-snapshot.sh` (`RUNSC_NVPROXY_DRIVER_OVERRIDE`) apply it. The manifest records `nvproxy_forced` and `nvproxy_override`.
+3. **Upstream:** registering 595.112.13 on the 595.112.07 ABI is drafted for the user to submit, in [`coldstart-c1-gvisor-nvproxy-595-112-13-registration.md`](coldstart-c1-gvisor-nvproxy-595-112-13-registration.md). Once it is in a gVisor release, the forced ABI goes away.
+4. **Paid evaluation:** runsc with the forced ABI must pass the ADR-127 protocol on 595.112.13 (desk study §8a).
 
 **Docker integration notes for C2:**
 - `runsc install --runtime=runsc -- --nvproxy=true ...` registers the runtime in `daemon.json`.
