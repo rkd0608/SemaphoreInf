@@ -76,3 +76,15 @@ func TestRunscConfigureAndFactsGuard(t *testing.T) {
 		t.Errorf("override: %v", err)
 	}
 }
+
+func TestNvproxyOverrideKeepsApprovedMapping(t *testing.T) {
+	c, err := NvproxyPolicy{Override: true}.Resolve(PinnedHostDriver)
+	want := NvproxyChoice{HostDriver: PinnedHostDriver, Flag: PinnedNvproxyABI, ABI: PinnedNvproxyABI, Forced: true, Overridden: true}
+	if err != nil || c != want {
+		t.Errorf("override on the pin: %+v %v", c, err)
+	}
+	c, err = NvproxyPolicy{Override: true}.Resolve(PinnedNvproxyABI)
+	if err != nil || c.Flag != "" || !c.Overridden || c.ABI != PinnedNvproxyABI {
+		t.Errorf("override on 07: %+v %v", c, err)
+	}
+}

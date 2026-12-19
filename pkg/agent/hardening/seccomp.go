@@ -59,7 +59,10 @@ func Seccomp(arch string) (SeccompProfile, error) {
 	if !ok {
 		return SeccompProfile{}, refuse(ReasonInvalidProfile, "seccomp arch %q", arch)
 	}
-	allow := slices.Concat(dockerAllow, dockerPtraceRule, dockerArchRules[arch])
+	// dockerPtraceRule is left out: no engine needs ptrace or process_vm_readv/writev (CRIU
+	// dumps from the host and cuda-checkpoint uses driver ioctls), and on a shared host they
+	// are attack surface. Debuggers and py-spy do not work inside a hardened container.
+	allow := slices.Concat(dockerAllow, dockerArchRules[arch])
 	allow = slices.DeleteFunc(slices.Clone(allow), func(n string) bool { return slices.Contains(Denied, n) })
 	slices.Sort(allow)
 	allow = slices.Compact(allow)

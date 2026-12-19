@@ -205,3 +205,34 @@ func TestWarmPlacementFlag(t *testing.T) {
 		t.Error("nil warm placement accepted")
 	}
 }
+
+// stuckHoldings never answers and ignores its context.
+type stuckHoldings struct{ release chan struct{} }
+
+func (s stuckHoldings) Holdings(context.Context, string, string, []string) (map[string]HostHoldings, error) {
+	<-s.release
+	return map[string]HostHoldings{"h-files": {Files: true}}, nil
+}
+
+func TestWarmPlacementHoldingsTimeout(t *testing.T) {
+	stuck := stuckHoldings{release: make(chan struct{})}
+	defer close(stuck.release)
+	w := &WarmPlacement{Enabled: true, Holdings: stuck, HoldingsTimeout: 50 * time.Millisecond}
+	req := CreateRequest{Organization: "org", Revision: "rev-1"}
+	start := time.Now()
+	plan := w.Plan(context.Background(), req, "H100", warmHosts(), 1)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("plan waited %s for a stuck holdings lookup", elapsed)
+	}
+	if !errors.Is(plan.HoldingsErr, context.DeadlineExceeded) {
+		t.Errorf("holdings error %v", plan.HoldingsErr)
+	}
+	for _, c := range plan.Hosts {
+		if c.Kind != PlacementColdHost {
+			t.Errorf("host %s placed as %s without holdings", c.Host.id, c.Kind)
+		}
+	}
+	if len(plan.Hosts) != 4 {
+		t.Errorf("best-fit fallback lost hosts: %d", len(plan.Hosts))
+	}
+}

@@ -111,10 +111,16 @@ func (id Identity) Validate() error {
 
 // Key is the store key for an identity on a host: ADR-153's artifact key (image digest,
 // revision configuration, GPU model with compute capability and SM count, GPU count, driver)
-// plus CUDA, org, revision and secret version. Device UUIDs are not part of it.
-func Key(id Identity, host HostFacts) (string, error) {
+// plus CUDA, org, revision, secret version and the GPU mode that captured it. Device UUIDs are
+// not part of it.
+func Key(id Identity, host HostFacts, mode GPUMode) (string, error) {
 	if err := id.Validate(); err != nil {
 		return "", err
+	}
+	switch mode {
+	case GPUModePlugin, GPUModeManual, GPUModeRunsc:
+	default:
+		return "", fmt.Errorf("snapshot: unknown GPU mode %q", mode)
 	}
 	if len(host.GPUs) == 0 {
 		return "", errors.New("snapshot: host facts list no GPU")
@@ -125,7 +131,7 @@ func Key(id Identity, host HostFacts) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "schema=%d\norg=%s\napp=%s\nrevision=%s\nimage=%s\nconfig=%s\nsecret=%s\n",
 		ManifestSchema, id.Org, id.App, id.Revision, id.ImageDigest, id.RevisionConfigDigest, id.SecretVersion)
-	fmt.Fprintf(&b, "driver=%s\ncuda=%s\ngpus=%d\n", host.Driver, host.CUDA, len(host.GPUs))
+	fmt.Fprintf(&b, "gpu_mode=%s\ndriver=%s\ncuda=%s\ngpus=%d\n", mode, host.Driver, host.CUDA, len(host.GPUs))
 	for i, g := range host.GPUs {
 		fmt.Fprintf(&b, "gpu%d=%s|%s|%d\n", i, g.Name, g.ComputeCap, g.SMCount)
 	}
@@ -174,10 +180,13 @@ type Manifest struct {
 	// Processes is how many processes the checkpointed tree had (vLLM V1 has an engine core).
 	Processes int `json:"processes"`
 	// CUDANsPids are the CUDA processes' PIDs inside the container (manual GPU mode).
-	CUDANsPids []int              `json:"cuda_ns_pids,omitempty"`
-	Files      []FileEntry        `json:"files"`
-	TotalBytes int64              `json:"total_bytes"`
-	Phases     map[string]float64 `json:"phases_s"`
+	CUDANsPids []int `json:"cuda_ns_pids,omitempty"`
+	// ControlAuth records that the snapshotted engine holds a control token (kept beside the
+	// snapshot, never here): a restore must rotate it.
+	ControlAuth bool               `json:"control_auth,omitempty"`
+	Files       []FileEntry        `json:"files"`
+	TotalBytes  int64              `json:"total_bytes"`
+	Phases      map[string]float64 `json:"phases_s"`
 }
 
 // Reason codes recorded when a restore falls back to a normal start.
@@ -202,17 +211,21 @@ const (
 	ReasonUnknownGPUFields = "gpu_facts_incomplete"
 	ReasonRuntime          = "runtime_mismatch"
 	ReasonNvproxyABI       = "nvproxy_abi_mismatch"
+	ReasonGPUMode          = "gpu_mode_mismatch"
 )
 
 // Compatible returns "" when the snapshot may be restored for this identity on this host, or
 // the first reason code it may not. Unknown facts (empty compute capability, zero SM count) on
 // either side never count as a match.
-func (m Manifest) Compatible(id Identity, host HostFacts) string {
+func (m Manifest) Compatible(id Identity, host HostFacts, mode GPUMode) string {
 	if m.Schema != ManifestSchema {
 		return ReasonSchema
 	}
 	if m.Identity != id {
 		return ReasonIdentity
+	}
+	if m.GPUMode != mode {
+		return ReasonGPUMode
 	}
 	if len(m.Host.GPUs) != len(host.GPUs) {
 		return ReasonGPUCount

@@ -61,8 +61,10 @@ func (p NvproxyPolicy) Resolve(hostDriver string) (NvproxyChoice, error) {
 	if p.OverrideABI != "" && (!p.Override || !driverABIRE.MatchString(p.OverrideABI)) {
 		return NvproxyChoice{}, fmt.Errorf("snapshot: nvproxy override ABI %q needs the override and must be x.y.z or latest", p.OverrideABI)
 	}
-	if flag, ok := approvedNvproxyDrivers[hostDriver]; ok && !p.Override {
-		return choice(hostDriver, flag, false), nil
+	if flag, ok := approvedNvproxyDrivers[hostDriver]; ok && p.OverrideABI == "" {
+		// An approved driver keeps its mapping even under the override (595.112.13 must not
+		// run natively, which nvproxy refuses); the override is still recorded.
+		return choice(hostDriver, flag, p.Override), nil
 	}
 	if !p.Override {
 		return NvproxyChoice{}, &FallbackError{Reason: ReasonNvproxyDriver, Err: fmt.Errorf(

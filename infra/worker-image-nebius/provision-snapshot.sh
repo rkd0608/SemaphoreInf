@@ -35,6 +35,10 @@ if (major, minor) < (5, 13):
 PY
 [ "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs ] || { echo 'snapshot restore needs cgroup v2' >&2; exit 1; }
 driver=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)
+[[ "$driver" =~ ^[0-9]{3}\.[0-9]{1,3}(\.[0-9]{1,3})?$ ]] || { echo "driver version '$driver' is not a version number" >&2; exit 1; }
+if [ -n "$runsc_override_abi" ] && ! [[ "$runsc_override_abi" =~ ^[0-9]{3}\.[0-9]{1,3}(\.[0-9]{1,3})?$ ]]; then
+  echo "RUNSC_NVPROXY_DRIVER_VERSION '$runsc_override_abi' is not a driver version" >&2; exit 1
+fi
 [ "${driver%%.*}" -ge 580 ] || { echo "driver $driver is older than R580; bake the R595 image first" >&2; exit 1; }
 
 # 2. Pinned artifacts. fetch_artifacts.py refuses unpinned entries, so this step cannot run
@@ -43,7 +47,11 @@ python3 - "$runsc_wanted" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
 runsc = sys.argv[1] == '1'
-for key, entry in json.load(open('snapshot-manifest.json')).items():
+manifest = json.load(open('snapshot-manifest.json'))
+missing = {'criu', 'gvisor'} - manifest.keys()
+if missing:
+    raise SystemExit(f'snapshot-manifest.json has no entry for {", ".join(sorted(missing))}')
+for key, entry in manifest.items():
     if key == 'gvisor' and not runsc:
         continue  # only WORKER_SNAPSHOT_RUNSC=1 installs gVisor
     if key == 'cuda_checkpoint' and not runsc and not Path(entry['file']).exists():
@@ -66,7 +74,7 @@ jobs=$(( $(nproc) < 8 ? $(nproc) : 8 ))
 # first bake and record the result.
 make -C criu-src -j"$jobs" criu cuda_plugin
 make -C criu-src PREFIX=/usr install-criu install-cuda_plugin
-criu --version | grep -q 'Version: 4.3.1' || { echo 'CRIU 4.3.1 did not install' >&2; exit 1; }
+criu --version | grep 'Version: 4.3.1' >/dev/null || { echo 'CRIU 4.3.1 did not install' >&2; exit 1; }
 ls /usr/lib/criu/cuda_plugin.so >/dev/null || { echo 'CRIU CUDA plugin missing from /usr/lib/criu' >&2; exit 1; }
 criu check || { echo 'criu check failed on this kernel' >&2; exit 1; }
 
@@ -96,7 +104,7 @@ if [ "$runsc_wanted" = 1 ]; then
   apt-get install -y --no-install-recommends zstd apparmor
   tar --zstd -xf gvisor.tar.zstd -C /usr/local/bin runsc containerd-shim-runsc-v1 gvisor-bin
   chmod 0755 /usr/local/bin/runsc /usr/local/bin/containerd-shim-runsc-v1
-  runsc --version | grep -q 'release-20261214.0' || { echo 'runsc release-20261214.0 did not install' >&2; exit 1; }
+  runsc --version | grep 'release-20261214.0' >/dev/null || { echo 'runsc release-20261214.0 did not install' >&2; exit 1; }
   # The nvproxy ABI follows the driver policy above; restore reuses the ABI saved in the image.
   case "$driver" in
     595.112.13) abi_args=(--nvproxy-driver-version=595.112.07) ;;
@@ -112,12 +120,12 @@ if [ "$runsc_wanted" = 1 ]; then
   esac
   abi=${abi_args[0]:-}
   abi=${abi#--nvproxy-driver-version=}
-  runsc nvproxy list-supported-drivers | grep -qx "${abi:-$driver}" || {
+  runsc nvproxy list-supported-drivers | grep -x "${abi:-$driver}" >/dev/null || {
     echo "nvproxy at this gVisor release does not list ABI ${abi:-$driver}" >&2; exit 1; }
   # Registers runtime "runsc" in /etc/docker/daemon.json beside the existing settings.
   runsc install --runtime=runsc -- --nvproxy=true --platform=systrap "${abi_args[@]}"
   systemctl restart docker
-  docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' || { echo 'docker did not register runsc' >&2; exit 1; }
+  docker info --format '{{json .Runtimes}}' | grep '"runsc"' >/dev/null || { echo 'docker did not register runsc' >&2; exit 1; }
   install -d -m 0700 "$store/runsc" "$store/apparmor"
   aa-status --enabled || { echo 'AppArmor is not enabled; the option E profile cannot load' >&2; exit 1; }
 fi

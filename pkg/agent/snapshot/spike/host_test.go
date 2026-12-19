@@ -44,7 +44,7 @@ func (r *hostRunner) Run(_ context.Context, name string, args ...string) ([]byte
 	case name == "docker" && args[0] == "image":
 		return []byte(`{"Entrypoint":["vllm","serve"],"Cmd":["/weights"],"Env":["PATH=/usr/bin"],"WorkingDir":"/app"}`), nil
 	case name == "runc" && args[0] == "spec":
-		return nil, os.WriteFile(filepath.Join(args[2], "config.json"), []byte(`{"ociVersion":"1.2.1","process":{},"linux":{"namespaces":[{"type":"network"}]}}`), 0o600)
+		return nil, os.WriteFile(filepath.Join(args[2], "config.json"), []byte(`{"ociVersion":"1.2.1","process":{},"linux":{"namespaces":[{"type":"pid"},{"type":"network"},{"type":"ipc"},{"type":"uts"},{"type":"mount"},{"type":"cgroup"}]}}`), 0o600)
 	case name == "runsc" && slices.Contains(args, "--version"):
 		return []byte("runsc version release-20261214.0\n"), nil
 	case name == "runsc" && slices.Contains(args, "ps"):

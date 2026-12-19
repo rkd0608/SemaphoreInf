@@ -3,6 +3,7 @@ package appdir
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -80,7 +81,13 @@ type WarmPlacement struct {
 	Estimates StartEstimator // optional; defaults apply without it
 	// SnapshotAllowed limits the snapshot tier; nil allows none.
 	SnapshotAllowed func(req CreateRequest) bool
+	// HoldingsTimeout bounds the holdings lookup; zero means DefaultHoldingsTimeout.
+	HoldingsTimeout time.Duration
 }
+
+// DefaultHoldingsTimeout bounds how long a start waits for host holdings before placing by
+// best fit alone.
+const DefaultHoldingsTimeout = 2 * time.Second
 
 // WarmCandidate is one ranked placement.
 type WarmCandidate struct {
@@ -94,6 +101,32 @@ type WarmPlan struct {
 	Hosts       []WarmCandidate
 	NewVM       time.Duration // expected start if no host fits
 	HoldingsErr error         // holdings could not be read; the plan is best fit alone
+}
+
+// holdings asks for the hosts' holdings within the timeout. It returns at the deadline even
+// if the lookup ignores its context; a late answer is dropped.
+func (w *WarmPlacement) holdings(ctx context.Context, req CreateRequest, ids []string) (map[string]HostHoldings, error) {
+	timeout := w.HoldingsTimeout
+	if timeout <= 0 {
+		timeout = DefaultHoldingsTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	type answer struct {
+		held map[string]HostHoldings
+		err  error
+	}
+	ch := make(chan answer, 1)
+	go func() {
+		held, err := w.Holdings.Holdings(ctx, req.Organization, req.Revision, ids)
+		ch <- answer{held, err}
+	}()
+	select {
+	case a := <-ch:
+		return a.held, a.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("warm placement: holdings lookup: %w", ctx.Err())
+	}
 }
 
 func (w *WarmPlacement) active() bool { return w != nil && w.Enabled && w.Holdings != nil }
@@ -119,7 +152,7 @@ func (w *WarmPlacement) Plan(ctx context.Context, req CreateRequest, gpuType str
 			ids[i] = h.id
 		}
 		var err error
-		held, err = w.Holdings.Holdings(ctx, req.Organization, req.Revision, ids)
+		held, err = w.holdings(ctx, req, ids)
 		if err != nil {
 			plan.HoldingsErr = err
 			held = nil

@@ -3,6 +3,8 @@ package agent
 import (
 	"slices"
 	"testing"
+
+	"github.com/semaphoreinf/platform/pkg/agent/snapshot"
 )
 
 func TestSandboxRuntimeFromEnv(t *testing.T) {
@@ -114,5 +116,25 @@ func TestSandboxRuntimeCheckHost(t *testing.T) {
 	}
 	if c, err := (SandboxRuntime{}).CheckHost("580.196.11", nil); err != nil || c.ABI != "" {
 		t.Errorf("sandbox off: %+v %v", c, err)
+	}
+}
+
+func TestSandboxRuntimeCheckHostOverrideAndSplitFlag(t *testing.T) {
+	s := SandboxRuntime{Docker: "runsc", Nvproxy: snapshot.NvproxyPolicy{Override: true}}
+	native := []byte(`{"runtimes":{"runsc":{"runtimeArgs":["--nvproxy=true"]}}}`)
+	if _, err := s.CheckHost("595.112.13", native); err == nil {
+		t.Error("override on the pinned driver accepted a runtime without the 07 ABI")
+	}
+	split := []byte(`{"runtimes":{"runsc":{"runtimeArgs":["--nvproxy=true","--nvproxy-driver-version","595.112.07"]}}}`)
+	if c, err := s.CheckHost("595.112.13", split); err != nil || !c.Overridden || c.Flag != "595.112.07" {
+		t.Errorf("split flag: %+v %v", c, err)
+	}
+	dangling := []byte(`{"runtimes":{"runsc":{"runtimeArgs":["--nvproxy-driver-version"]}}}`)
+	if _, err := s.CheckHost("595.112.13", dangling); err == nil {
+		t.Error("flag without a value accepted")
+	}
+	twice := []byte(`{"runtimes":{"runsc":{"runtimeArgs":["-nvproxy-driver-version=595.112.07","--nvproxy-driver-version","595.112.13"]}}}`)
+	if _, err := s.CheckHost("595.112.13", twice); err == nil {
+		t.Error("two ABI flags accepted")
 	}
 }

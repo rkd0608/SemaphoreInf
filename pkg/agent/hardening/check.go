@@ -78,6 +78,9 @@ func CheckStatus(status []byte, p Profile) []string {
 			break
 		}
 	}
+	if fields["Gid"] == "" {
+		add("no Gid line in status")
+	}
 	for _, set := range []string{"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"} {
 		if v, ok := fields[set]; !ok || strings.Trim(v, "0") != "" {
 			add("%s %q, want none", set, v)

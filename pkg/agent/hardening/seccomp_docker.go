@@ -66,7 +66,8 @@ var (
 	dockerPersonalities      = []uint64{0, 8, 131072, 131080, 4294967295}
 )
 
-// dockerPtraceRule is default.json's minKernel 4.8 rule; the snapshot hosts need 5.13+.
+// dockerPtraceRule is default.json's minKernel 4.8 rule. Seccomp leaves it out (see there);
+// it is kept here so the transcription of default.json stays complete.
 var dockerPtraceRule = []string{"process_vm_readv", "process_vm_writev", "ptrace"}
 
 // dockerArchRules are default.json's per-architecture allow rules for our two targets.

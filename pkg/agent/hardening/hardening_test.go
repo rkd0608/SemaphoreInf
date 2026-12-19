@@ -42,7 +42,7 @@ const specTemplate = `{
       {"path": "/dev/nvidia0", "type": "c", "major": 195, "minor": 0}
     ],
     "resources": {"devices": [{"allow": true, "access": "rwm"}]},
-    "namespaces": [{"type": "pid"}, {"type": "mount"}]
+    "namespaces": [{"type": "pid"}, {"type": "ipc"}, {"type": "uts"}, {"type": "mount"}, {"type": "network"}]
   }
 }`
 
@@ -128,7 +128,7 @@ func TestSeccompDerivedFromDockerDefault(t *testing.T) {
 			t.Errorf("%s default %s", arch, p.DefaultAction)
 		}
 		allow := p.Syscalls[0].Names
-		for _, needed := range []string{"read", "write", "mmap", "ioctl", "futex", "epoll_wait", "openat", "execve", "ptrace", "memfd_create"} {
+		for _, needed := range []string{"read", "write", "mmap", "ioctl", "futex", "epoll_wait", "openat", "execve", "memfd_create"} {
 			if !slices.Contains(allow, needed) {
 				t.Errorf("%s: %s not allowed", arch, needed)
 			}
@@ -136,6 +136,9 @@ func TestSeccompDerivedFromDockerDefault(t *testing.T) {
 		for _, r := range p.Syscalls {
 			if r.Action == "SCMP_ACT_ALLOW" {
 				for _, n := range r.Names {
+					if slices.Contains(dockerPtraceRule, n) {
+						t.Errorf("%s allows %s", arch, n)
+					}
 					if slices.Contains(Denied, n) {
 						t.Errorf("%s allows denied %s", arch, n)
 					}

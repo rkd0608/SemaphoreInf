@@ -27,6 +27,13 @@ func TestParse(t *testing.T) {
 	if cfg.WorkRoot != "/var/lib/semafore-snapshot" || cfg.Port != 8000 || cfg.ReadyTimeout != 20*time.Minute {
 		t.Errorf("defaults %+v", cfg)
 	}
+	if cfg.Hook != "vllm" || cfg.LivePath != "/live" || cfg.HealthPath != "/health" {
+		t.Errorf("hook and probe defaults %+v", cfg)
+	}
+	semafore, _, _, err := parse([]string{"--hook", "semafore", "--live-path", "/alive", "--health-path", "/ready"})
+	if err != nil || semafore.Hook != "semafore" || semafore.LivePath != "/alive" || semafore.HealthPath != "/ready" {
+		t.Errorf("hook flags %+v %v", semafore, err)
+	}
 	if cfg.Runtime != "runc" || !cfg.Harden || cfg.MemoryBytes != 160<<30 || cfg.PIDs != 32768 || cfg.TmpfsMB != 16<<10 {
 		t.Errorf("runtime and hardening defaults %+v", cfg)
 	}
