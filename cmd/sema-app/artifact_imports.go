@@ -201,7 +201,7 @@ func (api artifactClient) startAndWaitImport(ctx context.Context, org, app strin
 	if err = api.request(ctx, http.MethodPost, "", body, -1, &job); err != nil {
 		var response cliHTTPError
 		if errors.As(err, &response) && response.status == http.StatusNotFound {
-			return job, errors.New("public imports are not enabled on this Semaphore; use local weights or ask the operator to enable public sources")
+			return job, errors.New("public import unavailable for this app. Check the organization and app name, then confirm public imports are enabled with the operator")
 		}
 		return job, err
 	}

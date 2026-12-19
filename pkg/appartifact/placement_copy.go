@@ -284,17 +284,6 @@ func expectEOF(r io.Reader) error {
 	return nil
 }
 
-// putPart writes one part with its SHA-256 checksum, so the store refuses altered bytes, and
-// adds the bytes to the running file hash.
-func (s *ObjectStore) putPart(ctx context.Context, key string, data []byte, sum hash.Hash) (string, error) {
-	version, err := s.uploadPart(ctx, key, data)
-	if err != nil {
-		return "", err
-	}
-	_, _ = sum.Write(data)
-	return version, nil
-}
-
 // uploadPart writes one part with its SHA-256 checksum, so the store refuses altered bytes.
 func (s *ObjectStore) uploadPart(ctx context.Context, key string, data []byte) (string, error) {
 	return s.putOnce(ctx, key, data, int64(len(data)))

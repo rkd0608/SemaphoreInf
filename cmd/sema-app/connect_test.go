@@ -159,3 +159,23 @@ func TestConnectSummaryStyled(t *testing.T) {
 		t.Fatalf("plain summary %q", plain.String())
 	}
 }
+
+func TestConnectOutsideProjectUsesHTTPFlags(t *testing.T) {
+	t.Chdir(t.TempDir())
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/apps/my-llm/session-grants") {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, `{"ok":true,"data":{"token":"sg_%064x"}}`, 1)
+	}))
+	defer api.Close()
+	t.Setenv("SEMA_API_URL", api.URL)
+	t.Setenv("SEMA_API_KEY", "svc_"+strings.Repeat("a", 64))
+	t.Setenv("SEMA_GATEWAY_URL", fakeGateway(t).URL)
+	var out bytes.Buffer
+	err := runConnect([]string{"--org", "org_fixture", "--app", "my-llm", "--path", "/v1/completions", "--body", "{}", "--timeout", "3s"}, &out)
+	if err != nil || !strings.Contains(out.String(), "data: [DONE]") {
+		t.Fatalf("HTTP output %q, err %v", out.String(), err)
+	}
+}

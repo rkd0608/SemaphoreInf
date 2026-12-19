@@ -212,3 +212,50 @@ def test_reported_cuda_reads_the_nvidia_smi_banner():
     assert bake.reported_cuda(banner) == "13.2"
     with pytest.raises(RuntimeError):
         bake.reported_cuda("no driver")
+
+
+def test_public_base_selection_uses_frozen_catalog_and_gpu(tmp_path, monkeypatch):
+    import json
+    import nebius_gpu_bake as bake
+
+    monkeypatch.setattr(bake, "ROOT", tmp_path)
+    path = tmp_path / bake.CATALOG_PATH
+    path.parent.mkdir(parents=True)
+    base = "registry.example/audio/runtime@sha256:" + "1" * 64
+    entry = {"upstream": {"image": base}, "gpu_types": ["L40S"]}
+    path.write_text(json.dumps({"engines": [entry]}))
+    plan = {"kind": "nebius-r7-l40s-image", "prepull_images": [base, STT]}
+    with pytest.raises(ValueError, match="pinned"):
+        prepull_images(plan, MODELS)
+    plan["files"] = {bake.CATALOG_PATH: bake.digest(path)}
+    assert prepull_images(plan, MODELS) == [base, STT]
+    with pytest.raises(ValueError, match="prepull"):
+        prepull_images(dict(plan, kind="nebius-r7-h100-image"), MODELS)
+    for ref in (base.replace("registry.example", "tenant.example"), ["invalid"]):
+        with pytest.raises(ValueError, match="prepull"):
+            prepull_images(dict(plan, prepull_images=[ref]), MODELS)
+    path.write_text("{}")
+    with pytest.raises(ValueError, match="pinned"):
+        prepull_images(plan, MODELS)
+
+
+def test_bake_registration_preserves_watchers_and_blocks_second_job(tmp_path, monkeypatch):
+    import json
+    import nebius_gpu_bake as bake
+
+    monkeypatch.setattr(bake, "ROOT", tmp_path)
+    path = tmp_path / bake.harness.STATE
+    path.parent.mkdir(parents=True)
+    watcher = {"kind": "local-background-watcher", "id": "observer"}
+    path.write_text(json.dumps({"active_resources": [watcher], "safe_to_handoff": True}))
+    job = bake.Bake({"run_id": "test", "max_wall_clock_s": 7200, "project": "test",
+                     "plan_sha256": "test"}, tmp_path, "session")
+    job.register()
+    state = json.loads(path.read_text())
+    assert not state["safe_to_handoff"]
+    assert state["active_resources"][0] == watcher
+    with pytest.raises(RuntimeError, match="resolve active jobs"):
+        job.register()
+    monkeypatch.setattr(bake, "cleanup", lambda *a, **kw: {"verified_empty": True})
+    job.finish()
+    assert json.loads(path.read_text())["active_resources"] == [watcher]

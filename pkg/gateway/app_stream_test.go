@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -131,6 +132,9 @@ func TestAppStreamProxiesMethodPathHeadersAndBytesOpaque(t *testing.T) {
 	}
 	if requestBody != `{"prompt":"hello"}` {
 		t.Fatalf("request body: %q", requestBody)
+	}
+	if header.Get("Content-Length") != strconv.Itoa(len(requestBody)) {
+		t.Fatalf("upstream lost request length: %v", header)
 	}
 	if header.Get("X-Customer-Own") != "opaque" {
 		t.Fatalf("a customer header was dropped: %v", header)
@@ -485,5 +489,26 @@ func TestAppStreamFirstChunkLeavesBeforeTheResponseEnds(t *testing.T) {
 	}
 	if reason := waitAppRelease(t, a); reason != "closed" {
 		t.Fatalf("release reason: %s", reason)
+	}
+}
+
+func TestAppStreamUnknownLengthStaysChunked(t *testing.T) {
+	backend, seen := streamBackend(t, http.StatusOK, nil, []string{"ok"}, 0, false)
+	_, server := testAppProxy(t, &testAppAuthority{endpoint: backend.URL, idle: 5 * time.Second, max: 30 * time.Second})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/apps/echo/stream/upload", io.NopCloser(strings.NewReader("payload")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("s", 32))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, _, _, headers, body := seen.snapshot()
+	if resp.StatusCode != 200 || body != "payload" || headers.Get("Content-Length") != "" {
+		t.Fatalf("status %d body %q headers %v", resp.StatusCode, body, headers)
 	}
 }
