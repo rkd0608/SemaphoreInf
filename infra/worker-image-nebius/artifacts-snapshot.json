@@ -11,6 +11,13 @@
     "url": "https://raw.githubusercontent.com/NVIDIA/cuda-checkpoint/<commit>/bin/x86_64_Linux/cuda-checkpoint",
     "sha256": "",
     "size": 0,
-    "pin_basis": "UNPINNED: NVIDIA ships cuda-checkpoint as a binary under the NVIDIA SDK EULA with no tags; replace <commit> with the reviewed commit (latest read: '615 Features', 2026-11-20) and pin sha256 and size. Licence review needed before it is baked into a worker image. Only GPU mode 'manual' needs it; CRIU 4.3's plugin calls the driver API itself on r580+."
+    "pin_basis": "UNPINNED: NVIDIA ships cuda-checkpoint as a binary under the NVIDIA SDK EULA with no tags; replace <commit> with the reviewed commit (latest read: '615 Features', 2026-11-20) and pin sha256 and size. Licence review needed before it is baked into a worker image. Only GPU mode 'manual' needs it; CRIU 4.3's plugin calls the driver API itself on r580+. Required, not optional, for the runsc path: gVisor's `runsc checkpoint --cuda-checkpoint-path` runs it inside the sandbox, so the agent bind-mounts it read-only into each runsc container."
+  },
+  "gvisor": {
+    "file": "gvisor.tar.zstd",
+    "url": "https://storage.googleapis.com/gvisor/releases/release/20261214.0/x86_64/gvisor.tar.zstd",
+    "sha256": "",
+    "size": 0,
+    "pin_basis": "UNPINNED: gVisor release-20261214.0 (GitHub release published 2026-12-16; read 2026-12-18). Releases ship as one tarball (runsc, containerd-shim-runsc-v1, gvisor-bin/); per-binary URLs return 404 for this release. Google publishes gvisor.tar.zstd.sha512 beside it (and SHA256SUMS/SHA512SUMS on the GitHub release). Pin sha256 and size from one approved download, check them against the published sha512, and record the read date. nvproxy at this release supports R595 only as 595.112.07 (595.112.13 is not listed). Only WORKER_SNAPSHOT_RUNSC=1 installs it."
   }
 }

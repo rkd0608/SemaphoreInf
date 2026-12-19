@@ -5,6 +5,28 @@ validation). **Nothing paid has run.** The R595 image is not built: `images.json
 `pending_bake`, and no placement uses it. The rollout below needs the user's fresh approval at
 each paid step.
 
+**Proposed amendment (ADR-153 gVisor decision, 2026-12-18; needs the user's decision before the
+R595 bake).** gVisor's nvproxy, which customer GPU containers and their snapshots now run on,
+supports a fixed list of drivers. At gVisor `release-20261214.0` (read 2026-12-18 in
+`pkg/sentry/devices/nvproxy/version.go`) the only supported R595 build is **595.112.07**; our
+pin **595.112.13 is not in the table at all**, so nvproxy refuses it, and its
+`--nvproxy-allow-unsupported-driver` flag does not help (it covers only versions registered as
+unsupported, and unknown versions "always fail to start").
+- **Proposed: bake 595.112.07 instead of 595.112.13.** The R595 image is not baked yet, so the
+  change costs no rebake. 595.112.07 is published with a `.sha256sum` (NVIDIA download server,
+  dated 2026-10-20). Before the swap, two checks are open: that `nvidia-fabricmanager` and
+  `libnvidia-nscq` `595.112.07-1ubuntu1` exist in NVIDIA's ubuntu2404 repository (only
+  `cuda-compat-13-2_595.112.07` was confirmed), and that no NVIDIA security bulletin names
+  595.112.13 as the fix for an issue in 595.112.07 (the bulletin search was not readable). CUDA
+  13.2 needs 595.45.04 or newer, so 595.112.07 serves the same apps. The worker's
+  `driver_version` and every catalog placement's declared driver move with it.
+- **Fallback:** keep 595.112.13 and start runsc with `--nvproxy-driver-version=595.112.07`, which
+  forces that ABI on an unlisted driver. gVisor documents this as not officially supported, and
+  whether the ABI matches is unverified; the paid gVisor evaluation would have to prove it.
+- Either way, gVisor releases move the list: pinning a driver and a gVisor release together is
+  part of every future driver change, and a driver change invalidates every snapshot (ADR-153).
+- Details: [`coldstart-c1-userns-restore-options.md`](../verification/coldstart-c1-userns-restore-options.md), "Driver pin for nvproxy".
+
 ## Context
 
 Nebius GPU workers boot an image baked from `infra/worker-ami/gpu/h100.json`. It pins NVIDIA
