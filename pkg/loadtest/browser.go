@@ -36,6 +36,10 @@ func ExecuteBrowser(ctx context.Context, w Workload, issue GrantIssuer, options 
 	for _, media := range w.Probe.Media {
 		controls = append(controls, media.Text)
 	}
+	setupTexts := make([]string, 0, len(w.Probe.Setup))
+	for _, m := range w.Probe.Setup {
+		setupTexts = append(setupTexts, m.Text)
+	}
 	runner, err := startLoadBrowser(ctx, options)
 	if err != nil {
 		return nil, Generator{}, err
@@ -53,6 +57,7 @@ func ExecuteBrowser(ctx context.Context, w Workload, issue GrantIssuer, options 
 				Previous: r.ReplacementOf, DurationMS: float64(duration) / float64(time.Millisecond), Behavior: action,
 				HandshakeMS: max(1, time.Until(deadline).Milliseconds()),
 				CadenceMS:   w.Probe.CadenceMS, MaxGapMS: w.Probe.MaxGapMS, Controls: controls, AttachDelayMS: r.AttachDelayMS,
+				Setup: setupTexts, Glass: w.Probe.GlassToGlass,
 			}
 			tries++
 			return runner.attempt(ctx, job, r)
@@ -89,6 +94,10 @@ type browserJob struct {
 	MaxGapMS      int      `json:"max_gap_ms"`
 	Controls      []string `json:"controls"`
 	AttachDelayMS int      `json:"attach_delay_ms,omitempty"`
+	// Setup texts are sent first when the control channel opens (glass probes).
+	Setup []string `json:"setup,omitempty"`
+	// Glass reads the burned-in clock stamp from decoded frames (Probe.GlassToGlass).
+	Glass bool `json:"glass,omitempty"`
 }
 
 type browserReply struct {

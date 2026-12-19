@@ -383,3 +383,24 @@ async fn a_model_that_cannot_connect_closes_the_stream() {
     let err = json_of(&mut ws, "runtime.error").await;
     assert_eq!(err["payload"]["code"], "invalid_world_command");
 }
+
+/// A model that wants the runtime to encode VP8, in a runtime built without the `video`
+/// feature: the stream closes with a reason that names the feature, and no frame is sent.
+#[cfg(not(feature = "video"))]
+#[tokio::test]
+async fn a_vp8_world_without_the_video_feature_closes_with_a_reason() {
+    let world = Arc::new(semafore_models::world::FakeWorld::video(30, 64, 48));
+    let (mut ws, welcome) = connect(world, json!(["world.stream"])).await;
+    assert_eq!(welcome["payload"]["world"]["codec"], "vp8", "{welcome}");
+    let closed = loop {
+        match next(&mut ws).await {
+            Msg::Json(v) if v["type"] == "world.status" && v["payload"]["state"] == "closed" => {
+                break v;
+            }
+            Msg::Json(_) => {}
+            Msg::Frame { .. } => panic!("no frame can be sent without an encoder"),
+        }
+    };
+    let reason = closed["payload"]["reason"].as_str().unwrap();
+    assert!(reason.contains("video feature"), "{reason}");
+}

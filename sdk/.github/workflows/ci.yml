@@ -27,6 +27,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: libvpx (BSD-3-Clause; the vp8 feature of semafore-media links it, Plan 40)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvpx-dev pkg-config
       - name: Format
         run: cargo fmt --all --check
       - name: Silero model (pinned by checksum; libopus builds with the runner's cmake)

@@ -14,13 +14,19 @@
 //!   and is delivered to the client's open Opus audio track (`track.open`, codec `opus`), and
 //!   spoken output is sent as Opus RTP, paced in real time, instead of binary frames. Output
 //!   audio of an invalidated generation that is still queued is dropped.
+//! - **Video** (optional, feature `video`): when the offer has a video section and the session
+//!   streams a runtime-encoded world (`world.codec` `vp8`), world frames go out as a VP8 RTP
+//!   track, paced by their `pts_ms`, instead of binary frames on the data channel. PLI/FIR
+//!   from the viewer force the encoder's next frame to a keyframe, and the egress bandwidth
+//!   estimate (TWCC, or REMB) sets its target bitrate. Frame headers (episode, seq,
+//!   `action_seq`) do not travel on RTP; `world.status` still reports episodes.
 
 mod hub;
 
 pub use hub::CONTROL_CHANNEL;
 
 use crate::audio::MediaPacket;
-use crate::link::{Inbound, LinkRx, LinkTx, run_link};
+use crate::link::{Inbound, LinkRx, LinkTx, VideoSignal, run_link};
 use crate::ws::{RESIDENT_EPOCH_HEADER, RESIDENT_SESSION_HEADER, Runtime, valid_session_id};
 use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
@@ -196,6 +202,7 @@ async fn run_signal(
         session_id,
         peer = opened.peer,
         rtp_audio = opened.rtp_audio,
+        rtp_video = opened.rtp_video,
         "webrtc peer answered"
     );
     let mut rx = PeerRx {
@@ -207,6 +214,8 @@ async fn run_signal(
         commands: webrtc.commands.clone(),
         peer: opened.peer,
         rtp_audio: opened.rtp_audio,
+        rtp_video: opened.rtp_video,
+        video_world: false,
         sink,
     };
     run_link(
@@ -279,6 +288,8 @@ impl LinkRx for PeerRx {
                 Some(PeerEvent::Text(text)) => Inbound::Text(text),
                 Some(PeerEvent::Binary(bytes)) => Inbound::Binary(bytes),
                 Some(PeerEvent::Audio { seq, payload }) => self.audio(seq, payload),
+                Some(PeerEvent::KeyframeRequest) => Inbound::Video(VideoSignal::Keyframe),
+                Some(PeerEvent::VideoBitrate(bps)) => Inbound::Video(VideoSignal::Bitrate(bps)),
                 None => Inbound::Closed,
             },
             msg = self.signal.next() => match msg {
@@ -316,11 +327,19 @@ struct PeerTx {
     commands: mpsc::Sender<Command>,
     peer: u64,
     rtp_audio: bool,
+    /// The peer negotiated a VP8 video section.
+    rtp_video: bool,
+    /// The session's world stream is runtime-encoded VP8 (from `runtime.welcome`): world
+    /// frames go on the video track.
+    video_world: bool,
     sink: SplitSink<WebSocket, Message>,
 }
 
 impl LinkTx for PeerTx {
     async fn send_text(&mut self, text: String) -> bool {
+        if self.rtp_video && text.contains("\"runtime.welcome\"") {
+            self.video_world = welcome_world_codec(&text).as_deref() == Some("vp8");
+        }
         // Queued output audio of an invalidated generation must not be played.
         if self.rtp_audio
             && text.contains("\"output.invalidated\"")
@@ -367,6 +386,16 @@ impl LinkTx for PeerTx {
     }
 
     async fn send_binary(&mut self, frame: Vec<u8>) -> bool {
+        if self.video_world
+            && let Ok(world) = binary::decode_world(&frame)
+        {
+            let cmd = Command::Video {
+                peer: self.peer,
+                pts_ms: world.pts_ms,
+                vp8: world.payload.to_vec(),
+            };
+            return self.commands.send(cmd).await.is_ok();
+        }
         let cmd = Command::Data {
             peer: self.peer,
             binary: true,
@@ -379,6 +408,21 @@ impl LinkTx for PeerTx {
         let _ = self.commands.send(Command::Close { peer: self.peer }).await;
         let _ = self.sink.send(close(code, reason)).await;
     }
+}
+
+/// `payload.world.codec` of a `runtime.welcome` frame.
+fn welcome_world_codec(text: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    if v.get("type")?.as_str()? != "runtime.welcome" {
+        return None;
+    }
+    Some(
+        v.get("payload")?
+            .get("world")?
+            .get("codec")?
+            .as_str()?
+            .to_owned(),
+    )
 }
 
 /// The generation an `output.invalidated` frame closes.

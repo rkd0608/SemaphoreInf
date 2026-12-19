@@ -2840,9 +2840,12 @@ dependencies = [
 name = "semafore-media"
 version = "0.1.1"
 dependencies = [
+ "cc",
  "opus",
+ "pkg-config",
  "proptest",
  "thiserror",
+ "tracing",
  "tract-onnx",
 ]
 

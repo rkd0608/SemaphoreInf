@@ -5,10 +5,18 @@
 //! never wait: one the transport has not taken yet is dropped, and frame `seq` gaps show it.
 //! Frames of an episode older than the newest `reset` are never sent, and neither are frames
 //! that arrive while the stream is paused (a model that cannot pause keeps generating).
+//!
+//! A model that declares [`FrameCodec::Vp8`] hands over raw RGB24/I420 frames and this task
+//! encodes them (feature `video`): one VP8 encoder per session on its own thread, fed through a
+//! one-frame slot (drop, never queue). The first frame of each episode is a keyframe, and so is
+//! the next frame after any keyframe request ([`VideoFeedback`]: WebRTC PLI/FIR, a new
+//! attachment) or after an encoded frame the transport could not take (a WebSocket client
+//! cannot decode past a missing frame).
 
 use semafore_core::protocol::binary::{self, WorldFrame as WireFrame};
 use semafore_core::protocol::{WorldCapabilities, WorldCodec, WorldOutputFormat};
 use semafore_core::reducer::Event;
+use semafore_media::video::VideoFeedback;
 use semafore_models::world::{
     FrameCodec, WorldAction, WorldControl, WorldEvent, WorldModel, WorldSetup,
 };
@@ -59,6 +67,7 @@ pub(crate) fn output_format(model: &dyn WorldModel) -> WorldOutputFormat {
             FrameCodec::Png => WorldCodec::Png,
             FrameCodec::Webp => WorldCodec::Webp,
             FrameCodec::Rgb24 => WorldCodec::Rgb24,
+            FrameCodec::Vp8 => WorldCodec::Vp8,
         },
         width: format.width,
         height: format.height,
@@ -79,6 +88,7 @@ pub(crate) fn spawn(
     setup: WorldSetup,
     out: mpsc::Sender<Vec<u8>>,
     events: mpsc::Sender<Event>,
+    video: Arc<VideoFeedback>,
     cancel: CancellationToken,
 ) -> WorldLink {
     let (actions, actions_rx) = watch::channel(None);
@@ -87,6 +97,7 @@ pub(crate) fn spawn(
         model,
         out,
         events,
+        video,
         cancel,
     };
     tokio::spawn(task.run(setup, actions_rx, commands_rx));
@@ -97,12 +108,43 @@ struct Stream {
     model: Arc<dyn WorldModel>,
     out: mpsc::Sender<Vec<u8>>,
     events: mpsc::Sender<Event>,
+    video: Arc<VideoFeedback>,
     cancel: CancellationToken,
+}
+
+/// Where a frame goes: straight to the transport, or through the session's encoder.
+enum Sink {
+    Direct,
+    #[cfg(feature = "video")]
+    Encoded(crate::video::WorldEncoder),
 }
 
 impl Stream {
     async fn closed(&self, reason: String) {
         let _ = self.events.send(Event::WorldClosed { reason }).await;
+    }
+
+    /// How frames reach the client, from the model's declared codec.
+    fn sink(&self) -> Result<Sink, String> {
+        let format = self.model.format();
+        if !format.codec.runtime_encoded() {
+            return Ok(Sink::Direct);
+        }
+        #[cfg(feature = "video")]
+        {
+            crate::video::WorldEncoder::start(
+                format,
+                self.out.clone(),
+                self.events.clone(),
+                self.video.clone(),
+            )
+            .map(Sink::Encoded)
+        }
+        #[cfg(not(feature = "video"))]
+        {
+            let _ = &self.video;
+            Err("this runtime was built without the video feature (libvpx)".into())
+        }
     }
 
     async fn run(
@@ -123,6 +165,14 @@ impl Stream {
                 return self.closed(format!("connect failed: {e}")).await;
             }
         };
+        #[cfg_attr(not(feature = "video"), allow(unused_variables))]
+        let sink = match self.sink() {
+            Ok(s) => s,
+            Err(reason) => {
+                tracing::warn!(reason, "world stream cannot start");
+                return self.closed(reason).await;
+            }
+        };
         let (mut episode, mut paused, mut dropped) = (1u64, false, 0u64);
         loop {
             tokio::select! {
@@ -136,6 +186,10 @@ impl Stream {
                     let control = match cmd {
                         WorldCommand::Reset { episode: next, prompt, seed } => {
                             (episode, paused) = (next, false);
+                            #[cfg(feature = "video")]
+                            if let Sink::Encoded(enc) = &sink {
+                                enc.reset(next);
+                            }
                             WorldControl::Reset {
                                 episode: next,
                                 setup: WorldSetup { prompt, image: None, seed },
@@ -156,6 +210,14 @@ impl Stream {
                 ev = conn.events.recv() => match ev {
                     Some(WorldEvent::Frame(f)) => {
                         if f.episode != episode || paused {
+                            continue;
+                        }
+                        #[cfg(feature = "video")]
+                        if let Sink::Encoded(enc) = &sink {
+                            if enc.stopped() {
+                                return self.closed("the video encoder stopped".into()).await;
+                            }
+                            enc.submit(f);
                             continue;
                         }
                         let bytes = binary::encode_world(&WireFrame {

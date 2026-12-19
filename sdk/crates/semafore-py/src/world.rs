@@ -36,6 +36,8 @@ fn codec(name: &str) -> PyResult<FrameCodec> {
         "png" => FrameCodec::Png,
         "webp" => FrameCodec::Webp,
         "rgb24" => FrameCodec::Rgb24,
+        // Raw RGB24/I420 frames that the runtime encodes to VP8.
+        "vp8" => FrameCodec::Vp8,
         other => return Err(value_err(format!("unknown world codec {other:?}"))),
     })
 }

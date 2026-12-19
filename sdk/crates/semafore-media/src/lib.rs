@@ -14,6 +14,8 @@
 //! - `opus` (feature `opus`, on by default): Opus packets through the reference libopus.
 //! - `silero` (feature `silero`): Silero VAD on tract, behind the [`vad::Vad`] trait.
 //! - [`segment`]: speakable segments (sentences, long clauses) from streamed model text.
+//! - [`video`]: raw frames, RGB → I420, drop-not-queue encoder hand-off and the encoder trait;
+//!   VP8 through libvpx with feature `vp8`, an NVENC placeholder with feature `nvenc`.
 
 pub mod aec;
 pub mod jitter;
@@ -26,3 +28,4 @@ pub mod segment;
 pub mod silero;
 pub mod turn;
 pub mod vad;
+pub mod video;

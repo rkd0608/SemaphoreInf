@@ -12,6 +12,45 @@ const post = (path, data) => fetch(path, {
 const milliseconds = () => performance.now();
 const stamp = value => new Date(performance.timeOrigin + value).toISOString();
 
+// Glass-to-glass stamp (semafore_media::video::stamp): 40 square cells across the top of the
+// frame, each width/40 pixels: white, black (sync), 32 bits of the source's Unix ms clock modulo
+// 2^32, then 6 bits of a frame counter, most significant bit first, white = 1.
+const STAMP_CELLS = 40;
+export function readStamp(rgba, width) {
+  const cell = Math.max(4, Math.floor(width / STAMP_CELLS));
+  if (width < STAMP_CELLS * 4) return undefined;
+  const sample = index => {
+    const cx = index * cell + Math.floor(cell / 2), cy = Math.floor(cell / 2);
+    let sum = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const i = ((cy + dy) * width + cx + dx) * 4;
+        sum += 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
+      }
+    }
+    return sum / 9;
+  };
+  const white = sample(0), black = sample(1);
+  if (white < black + 64) return undefined;
+  const threshold = (white + black) / 2;
+  let clock = 0, counter = 0;
+  for (let index = 2; index < 34; index++) clock = clock * 2 + (sample(index) > threshold ? 1 : 0);
+  for (let index = 34; index < STAMP_CELLS; index++) counter = counter * 2 + (sample(index) > threshold ? 1 : 0);
+  return {clock, counter};
+}
+
+// Signed milliseconds from a stamp's clock to a Unix ms time, modulo 2^32.
+export function stampDelay(clock, unixMs) {
+  const wrap = 2 ** 32;
+  let delay = ((Math.floor(unixMs) % wrap) - clock + wrap) % wrap;
+  if (delay >= wrap / 2) delay -= wrap;
+  return delay;
+}
+
+function percentile(sorted, p) {
+  return sorted[Math.min(sorted.length - 1, Math.round((sorted.length - 1) * p))];
+}
+
 async function attempt(job) {
   const r = {id: job.id, sent: 0, received: 0,
     decoded_color_changes: 0, max_gap_ms: 0, healthy_seconds: 0, missed_send_ticks: 0,
@@ -27,6 +66,7 @@ async function attempt(job) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 8;
   const pixels = canvas.getContext("2d", {willReadFrequently: true});
+  const glass = {delays: [], last: undefined, gaps: 0};
   const start = milliseconds();
   r.requested_at = stamp(start);
   let admission, firstInput, firstFrame, lastFrame, channel, frameRequest, result;
@@ -39,15 +79,39 @@ async function attempt(job) {
     r.max_gap_ms = Math.max(r.max_gap_ms, gap);
     if (!job.max_gap_ms || gap <= job.max_gap_ms) r.healthy_seconds += gap / 1000;
   }
-  function frame(time) {
+  // A decoded frame's stamp: its delay from generation to expected display, and counter gaps.
+  function glassColor(metadata) {
+    const width = metadata.width || video.videoWidth;
+    const cell = Math.max(4, Math.floor(width / STAMP_CELLS));
+    if (canvas.width !== width || canvas.height !== cell) {
+      canvas.width = width;
+      canvas.height = cell;
+    }
+    pixels.drawImage(video, 0, 0, width, cell, 0, 0, width, cell);
+    const read = readStamp(pixels.getImageData(0, 0, width, cell).data, width);
+    if (!read) return "";
+    const shown = performance.timeOrigin + (metadata.expectedDisplayTime ?? milliseconds());
+    glass.delays.push(stampDelay(read.clock, shown));
+    if (glass.last !== undefined) {
+      const step = (read.counter - glass.last + 64) % 64;
+      if (step > 1 && step < 32) glass.gaps += step - 1;
+    }
+    glass.last = read.counter;
+    return "stamp";
+  }
+  function frame(time, metadata) {
     if (stopped || time > serviceDeadline) return;
     frameRequest = video.requestVideoFrameCallback(frame);
     if (firstInput === undefined) return;
-    pixels.drawImage(video, 0, 0, 8, 8);
-    const [red, green, blue] = pixels.getImageData(4, 4, 1, 1).data;
     let color = "";
-    if (red > 150 && green < 80 && blue < 80) color = "red";
-    if (blue > 150 && red < 80 && green < 80) color = "blue";
+    if (job.glass) {
+      color = glassColor(metadata);
+    } else {
+      pixels.drawImage(video, 0, 0, 8, 8);
+      const [red, green, blue] = pixels.getImageData(4, 4, 1, 1).data;
+      if (red > 150 && green < 80 && blue < 80) color = "red";
+      if (blue > 150 && red < 80 && green < 80) color = "blue";
+    }
     if (!color) return;
     observedColors.add(color);
     if (firstFrame === undefined) {
@@ -87,6 +151,10 @@ async function attempt(job) {
       async configurePeer(peer, signal) {
         peer.addTransceiver("video", {direction: "recvonly"});
         channel = peer.createDataChannel("control");
+        // A Semafore runtime needs runtime.hello first on the control channel.
+        if (job.setup?.length) {
+          channel.addEventListener("open", () => job.setup.forEach(text => channel.send(text)), {once: true});
+        }
         peer.ontrack = event => {
           video.srcObject = event.streams[0] || new MediaStream([event.track]);
           frameRequest = video.requestVideoFrameCallback(frame);
@@ -105,13 +173,13 @@ async function attempt(job) {
     serviceDeadline = deadline;
     const step = job.cadence_ms;
     const send = () => {
-      if (channel.readyState !== "open") return false;
+      if (channel.readyState !== "open" || !job.controls.length) return false;
       channel.send(job.controls[r.sent % job.controls.length]);
       r.sent++;
       return true;
     };
     let next = ready + step;
-    while (!disconnected && next < deadline) {
+    while (!disconnected && next < deadline && job.controls.length) {
       await waitForTime(next, connectionLost.signal);
       if (disconnected) break;
       const now = milliseconds();
@@ -137,6 +205,14 @@ async function attempt(job) {
     if (r.received > 1) {
       r.timing = {presented_frame_interval_mean_ms: (lastFrame - firstFrame) / (r.received - 1)};
     }
+    if (job.glass && glass.delays.length) {
+      const sorted = [...glass.delays].sort((a, b) => a - b);
+      Object.assign(r.timing ??= {}, {
+        glass_to_glass_p50_ms: percentile(sorted, 0.5), glass_to_glass_p95_ms: percentile(sorted, 0.95),
+        glass_to_glass_p99_ms: percentile(sorted, 0.99), glass_to_glass_max_ms: sorted[sorted.length - 1],
+        glass_frames: sorted.length, glass_counter_gaps: glass.gaps,
+      });
+    }
     try {
       const stats = await result.peer.getStats();
       for (const transport of stats.values()) {
@@ -161,7 +237,7 @@ async function attempt(job) {
       r.reason = disconnected;
     } else if (firstFrame === undefined) {
       r.outcome = "no_media";
-      r.reason = "no decoded fixture frame";
+      r.reason = job.glass ? "no decoded frame with a readable stamp" : "no decoded fixture frame";
     } else if (job.max_gap_ms && r.max_gap_ms > job.max_gap_ms) {
       r.outcome = "media_stall";
       r.reason = "decoded frame gap exceeded max_gap_ms";

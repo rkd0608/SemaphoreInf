@@ -19,6 +19,16 @@ type Timing struct {
 	StreamEvents     int      `json:"stream_events,omitempty"`
 	StreamEventsPerS *float64 `json:"stream_events_per_s,omitempty"`
 	StreamSpanMS     *float64 `json:"stream_span_ms,omitempty"`
+	// Glass-to-glass (Probe.GlassToGlass): the burned-in generation clock to the browser's
+	// expected display time of each decoded frame, per session.
+	GlassToGlassP50MS *float64 `json:"glass_to_glass_p50_ms,omitempty"`
+	GlassToGlassP95MS *float64 `json:"glass_to_glass_p95_ms,omitempty"`
+	GlassToGlassP99MS *float64 `json:"glass_to_glass_p99_ms,omitempty"`
+	GlassToGlassMaxMS *float64 `json:"glass_to_glass_max_ms,omitempty"`
+	// GlassFrames counts decoded frames with a readable stamp; GlassCounterGaps counts frames
+	// the stamp counter shows were generated but never displayed.
+	GlassFrames      int `json:"glass_frames,omitempty"`
+	GlassCounterGaps int `json:"glass_counter_gaps,omitempty"`
 }
 
 // TimingSummary keeps unlike clocks and protocol phases in separate distributions.
@@ -30,13 +40,17 @@ type TimingSummary struct {
 	ReconnectUseful  Distribution `json:"fresh_reconnect_request_to_useful_ms"`
 	TTFT             Distribution `json:"ttft_ms"`
 	StreamEventsPerS Distribution `json:"stream_events_per_s"`
+	// GlassToGlassP50 and GlassToGlassP95 are distributions of each session's glass-to-glass
+	// median and 95th percentile.
+	GlassToGlassP50 Distribution `json:"glass_to_glass_p50_ms"`
+	GlassToGlassP95 Distribution `json:"glass_to_glass_p95_ms"`
 	// ServerSetup is the gateway's reported setup stages, one distribution per stage
 	// (plan 24 A1), when the gateway answered with them.
 	ServerSetup map[string]Distribution `json:"server_setup_ms,omitempty"`
 }
 
 func summarizeTiming(results []Result) *TimingSummary {
-	var ping, echo, ice, frame, reconnect, ttft, rate []float64
+	var ping, echo, ice, frame, reconnect, ttft, rate, glass50, glass95 []float64
 	setup := map[string][]float64{}
 	for _, r := range results {
 		for stage, value := range r.ServerSetupMS {
@@ -53,6 +67,8 @@ func summarizeTiming(results []Result) *TimingSummary {
 				{r.Timing.FrameIntervalMS, &frame},
 				{r.Timing.TTFTMS, &ttft},
 				{r.Timing.StreamEventsPerS, &rate},
+				{r.Timing.GlassToGlassP50MS, &glass50},
+				{r.Timing.GlassToGlassP95MS, &glass95},
 			} {
 				if sample.value != nil {
 					*sample.dst = append(*sample.dst, *sample.value)
@@ -63,13 +79,14 @@ func summarizeTiming(results []Result) *TimingSummary {
 			reconnect = append(reconnect, ms(r.FirstMediaAt.Sub(r.RequestedAt)))
 		}
 	}
-	if len(ping)+len(echo)+len(ice)+len(frame)+len(reconnect)+len(ttft)+len(rate)+len(setup) == 0 {
+	if len(ping)+len(echo)+len(ice)+len(frame)+len(reconnect)+len(ttft)+len(rate)+len(glass50)+len(glass95)+len(setup) == 0 {
 		return nil
 	}
 	out := &TimingSummary{
 		WebSocketPeerRTT: distribution(ping), MatchedEcho: distribution(echo), ICEPairRTT: distribution(ice),
 		FrameInterval: distribution(frame), ReconnectUseful: distribution(reconnect),
 		TTFT: distribution(ttft), StreamEventsPerS: distribution(rate),
+		GlassToGlassP50: distribution(glass50), GlassToGlassP95: distribution(glass95),
 	}
 	if len(setup) > 0 {
 		out.ServerSetup = make(map[string]Distribution, len(setup))

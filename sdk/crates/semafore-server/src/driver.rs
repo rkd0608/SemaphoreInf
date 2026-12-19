@@ -106,6 +106,9 @@ pub struct Session {
     /// Binary world frames for the client come out here (with `world.stream`). The producer
     /// never waits: read promptly or frames are dropped.
     pub world_out: mpsc::Receiver<Vec<u8>>,
+    /// Keyframe requests and bandwidth estimates for the session's video encoder (a
+    /// runtime-encoded world stream). Transports write; the encoder reads before each frame.
+    pub video: Arc<semafore_media::video::VideoFeedback>,
     pub handle: SessionHandle,
     pub task: JoinHandle<SessionExit>,
     shutdown: CancellationToken,
@@ -261,12 +264,14 @@ pub fn start_session_with_models(
         None => (None, None),
     };
     // The world runs only when the reducer has a stream (negotiated, with a format).
+    let video = semafore_media::video::VideoFeedback::new();
     let world = match world {
         Some(w) if reducer.world_state().is_some() => Some(crate::world::spawn(
             w,
             opts.world_setup.clone(),
             world_out_tx,
             events_tx.clone(),
+            video.clone(),
             root.clone(),
         )),
         _ => None,
@@ -313,6 +318,7 @@ pub fn start_session_with_models(
         images: images_tx,
         media_out: media_out_rx,
         world_out: world_out_rx,
+        video,
         handle,
         task,
         shutdown: root,

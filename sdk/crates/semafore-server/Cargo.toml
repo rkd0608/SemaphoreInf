@@ -15,6 +15,9 @@ rust-version.workspace = true
 silero = ["semafore-media/silero"]
 # WebRTC transport (ICE lite, DTLS, SCTP data channel, Opus RTP) through str0m.
 webrtc = ["dep:str0m"]
+# Runtime-encoded video (world streams declaring `FrameCodec::Vp8`) through libvpx; with
+# `webrtc` it is also sent as a VP8 RTP track.
+video = ["semafore-media/vp8"]
 
 [dependencies]
 semafore-core.workspace = true
@@ -37,6 +40,10 @@ tokio-tungstenite.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 # The WebRTC tests drive a real client peer.
 str0m.workspace = true
+
+[[example]]
+name = "glass_world"
+required-features = ["webrtc", "video"]
 
 [lints]
 workspace = true
