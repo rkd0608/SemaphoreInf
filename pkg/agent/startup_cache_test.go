@@ -26,14 +26,14 @@ func newMemorySource() *memoryCacheSource {
 	return &memoryCacheSource{records: map[string]StartupCacheRecord{}, objects: map[string][]byte{}}
 }
 
-func (s *memoryCacheSource) Lookup(_ context.Context, key string) (StartupCacheRecord, bool, error) {
+func (s *memoryCacheSource) Lookup(_ context.Context, _ string, key string) (StartupCacheRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.records[key]
 	return rec, ok, s.lookErr
 }
 
-func (s *memoryCacheSource) Fetch(_ context.Context, rec StartupCacheRecord, path string) error {
+func (s *memoryCacheSource) Fetch(_ context.Context, _ string, rec StartupCacheRecord, path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fetches++
@@ -44,7 +44,7 @@ func (s *memoryCacheSource) Fetch(_ context.Context, rec StartupCacheRecord, pat
 	return os.WriteFile(path, body, 0o600)
 }
 
-func (s *memoryCacheSource) Store(_ context.Context, rec StartupCacheRecord, path string) error {
+func (s *memoryCacheSource) Store(_ context.Context, _ string, rec StartupCacheRecord, path string) error {
 	if s.storeErr != nil {
 		return s.storeErr
 	}

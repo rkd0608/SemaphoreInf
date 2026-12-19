@@ -51,14 +51,15 @@ func (r StartupCacheRecord) validate() error {
 }
 
 // StartupCacheSource is the worker's channel to the cache registry and object store. The
-// worker never chooses the organization: the source is bound to the replica's.
+// worker never chooses the organization: the directory resolves it from the replica, which
+// this agent epoch must own.
 type StartupCacheSource interface {
 	// Lookup returns the cache registered for key, if any.
-	Lookup(ctx context.Context, key string) (StartupCacheRecord, bool, error)
+	Lookup(ctx context.Context, replica, key string) (StartupCacheRecord, bool, error)
 	// Fetch writes the archive to path, verified against the record's size and SHA-256.
-	Fetch(ctx context.Context, rec StartupCacheRecord, path string) error
+	Fetch(ctx context.Context, replica string, rec StartupCacheRecord, path string) error
 	// Store uploads the archive at path and registers it under rec.Key.
-	Store(ctx context.Context, rec StartupCacheRecord, path string) error
+	Store(ctx context.Context, replica string, rec StartupCacheRecord, path string) error
 }
 
 // StartupCaches restores and captures startup caches under Root, an operator-private
@@ -81,6 +82,7 @@ type StartupCacheMount struct {
 	Reason string
 	// Env is the default library cache variables for the container.
 	Env      []string
+	replica  string
 	limit    int64
 	capture  bool
 	restored bool
@@ -113,7 +115,7 @@ func (c *StartupCaches) Prepare(ctx context.Context, replica string, spec appspe
 	}
 	cache := spec.Startup.Cache
 	m := &StartupCacheMount{Source: dir, Target: cache.MountPath(), Key: key, Outcome: StartupCacheMiss,
-		Env: StartupCacheEnv(spec), limit: cache.Limit(), capture: cache.CaptureAfterReady() && key != ""}
+		Env: StartupCacheEnv(spec), replica: replica, limit: cache.Limit(), capture: cache.CaptureAfterReady() && key != ""}
 	switch {
 	case key == "":
 		m.Reason = "unkeyed"
@@ -126,7 +128,7 @@ func (c *StartupCaches) Prepare(ctx context.Context, replica string, spec appspe
 }
 
 func (c *StartupCaches) restore(ctx context.Context, m *StartupCacheMount) {
-	rec, found, err := c.Source.Lookup(ctx, m.Key)
+	rec, found, err := c.Source.Lookup(ctx, m.replica, m.Key)
 	switch {
 	case err != nil:
 		m.Reason, m.capture = "lookup_failed", false
@@ -159,7 +161,7 @@ func (c *StartupCaches) fetchAndExtract(ctx context.Context, m *StartupCacheMoun
 		return err
 	}
 	if err := verifyArchive(archive, rec); err != nil {
-		if err := c.Source.Fetch(ctx, rec, archive); err != nil {
+		if err := c.Source.Fetch(ctx, m.replica, rec, archive); err != nil {
 			return err
 		}
 		if err := verifyArchive(archive, rec); err != nil {
@@ -256,7 +258,7 @@ func (c *StartupCaches) Capture(ctx context.Context, m *StartupCacheMount) (bool
 	}
 	rec := StartupCacheRecord{Key: m.Key, ArchiveSHA256: hex.EncodeToString(h.Sum(nil)), ArchiveBytes: counter.n,
 		ContentBytes: manifest.ContentBytes, Files: len(manifest.Files), ManifestSHA256: digest}
-	if err := c.Source.Store(ctx, rec, tmp.Name()); err != nil {
+	if err := c.Source.Store(ctx, m.replica, rec, tmp.Name()); err != nil {
 		return false, err
 	}
 	m.Outcome = StartupCacheCaptured

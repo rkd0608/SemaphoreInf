@@ -403,7 +403,7 @@ func runAgentCommand(dir appdir.AgentDirectory, secret []byte, id, advertise, re
 	if err != nil {
 		return fmt.Errorf("agent container limits: %w", err)
 	}
-	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts, agentMetrics, limits, nil, nil, nil)
+	return runAgent(ctx, dir, secret, id, advertise, agentPorts{base: basePort, iceBase: iceBasePort}, false, layout, ttl, artifacts, agentMetrics, limits, nil, nil, nil, "")
 }
 
 type remoteRuntimeSecrets interface {
@@ -432,7 +432,7 @@ func (p agentPorts) iceBinding(spec appspec.Spec, advertise string, slot int) (*
 // isolateEgress confines each exact replica to its own internal network (prepared workers).
 func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id, advertise string, ports agentPorts, isolateEgress bool,
 	layout []slotPlan, ttl time.Duration, artifacts *appartifact.LocalStore, agentMetrics *appdir.AgentMetrics, limits agent.ContainerLimits,
-	placementAuth agent.PlacementRegistryAuth, serving *appdir.ServingSet, prefetch *agent.ImagePrefetch,
+	placementAuth agent.PlacementRegistryAuth, serving *appdir.ServingSet, prefetch *agent.ImagePrefetch, cacheRoot string,
 ) error {
 	basePort, claimPort := ports.base, ports.claim
 	if basePort < 1 || basePort+len(layout)-1 > 65535 {
@@ -472,12 +472,13 @@ func runAgent(ctx context.Context, dir appdir.AgentDirectory, secret []byte, id,
 			}
 			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ICE: ice, Limits: limits})
 		},
-		NewExactReplica: func(_ context.Context, slot int, organization string, spec appspec.Spec, image appspec.ResolvedImage, secrets appsecret.RuntimeSecretLoader) (appcontrol.ManagedReplica, error) {
+		NewExactReplica: func(start context.Context, slot int, organization string, spec appspec.Spec, image appspec.ResolvedImage, secrets appsecret.RuntimeSecretLoader) (appcontrol.ManagedReplica, error) {
 			ice, err := ports.iceBinding(spec, advertise, slot)
 			if err != nil {
 				return nil, err
 			}
-			return agent.NewAppReplica(spec, agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ResolvedImage: &image, ArtifactStore: artifacts, Organization: organization, LoadSecrets: secrets, IsolateEgress: isolateEgress, ICE: ice, Limits: limits})
+			opts := agent.AppReplicaOptions{HostPort: basePort + slot, GPUs: layout[slot].gpus, Labels: labels, BaselineWaitS: 60, ResolvedImage: &image, ArtifactStore: artifacts, Organization: organization, LoadSecrets: secrets, IsolateEgress: isolateEgress, ICE: ice, Limits: limits}
+			return agent.NewAppReplica(spec, withStartupCache(start, dir, cacheRoot, opts))
 		},
 		Reap: func(ctx context.Context) (int, error) {
 			return agent.ReapLabelled(ctx, "docker", "semaphore.agent", id)

@@ -55,6 +55,11 @@ type agentRequest struct {
 	Image           string                      `json:"image,omitempty"`
 	Generation      int64                       `json:"generation,omitempty"`
 	ReleaseEvidence *appcontrol.ReleaseEvidence `json:"release_evidence,omitempty"`
+	// Startup cache transport (ADR-153, startup_cache.go).
+	CacheKey     string                     `json:"cache_key,omitempty"`
+	StartupCache *appdir.StartupCacheRecord `json:"startup_cache,omitempty"`
+	CacheChunk   *StartupCacheChunk         `json:"cache_chunk,omitempty"`
+	Outcome      string                     `json:"outcome,omitempty"`
 }
 
 type claimResponse struct {

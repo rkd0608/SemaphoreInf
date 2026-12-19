@@ -95,19 +95,39 @@ charge. The monthly loss count-back still uses the constant.
   declare neither and launch unchanged. `aws-gpu-l4.json` and `aws-gpu-a10g.json` declare
   `scratch` and a 1000 MiB/s root. Check their AMI snapshot size before using them.
 
+### 6. Cache transport (prepared workers)
+
+- **Agent API** (`pkg/appapi/startup_cache.go`), on the long-lived epoch credential (the
+  20-minute `aw_` artifact credential would expire before a capture that runs after
+  readiness). The directory resolves org and app from the replica the epoch owns, so a worker
+  never names either.
+  - `startup_cache_lookup`: the record, plus a 15-minute signed versioned grant for the archive
+    in the owner's org (own org, or the catalog owner's for a catalog cache).
+  - `startup_cache_upload`: starts or resumes the upload, or signs one chunk.
+  - `startup_cache_register`: completes the upload, which re-hashes every chunk against the
+    manifest, and registers only a completed archive. A worker cannot set the catalog flag.
+  - `startup_cache_outcome`: hit, miss or captured on the start timeline.
+- An archive is stored as a one-file artifact bundle (`startup-cache.tar.zst`) in the owner
+  org's object store, through the same upload, completion and grant path as weights.
+  Without an object store (local directories) the actions answer 503 and starts go uncached.
+- **Worker side:** `appartifact.FetchObjectFile` downloads whole or multi-part objects in
+  parallel (16 streams) and accepts them only at the exact size and SHA-256.
+  `PutObjectChunk` uploads 16 MiB chunks through signed grants. `PreparedWorkerClient`
+  gains `LookupStartupCache`, `StoreStartupCache` (resumes; skips a completed upload) and
+  `RecordStartupCacheOutcome`.
+- **Agent loop:** `appdir.StartingReplica(ctx)` gives the replica factory the epoch and
+  replica ID. `cmd/sema-app` binds a per-replica source (`withStartupCache`), uses
+  `NvidiaSMIGPUFacts`, and keeps archives under `<artifact root>/../startup-cache`. A replica
+  that started on a miss is captured once it has stayed ready for
+  `StartupCaptureDelay` (default 60 s, which covers the gateway's first probes), with a
+  30-minute capture timeout.
+
 ## Not built (seams)
 
-- **Cache transport.** Nothing yet implements `agent.StartupCacheSource` over the network.
-  Planned shape: agent-API actions on the long-lived agent credential (the 20-minute `aw_`
-  worker artifact credential is too short to cover capture after readiness):
-  `startup_cache_lookup` (record plus download grants from `ObjectStore.DownloadGrantsUntil` on
-  a one-file manifest), `startup_cache_upload` (start/sign/complete), `startup_cache_register`
-  (after `VerifyCompleted`) and `startup_cache_outcome`. The worker client would implement the
-  interface. `cmd/sema-app` would then pass `StartupCaches{Root: <scratch>/startup-cache}`,
-  `GPUFacts: NvidiaSMIGPUFacts` and `ReportStartupCache`, and trigger capture after readiness, the
-  gateway probe and a quiet period. Placement copies of caches (ADR-112) come after that. Until
-  this lands, no worker mounts a cache: the spec block validates and the default env is set only
-  when a cache mounts.
+- Shared hosts (`shared_worker.go`) do not get the cache yet. Only prepared workers do.
+- Placement copies (ADR-112): caches are stored and served from the home object store only.
+- No eviction: registered archives stay in the org's object store (and count against its
+  quota) until removed by hand. Retention only prunes upload chunks.
 - `app status` prints the start timeline JSON with `startup_cache`. The console screen has no
   cache column yet.
 - Scratch planning estimates the compressed image size and cache size (16 GiB + 10 GiB for GPU,
@@ -118,7 +138,10 @@ charge. The monthly loss count-back still uses the constant.
 
 ## Offline verification
 
-- `go test -race` for `pkg/agent`, `pkg/appspec`, `pkg/appcontrol`, `pkg/provider/...`,
+- `go test -race` for `pkg/agent`, `pkg/appspec`, `pkg/appcontrol`, `pkg/appartifact`,
+  `pkg/appapi` (transport round trip over HTTP: two-chunk upload, completion check, register,
+  lookup, parallel fetch; refusals for foreign replica, other epoch, wrong size or digest,
+  oversized archive, missing object store), `pkg/provider/...`,
   `pkg/directory/appdir` (with `SEMA_TEST_PG` against local Postgres 17: registry org
   scoping, catalog exception, epoch fence, timeline outcomes, measured p95 charged) and
   `cmd/sema-app` (docs reference regenerated for the new spec fields).

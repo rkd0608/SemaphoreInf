@@ -121,6 +121,9 @@ type AgentConfig struct {
 	// GPUSampleDirectory, turns GPU sampling off.
 	SampleGPUs SampleGPUFunc
 	Logger     *slog.Logger
+	// StartupCaptureDelay is how long a replica stays ready before a cache miss is captured
+	// (ADR-153); zero means one minute.
+	StartupCaptureDelay time.Duration
 	// Metrics, when set, records start, recycle and lease outcomes (OPS-04).
 	Metrics *AgentMetrics
 }
@@ -424,10 +427,10 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 						return a.cfg.LoadRuntimeSecrets(ctx, a.member, row.ID)
 					}
 				}
-				replica, err = a.cfg.NewExactReplica(start, i, rec.TenantID, spec, *rec.ResolvedImage, secrets)
+				replica, err = a.cfg.NewExactReplica(WithStartingReplica(start, a.member, row.ID), i, rec.TenantID, spec, *rec.ResolvedImage, secrets)
 			}
 		} else {
-			replica, err = a.cfg.NewReplica(start, i, spec)
+			replica, err = a.cfg.NewReplica(WithStartingReplica(start, a.member, row.ID), i, spec)
 		}
 	}
 	a.mu.Lock()
@@ -453,6 +456,7 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 		a.cfg.Metrics.startFinished(nil, err, phase, false)
 		if err == nil {
 			a.refreshServing(ctx)
+			a.scheduleStartupCapture(ctx, i, replica)
 		}
 	} else if a.startup != nil {
 		a.cfg.Metrics.startFinished(err, nil, phase, checkpointFailed)
