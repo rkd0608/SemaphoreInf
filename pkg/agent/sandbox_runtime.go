@@ -74,11 +74,9 @@ func (s SandboxRuntime) CheckHost(hostDriver string, daemonJSON []byte) (snapsho
 	if !ok {
 		return snapshot.NvproxyChoice{}, fmt.Errorf("agent: docker has no runtime %q registered", s.Docker)
 	}
-	var flags []string
-	for _, a := range rt.RuntimeArgs {
-		if v, ok := strings.CutPrefix(strings.TrimLeft(a, "-"), "nvproxy-driver-version="); ok {
-			flags = append(flags, v)
-		}
+	flags, err := nvproxyDriverFlags(rt.RuntimeArgs)
+	if err != nil {
+		return snapshot.NvproxyChoice{}, fmt.Errorf("agent: runtime %q: %w", s.Docker, err)
 	}
 	want := []string{}
 	if c.Flag != "" {
@@ -133,4 +131,29 @@ func (s SandboxRuntime) VerifySandboxRuntime(inspect []byte, sharedHost, catalog
 		return fmt.Errorf("agent: container runs under unexpected runtime %q", got)
 	}
 	return nil
+}
+
+// nvproxyDriverFlags returns every --nvproxy-driver-version value in runsc's args, in both the
+// "--flag=value" and the split "--flag value" forms (Go's flag package accepts either, with one
+// or two dashes).
+func nvproxyDriverFlags(args []string) ([]string, error) {
+	var flags []string
+	for i := 0; i < len(args); i++ {
+		name := strings.TrimLeft(args[i], "-")
+		if name == args[i] {
+			continue // not a flag
+		}
+		if v, ok := strings.CutPrefix(name, "nvproxy-driver-version="); ok {
+			flags = append(flags, v)
+			continue
+		}
+		if name == "nvproxy-driver-version" {
+			if i+1 >= len(args) {
+				return nil, errors.New("--nvproxy-driver-version has no value")
+			}
+			flags = append(flags, args[i+1])
+			i++
+		}
+	}
+	return flags, nil
 }

@@ -35,11 +35,23 @@ func (NoHook) Resume(context.Context) error { return nil }
 
 // newClient returns an HTTP client that never keeps a connection open: CRIU refuses to dump an
 // established TCP connection unless told to, and a snapshot must hold no client connection.
+// It never follows a redirect: a hook is a fixed loopback endpoint, and a customer engine's
+// redirect must not steer the platform's request anywhere else.
 func newClient(timeout time.Duration) *http.Client {
 	return &http.Client{
-		Timeout:   timeout,
-		Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil},
+		Timeout:       timeout,
+		Transport:     &http.Transport{DisableKeepAlives: true, Proxy: nil},
+		CheckRedirect: noRedirect,
 	}
+}
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// noRedirectClient returns c, or a copy of it that does not follow redirects.
+func noRedirectClient(c *http.Client) *http.Client {
+	cp := *c
+	cp.CheckRedirect = noRedirect
+	return &cp
 }
 
 // VLLMSleep uses vLLM's built-in sleep mode (server started with --enable-sleep-mode and
@@ -57,7 +69,7 @@ func (VLLMSleep) Name() string { return "vllm-sleep-1" }
 
 func (v VLLMSleep) client() *http.Client {
 	if v.Client != nil {
-		return v.Client
+		return noRedirectClient(v.Client)
 	}
 	return newClient(120 * time.Second)
 }
@@ -167,9 +179,9 @@ func (h HTTPHook) call(ctx context.Context, raw string) error {
 	if err != nil {
 		return err
 	}
-	client := h.Client
-	if client == nil {
-		client = newClient(120 * time.Second)
+	client := newClient(120 * time.Second)
+	if h.Client != nil {
+		client = noRedirectClient(h.Client)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
