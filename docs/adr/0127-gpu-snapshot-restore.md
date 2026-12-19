@@ -10,6 +10,13 @@ go/no-go** after a desk study and one time-boxed GPU spike (paid, fresh approval
 - Engines provide sleep/wake and pause/resume hooks.
 - The safety rules and go/no-go criteria below are unchanged.
 
+**Amended (user, 2026-12-18: "I like the gVisor option. So lets build it"). Runtime per tenant class.**
+- **Customer containers:** snapshot and restore through gVisor `runsc --nvproxy` (`runsc checkpoint` after the engine pause hook and the CUDA checkpoint API; `runsc restore`). The containerd/CRIU mechanism below is not used for customer code.
+- **Semafore catalog engines:** runc + CRIU + `cuda-checkpoint` in a hardened container with no user namespace (option E), until the gVisor path passes its evaluation.
+- **Dropped:** restoring into a userns-remapped container (option A).
+- A snapshot records its runtime (runc/CRIU or runsc), the tool versions and, for runsc, the nvproxy driver ABI; a restore on a different runtime, version or driver is a miss that falls back to a normal start with a reason.
+- The go/no-go criteria below are run once per runtime.
+
 ## Context
 
 - vLLM startup is 56.9 s, about 87% of the 65.4 s vLLM recycle (Phase 2b, `--enforce-eager`).

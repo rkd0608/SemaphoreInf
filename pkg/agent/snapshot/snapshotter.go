@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// ContainerRuntime is the part of runc the snapshotter needs.
+// ContainerRuntime is the part of runc (or runsc, with GPUModeRunsc) the snapshotter needs.
 type ContainerRuntime interface {
 	Pids(ctx context.Context, id string) ([]int, error)
 	Checkpoint(ctx context.Context, id string, o CheckpointOpts) error
@@ -118,6 +118,21 @@ func (e *FallbackError) Unwrap() error { return e.Err }
 
 func fallback(reason string, err error) error { return &FallbackError{Reason: reason, Err: err} }
 
+// dumpPhase and restorePhase name the runtime step on the start timeline.
+func (s *Snapshotter) dumpPhase() string {
+	if s.Mode == GPUModeRunsc {
+		return "runsc_checkpoint"
+	}
+	return "criu_dump"
+}
+
+func (s *Snapshotter) restorePhase() string {
+	if s.Mode == GPUModeRunsc {
+		return "runsc_restore"
+	}
+	return "criu_restore"
+}
+
 func (s *Snapshotter) now() time.Time {
 	if s.Now != nil {
 		return s.Now()
@@ -156,7 +171,7 @@ func (s *Snapshotter) validate() error {
 		return errors.New("snapshot: snapshotter needs a runtime, facts, a rootfs layer and a work root")
 	}
 	switch s.Mode {
-	case GPUModePlugin:
+	case GPUModePlugin, GPUModeRunsc:
 	case GPUModeManual:
 		if s.GPU == nil || s.CUDAProcs == nil || s.NsPid == nil {
 			return errors.New("snapshot: manual GPU mode needs cuda-checkpoint, a CUDA process lister and a PID mapper")
@@ -187,6 +202,9 @@ func (s *Snapshotter) Checkpoint(ctx context.Context, req CheckpointRequest) (Ma
 	facts, err := s.Facts.Read(ctx, req.GPUUUIDs)
 	if err != nil {
 		return Manifest{}, err
+	}
+	if (s.Mode == GPUModeRunsc) != facts.runsc() {
+		return Manifest{}, fmt.Errorf("snapshot: GPU mode %s does not match host facts runtime %q", s.Mode, facts.Runtime)
 	}
 	key, err := Key(req.Identity, facts)
 	if err != nil {
@@ -243,9 +261,9 @@ func (s *Snapshotter) Checkpoint(ctx context.Context, req CheckpointRequest) (Ma
 			s.gpuRestore(ctx, gpuPids)
 		}
 		_ = hook.Resume(ctx)
-		return Manifest{}, fmt.Errorf("snapshot: CRIU dump: %w", err)
+		return Manifest{}, fmt.Errorf("snapshot: %s: %w", s.dumpPhase(), err)
 	}
-	clock.mark("criu_dump")
+	clock.mark(s.dumpPhase())
 	if err := s.Layer.Capture(ctx, req.ContainerID, filepath.Join(staging, diffFile)); err != nil {
 		return Manifest{}, fmt.Errorf("snapshot: capture writable layer: %w", err)
 	}
@@ -377,7 +395,7 @@ func (s *Snapshotter) Restore(ctx context.Context, req RestoreRequest) (Result, 
 		_ = s.Runtime.Delete(ctx, req.NewID)
 		return Result{}, fallback(ReasonRestore, err)
 	}
-	clock.mark("criu_restore")
+	clock.mark(s.restorePhase())
 	if s.Mode == GPUModeManual {
 		pids, err := s.restoredCUDAPids(ctx, req.NewID, m.CUDANsPids)
 		if err == nil {

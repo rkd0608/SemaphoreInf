@@ -27,7 +27,14 @@ func TestParse(t *testing.T) {
 	if cfg.WorkRoot != "/var/lib/semafore-snapshot" || cfg.Port != 8000 || cfg.ReadyTimeout != 20*time.Minute {
 		t.Errorf("defaults %+v", cfg)
 	}
-	for _, bad := range [][]string{{"--mount", "/only"}, {"--mount", "/a:/b:rw"}, {"--unknown"}} {
+	if cfg.Runtime != "runc" || !cfg.Harden || cfg.MemoryBytes != 160<<30 || cfg.PIDs != 32768 || cfg.TmpfsMB != 16<<10 {
+		t.Errorf("runtime and hardening defaults %+v", cfg)
+	}
+	cfg, _, _, err = parse([]string{"--runtime", "runsc", "--nvproxy-driver-version", "595.112.07", "--harden=false", "--memory-gib", "64", "--requires-root"})
+	if err != nil || cfg.Runtime != "runsc" || cfg.NvproxyDriverVersion != "595.112.07" || cfg.Harden || cfg.MemoryBytes != 64<<30 || !cfg.RequiresRoot || cfg.CudaCheckpointHost != "/usr/local/bin/cuda-checkpoint" {
+		t.Errorf("runsc flags %+v %v", cfg, err)
+	}
+	for _, bad := range [][]string{{"--mount", "/only"}, {"--mount", "/a:/b:rw"}, {"--unknown"}, {"--memory-gib", "0"}} {
 		if _, _, _, err := parse(bad); err == nil {
 			t.Errorf("%v accepted", bad)
 		}

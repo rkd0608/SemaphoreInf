@@ -218,3 +218,49 @@ Tests (`go test -race ./pkg/agent/snapshot/... ./cmd/sema-snapshot-spike/`): pas
 - If it fails: record why, and stop C2's snapshot part (ADR-153).
 
 **Teardown:** the VM stays up until the user says to tear it down, per standing instruction.
+
+### 8a. gVisor evaluation on the same VM (re-quoted 2026-12-18, ADR-153 Amended)
+
+The user chose gVisor for customer snapshots (2026-12-18), so the paid evaluation now covers both runtimes. They run **on the same VM, back to back**: the runc run above first, then a runsc run with the same models and the same protocol (`sema-snapshot-spike --runtime runsc`, hardened profile on).
+
+**Driver for the VM:** install **595.112.07**, not ADR-148's 595.112.13.
+- nvproxy at gVisor `release-20261214.0` supports only 595.112.07 in the R595 branch. CRIU's CUDA plugin works on either (it needs ≥ 580).
+- So one driver serves both runs, and the comparison is not skewed by a driver change.
+- This needs one approved download pin of the 595.112.07 `.run` (published with a `.sha256sum`) and of the gVisor tarball, besides the CRIU pins.
+- Optional extra hour: reinstall 595.112.13 and repeat the 0.6B runsc restores with `--nvproxy-driver-version=595.112.07`, to decide ADR-148's fallback.
+
+**runsc run, after the runc run:**
+1. `WORKER_SNAPSHOT_RUNSC=1 provision-snapshot.sh`: install runsc, register the Docker runtime, check AppArmor.
+2. **Docker integration check, ≈ 0.5 h.** `docker run --runtime runsc --gpus 1` under the worker's `userns-remap` daemon, plus `nvidia-smi` and a vLLM health check, records whether runsc needs `--userns=host`. The spike itself drives runsc directly, so this is the one step that exercises the ADR-131 path.
+3. **Per-engine overhead, fresh starts on both runtimes, 3 starts each:**
+   - container create to ready;
+   - prompt time (`reference_generate_s`);
+   - GPU memory after load.
+   - Measured for Qwen3-0.6B, Qwen3-8B and Qwen3-TTS (TTS informational without track A's hooks).
+4. **Restore protocol under runsc:**
+   - Qwen3-0.6B, then Qwen3-8B: 30 restores with the page cache dropped, then 10 warm restores.
+   - The ADR-127 criteria plus `hardened_profile`. Compared with the runc numbers: p50 and p95 restore, image size, `generate_s` after restore.
+5. Known gVisor limits to watch:
+   - CUDA IPC handles and multicast (gvisor/gvisor#16723);
+   - `cudaMallocManaged` under KVM (we use systrap);
+   - multi-GPU is out of scope on a 1-GPU VM.
+
+**Quote at $4.50/GPU-h list:**
+
+| Part | GPU hours | GPU cost |
+|---|---|---|
+| runc run (§8 above) | 10 | $45.00 |
+| runsc install and Docker check | 1 | $4.50 |
+| Per-engine overhead, both runtimes | 2 | $9.00 |
+| runsc restore protocol, 0.6B and 8B | 5 | $22.50 |
+| **Total, one VM** | **18** | **$81.00** |
+| Optional: forced ABI on 595.112.13 | +1 | +$4.50 |
+
+- Cap: **≈ $100**, which covers the 5×93 GiB network SSD over the longer run, boot and driver time, and slack. As before, the cap holds by cutting GPU hours: the runsc restore protocol shrinks to 0.6B only, not more spend.
+- Kept up afterwards, the VM still costs $4.50/h (≈ $108/day) until the user says to tear it down.
+- No stage dependency.
+
+**Exit criteria for gVisor:**
+- The same ADR-127 set under runsc, plus the hardened check.
+- Per-engine overhead recorded: steady-state prompt time within 10% of runc, as a target rather than a gate. The user decides on a worse number.
+- If runsc fails while runc passes: catalog engines go ahead on runc + option E (ADR-153 Amended), and customer snapshots wait. The failure reason and the gVisor issue are recorded.

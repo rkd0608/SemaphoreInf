@@ -96,3 +96,10 @@ deliberately unpinned: `fetch_artifacts.py` refuses it until one approved downlo
 each file's SHA-256 and size. App containers keep starting through Docker with userns-remap;
 only the `sema-snapshot-spike` runner uses the snapshot path. Requirements and open questions
 are in `docs/verification/coldstart-c1-snapshot-desk-study.md`.
+
+With `WORKER_SNAPSHOT_RUNSC=1` the same script also installs gVisor `release-20261214.0` (runsc
+with nvproxy, from the `gvisor` entry in `artifacts-snapshot.json`, unpinned until an approved
+download) and registers it with Docker as runtime `runsc`, for customer GPU containers on shared
+hosts and their snapshots (ADR-153 and ADR-127 Amended, 2026-12-18). It requires
+`cuda-checkpoint`, and it refuses a driver nvproxy does not list: at that release the only R595
+build is 595.112.07, not ADR-148's 595.112.13 (see ADR-148's proposed amendment).

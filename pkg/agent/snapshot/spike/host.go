@@ -9,13 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/semaphoreinf/platform/pkg/agent/hardening"
 
 	"github.com/semaphoreinf/platform/pkg/agent/snapshot"
 )
@@ -39,6 +44,37 @@ type HostConfig struct {
 	ReadyTimeout time.Duration
 	// SMCount overrides the CUDA probe of the GPU's SM count.
 	SMCount int
+	// Runtime is RuntimeRunc (CRIU; catalog engines) or RuntimeRunsc (gVisor with nvproxy;
+	// customer containers). The ADR-127 protocol is the same for both.
+	Runtime              string
+	RunscBin             string // default "runsc"
+	NvproxyDriverVersion string // forced nvproxy ABI, e.g. 595.112.07; empty uses the host driver
+	// CudaCheckpointHost is the host's cuda-checkpoint, bind-mounted read-only into a runsc
+	// container, where gVisor runs it (default /usr/local/bin/cuda-checkpoint).
+	CudaCheckpointHost string
+	// Harden runs every container under the option E profile (package hardening) and checks
+	// each fresh and restored instance against it.
+	Harden       bool
+	RequiresRoot bool  // the engine declares it needs root: Setup refuses under Harden
+	MemoryBytes  int64 // container memory limit under Harden; default 160 GiB
+	PIDs         int64 // container pids limit under Harden; default 32768
+	TmpfsMB      int   // /tmp size under Harden; default 16 GiB (engine compile caches live there)
+}
+
+// Runtimes.
+const (
+	RuntimeRunc  = "runc"
+	RuntimeRunsc = "runsc"
+)
+
+// cudaCheckpointInContainer is where a runsc container sees the host's cuda-checkpoint.
+const cudaCheckpointInContainer = "/opt/semafore/bin/cuda-checkpoint"
+
+// containerRuntime is what the spike drives: runc or runsc.
+type containerRuntime interface {
+	snapshot.ContainerRuntime
+	Start(ctx context.Context, id, bundle, logPath, pidFile string) error
+	Exec(ctx context.Context, id string, argv ...string) ([]byte, error)
 }
 
 // ReasonProbe is recorded when a restored container never answers the ready probe.
@@ -55,7 +91,9 @@ var (
 type Host struct {
 	cfg      HostConfig
 	runner   snapshot.Runner
-	runc     snapshot.Runc
+	rt       containerRuntime
+	profile  *hardening.Profile
+	hostFS   fs.FS // the host root, for checking runc containers
 	layer    snapshot.OverlayLayer
 	facts    *snapshot.FactsReader
 	snap     *snapshot.Snapshotter
@@ -87,16 +125,54 @@ func NewHost(cfg HostConfig, runner snapshot.Runner) (*Host, error) {
 	if cfg.ReadyTimeout == 0 {
 		cfg.ReadyTimeout = 20 * time.Minute
 	}
-	if cfg.Mode == "" {
-		cfg.Mode = snapshot.GPUModePlugin
+	if cfg.Runtime == "" {
+		cfg.Runtime = RuntimeRunc
 	}
 	h := &Host{
-		cfg: cfg, runner: runner,
-		runc:   snapshot.Runc{Root: filepath.Join(cfg.WorkRoot, "runc"), Runner: runner},
+		cfg: cfg, runner: runner, hostFS: os.DirFS("/"),
 		client: &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil}},
 		logs:   filepath.Join(cfg.WorkRoot, "logs"),
 	}
 	h.facts = &snapshot.FactsReader{Runner: runner, SMCounts: map[string]int{}}
+	switch cfg.Runtime {
+	case RuntimeRunc:
+		if cfg.Mode == "" {
+			cfg.Mode = snapshot.GPUModePlugin
+		}
+		if cfg.Mode == snapshot.GPUModeRunsc {
+			return nil, errors.New("spike: GPU mode runsc needs --runtime runsc")
+		}
+		h.rt = snapshot.Runc{Root: filepath.Join(cfg.WorkRoot, "runc"), Runner: runner}
+	case RuntimeRunsc:
+		if cfg.Mode != "" && cfg.Mode != snapshot.GPUModePlugin && cfg.Mode != snapshot.GPUModeRunsc {
+			return nil, fmt.Errorf("spike: GPU mode %s does not apply to runsc; gVisor drives cuda-checkpoint", cfg.Mode)
+		}
+		cfg.Mode = snapshot.GPUModeRunsc
+		if cfg.CudaCheckpointHost == "" {
+			cfg.CudaCheckpointHost = "/usr/local/bin/cuda-checkpoint"
+		}
+		rs := snapshot.Runsc{
+			Bin: cfg.RunscBin, Root: filepath.Join(cfg.WorkRoot, "runsc"), Runner: runner,
+			NvproxyDriverVersion: cfg.NvproxyDriverVersion, CUDACheckpointPath: cudaCheckpointInContainer,
+			OCISeccomp: cfg.Harden, DebugLogDir: filepath.Join(cfg.WorkRoot, "logs", "runsc"),
+		}
+		h.rt = rs
+		h.facts.Runsc = &rs
+	default:
+		return nil, fmt.Errorf("spike: runtime %q is not runc or runsc", cfg.Runtime)
+	}
+	if cfg.Harden {
+		if cfg.MemoryBytes == 0 {
+			cfg.MemoryBytes = 160 << 30
+		}
+		if cfg.PIDs == 0 {
+			cfg.PIDs = 32768
+		}
+		if cfg.TmpfsMB == 0 {
+			cfg.TmpfsMB = 16 << 10
+		}
+	}
+	h.cfg = cfg
 	if cfg.SMCount > 0 {
 		h.facts.SMCounts[cfg.GPUUUID] = cfg.SMCount
 	}
@@ -124,17 +200,11 @@ func (h *Host) Setup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	criuConf := filepath.Join(h.cfg.WorkRoot, "criu.conf")
-	noPlugins := filepath.Join(h.cfg.WorkRoot, "criu-no-plugins")
-	if err := os.MkdirAll(noPlugins, 0o700); err != nil {
-		return fmt.Errorf("spike: create %s: %w", noPlugins, err)
-	}
-	conf, err := snapshot.CRIUConfig(h.cfg.Mode, noPlugins)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(criuConf, []byte(conf), 0o600); err != nil {
-		return fmt.Errorf("spike: write CRIU config: %w", err)
+	criuConf := ""
+	if h.cfg.Runtime == RuntimeRunc {
+		if criuConf, err = h.writeCRIUConfig(); err != nil {
+			return err
+		}
 	}
 	cdiData, err := os.ReadFile(h.cfg.CDIPath)
 	if err != nil {
@@ -149,13 +219,26 @@ func (h *Host) Setup(ctx context.Context) error {
 		args = append(append([]string{}, img.Entrypoint...), img.Cmd...)
 	}
 	env := append(append([]string{}, img.Env...), "VLLM_SERVER_DEV_MODE=1", "VLLM_WORKER_MULTIPROC_METHOD=spawn", "HF_HUB_OFFLINE=1")
+	if h.cfg.Harden {
+		// A read-only root: home and caches go to the tmpfs /tmp.
+		env = append(env, "HOME=/tmp", "XDG_CACHE_HOME=/tmp/.cache")
+	}
+	mounts := slices.Clone(h.cfg.Mounts)
+	if h.cfg.Runtime == RuntimeRunsc {
+		mounts = append(mounts, snapshot.Mount{Source: h.cfg.CudaCheckpointHost, Dest: cudaCheckpointInContainer, ReadOnly: true})
+	}
 	spec, err := snapshot.BuildSpec(template, snapshot.SpecInput{
 		Args: args, Env: append(env, h.cfg.Env...), Cwd: img.WorkingDir, Hostname: "semafore-snapshot",
-		HostNetwork: true, Mounts: h.cfg.Mounts, ShmBytes: 16 << 30, NoFile: 1 << 20,
+		HostNetwork: true, Mounts: mounts, ShmBytes: 16 << 30, NoFile: 1 << 20,
 		CRIUConfigPath: criuConf, CDI: cdi, StatDevice: snapshot.StatDevice,
 	})
 	if err != nil {
 		return err
+	}
+	if h.cfg.Harden {
+		if spec, err = h.harden(ctx, spec, img, lower, cdi); err != nil {
+			return err
+		}
 	}
 	sum := sha256.Sum256(spec)
 	h.identity = snapshot.Identity{
@@ -168,13 +251,89 @@ func (h *Host) Setup(ctx context.Context) error {
 	h.layer = snapshot.OverlayLayer{Root: filepath.Join(h.cfg.WorkRoot, "containers"), Lower: lower, Spec: spec, Runner: h.runner}
 	h.snap = &snapshot.Snapshotter{
 		Enabled: true, Store: snapshot.Store{Root: filepath.Join(h.cfg.WorkRoot, "store")},
-		Runtime: h.runc, Mode: h.cfg.Mode,
+		Runtime: h.rt, Mode: h.cfg.Mode,
 		GPU:       snapshot.CudaCheckpoint{Runner: h.runner, LockTimeoutMs: 30000},
 		CUDAProcs: h.cudaProcs(), NsPid: snapshot.ProcNsPid,
 		Hook:  snapshot.VLLMSleep{BaseURL: h.baseURL()},
 		Facts: h.facts, Layer: h.layer, WorkRoot: filepath.Join(h.cfg.WorkRoot, "criu-work"),
 	}
 	return nil
+}
+
+func (h *Host) writeCRIUConfig() (string, error) {
+	criuConf := filepath.Join(h.cfg.WorkRoot, "criu.conf")
+	noPlugins := filepath.Join(h.cfg.WorkRoot, "criu-no-plugins")
+	if err := os.MkdirAll(noPlugins, 0o700); err != nil {
+		return "", fmt.Errorf("spike: create %s: %w", noPlugins, err)
+	}
+	conf, err := snapshot.CRIUConfig(h.cfg.Mode, noPlugins)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(criuConf, []byte(conf), 0o600); err != nil {
+		return "", fmt.Errorf("spike: write CRIU config: %w", err)
+	}
+	return criuConf, nil
+}
+
+// harden resolves the image's user, builds the option E profile, writes it into the bundle
+// spec and loads the AppArmor profile. An engine that needs root is refused here.
+func (h *Host) harden(ctx context.Context, spec []byte, img imageConfig, lower string, cdi snapshot.CDIEdits) ([]byte, error) {
+	passwd, _ := os.ReadFile(filepath.Join(lower, "etc", "passwd"))
+	group, _ := os.ReadFile(filepath.Join(lower, "etc", "group"))
+	uid, gid, err := hardening.ResolveUser(img.User, passwd, group, h.cfg.RequiresRoot)
+	if err != nil {
+		return nil, err
+	}
+	p := hardening.Profile{
+		UID: uid, GID: gid, TmpfsMB: h.cfg.TmpfsMB, PIDs: h.cfg.PIDs, MemoryBytes: h.cfg.MemoryBytes,
+		Arch: runtime.GOARCH, AppArmorProfile: hardening.DefaultAppArmorProfile,
+	}
+	for _, m := range h.cfg.Mounts {
+		if !m.ReadOnly {
+			p.WritableMounts = append(p.WritableMounts, m.Dest)
+		}
+	}
+	for _, d := range cdi.DeviceNodes {
+		p.Devices = append(p.Devices, d.Path)
+	}
+	out, err := hardening.ApplyOCI(spec, p)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := hardening.LoadAppArmor(ctx, h.runner, filepath.Join(h.cfg.WorkRoot, "apparmor"), p.AppArmorProfile); err != nil {
+		return nil, err
+	}
+	h.profile = &p
+	return out, nil
+}
+
+// CheckProfile implements ProfileChecker when Harden is on. A runc container is checked from
+// the host (/proc and cgroup v2, every process); a runsc container by its bundle spec and the
+// status of its init process read inside the sandbox.
+func (h *Host) CheckProfile(ctx context.Context, inst Instance) ([]string, error) {
+	if h.profile == nil {
+		return nil, nil
+	}
+	if h.cfg.Runtime == RuntimeRunsc {
+		problems := hardening.CheckSpec(h.layer.Spec, *h.profile)
+		status, err := h.rt.Exec(ctx, inst.ID, "cat", "/proc/1/status")
+		if err != nil {
+			return nil, fmt.Errorf("read sandbox status: %w", err)
+		}
+		return append(problems, hardening.CheckStatus(status, *h.profile)...), nil
+	}
+	pids, err := h.rt.Pids(ctx, inst.ID)
+	if err != nil {
+		return nil, err
+	}
+	var problems []string
+	for _, pid := range pids {
+		for _, p := range hardening.Check(h.hostFS, pid, *h.profile) {
+			problems = append(problems, fmt.Sprintf("pid %d: %s", pid, p))
+		}
+	}
+	return problems, nil
 }
 
 func (h *Host) cudaProcs() snapshot.SMIProcesses {
@@ -213,6 +372,7 @@ type imageConfig struct {
 	Cmd        []string `json:"Cmd"`
 	Env        []string `json:"Env"`
 	WorkingDir string   `json:"WorkingDir"`
+	User       string   `json:"User"`
 }
 
 func (h *Host) imageConfig(ctx context.Context) (imageConfig, error) {
@@ -251,7 +411,7 @@ func (h *Host) FreshStart(ctx context.Context, id string) (Instance, error) {
 		return Instance{}, err
 	}
 	log := filepath.Join(h.logs, id+".log")
-	if err := h.runc.Start(ctx, id, bundle, log, filepath.Join(h.logs, id+".pid")); err != nil {
+	if err := h.rt.Start(ctx, id, bundle, log, filepath.Join(h.logs, id+".pid")); err != nil {
 		_ = h.layer.Remove(ctx, id)
 		return Instance{}, err
 	}
@@ -271,7 +431,7 @@ func (h *Host) FreshStart(ctx context.Context, id string) (Instance, error) {
 
 // probeSMCount asks CUDA, through torch in the engine image, for the GPU's SM count.
 func (h *Host) probeSMCount(ctx context.Context, id string) error {
-	out, err := h.runc.Exec(ctx, id, "python3", "-c", "import torch; print(torch.cuda.get_device_properties(0).multi_processor_count)")
+	out, err := h.rt.Exec(ctx, id, "python3", "-c", "import torch; print(torch.cuda.get_device_properties(0).multi_processor_count)")
 	if err != nil {
 		return fmt.Errorf("spike: SM count probe (pass --sm-count instead): %w", err)
 	}
@@ -364,7 +524,21 @@ func (h *Host) Generate(ctx context.Context, inst Instance, p Prompt) (string, e
 
 // Processes implements Driver.
 func (h *Host) Processes(ctx context.Context, inst Instance) (int, error) {
-	pids, err := h.runc.Pids(ctx, inst.ID)
+	if h.cfg.Runtime == RuntimeRunsc {
+		// Sandbox processes are not host processes: ask nvidia-smi inside the sandbox.
+		out, err := h.rt.Exec(ctx, inst.ID, "nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader")
+		if err != nil {
+			return 0, err
+		}
+		n := 0
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.TrimSpace(line) != "" {
+				n++
+			}
+		}
+		return n, nil
+	}
+	pids, err := h.rt.Pids(ctx, inst.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -385,7 +559,7 @@ func (h *Host) WriteMarker(ctx context.Context, inst Instance, m string) error {
 	if err != nil {
 		return err
 	}
-	_, err = h.runc.Exec(ctx, inst.ID, "sh", "-c", "echo session > "+p)
+	_, err = h.rt.Exec(ctx, inst.ID, "sh", "-c", "echo session > "+p)
 	return err
 }
 
@@ -395,7 +569,7 @@ func (h *Host) HasMarker(ctx context.Context, inst Instance, m string) (bool, er
 	if err != nil {
 		return false, err
 	}
-	out, err := h.runc.Exec(ctx, inst.ID, "sh", "-c", "if [ -e "+p+" ]; then echo present; else echo absent; fi")
+	out, err := h.rt.Exec(ctx, inst.ID, "sh", "-c", "if [ -e "+p+" ]; then echo present; else echo absent; fi")
 	if err != nil {
 		return false, err
 	}
@@ -410,7 +584,7 @@ func (h *Host) HasMarker(ctx context.Context, inst Instance, m string) (bool, er
 
 // Stop implements Driver: delete the container and its rootfs. An absent container is fine.
 func (h *Host) Stop(ctx context.Context, inst Instance) error {
-	if err := h.runc.Delete(ctx, inst.ID); err != nil && !strings.Contains(err.Error(), "does not exist") && !strings.Contains(err.Error(), "not exist") {
+	if err := h.rt.Delete(ctx, inst.ID); err != nil && !strings.Contains(err.Error(), "does not exist") && !strings.Contains(err.Error(), "not exist") {
 		return err
 	}
 	return h.layer.Remove(ctx, inst.ID)

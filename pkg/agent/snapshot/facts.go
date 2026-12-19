@@ -19,6 +19,9 @@ type FactsReader struct {
 	CudaCheckpointBin string // default "cuda-checkpoint"
 	Runner            Runner
 	SMCounts          map[string]int
+	// Runsc, when set, makes the facts gVisor's: the runsc release and the nvproxy ABI
+	// replace the CRIU and cuda-checkpoint versions.
+	Runsc *Runsc
 }
 
 var (
@@ -64,6 +67,15 @@ func (f FactsReader) Read(ctx context.Context, uuids []string) (HostFacts, error
 		g := gpus[i]
 		g.SMCount = f.SMCounts[u]
 		facts.GPUs = append(facts.GPUs, g)
+	}
+	if f.Runsc != nil {
+		v, err := f.Runsc.Version(ctx)
+		if err != nil {
+			return HostFacts{}, fmt.Errorf("snapshot: read runsc version: %w", err)
+		}
+		facts.Runtime, facts.Runsc = RuntimeRunsc, v
+		facts.NvproxyABI = orDefault(f.Runsc.NvproxyDriverVersion, driver)
+		return facts, nil
 	}
 	facts.CRIU = f.toolVersion(ctx, orDefault(f.CRIU, "criu"), "--version")
 	facts.CudaCheckpoint = f.toolVersion(ctx, orDefault(f.CudaCheckpointBin, "cuda-checkpoint"), "--help")
