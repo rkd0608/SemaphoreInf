@@ -2845,6 +2845,7 @@ dependencies = [
  "pkg-config",
  "proptest",
  "thiserror",
+ "tracing",
  "tract-onnx",
 ]
 

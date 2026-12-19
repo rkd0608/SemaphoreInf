@@ -130,6 +130,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: sdk
+      - name: libvpx (BSD-3-Clause; the vp8 feature of semafore-media links it, Plan 40)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvpx-dev pkg-config
       - name: Format
         run: cargo fmt --all --check
       - name: Silero model (pinned by checksum; libopus builds with the runner's cmake)

@@ -131,3 +131,47 @@ fn frames_of_another_size_are_refused() {
     let frame = I420Frame::black(32, 32, 0).unwrap();
     assert!(enc.encode(&frame, false).is_err());
 }
+
+#[test]
+fn odd_dimensions_round_trip() {
+    let (w, h) = (321, 241);
+    let mut cfg = EncoderConfig::realtime(w, h, 30);
+    cfg.bitrate_bps = 1_500_000;
+    let mut enc = Vp8Encoder::new(cfg).unwrap();
+    let mut dec = Vp8Decoder::new().unwrap();
+    for n in 0..10u64 {
+        let frame = I420Frame::from_rgb24(w, h, n * 33, &scene(w, h, n)).unwrap();
+        assert_eq!(frame.chroma_size(), (161, 121));
+        let out = enc
+            .encode(&frame, false)
+            .unwrap()
+            .expect("one frame per input");
+        let back = dec.decode(&out.data).unwrap().expect("decoded frame");
+        assert_eq!((back.width(), back.height()), (w, h));
+        let q = psnr(frame.y(), back.y());
+        assert!(q > 28.0, "frame {n} luma PSNR {q:.1} dB");
+    }
+}
+
+#[test]
+fn model_pts_going_back_or_jumping_keeps_encoding_and_is_carried_through() {
+    let (w, h) = (160, 120);
+    let mut enc = Vp8Encoder::new(EncoderConfig::realtime(w, h, 30)).unwrap();
+    let mut dec = Vp8Decoder::new().unwrap();
+    // An episode, a reset back to pts 0 (forced keyframe), then a huge forward jump.
+    let pts: Vec<u64> = (0..10)
+        .map(|n| 1_000 + n * 33)
+        .chain((0..10).map(|n| n * 33))
+        .chain((0..10).map(|n| u64::MAX / 2 + n * 33))
+        .collect();
+    for (i, &p) in pts.iter().enumerate() {
+        let frame = I420Frame::from_rgb24(w, h, p, &scene(w, h, i as u64)).unwrap();
+        let out = enc
+            .encode(&frame, i == 10)
+            .unwrap()
+            .expect("one frame per input");
+        assert_eq!(out.pts_ms, p, "frame {i}");
+        assert_eq!(out.keyframe, i == 0 || i == 10, "frame {i}");
+        assert!(dec.decode(&out.data).unwrap().is_some(), "frame {i}");
+    }
+}

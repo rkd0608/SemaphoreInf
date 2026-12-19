@@ -114,6 +114,12 @@ WebRTC bandwidth estimate.
   receives the world stream as a VP8 RTP track, every frame decodes, 30 frames span 0.7–1.5 s,
   and each of three PLIs produced a keyframe on the very next frame (about 33 ms, one frame
   interval; 0 inter frames before the keyframe in every round).
+  After review, a PLI/FIR (or a frame dropped in transport) gets at most one keyframe per
+  500 ms (`KEYFRAME_MIN_INTERVAL`). A request inside that window is held, not dropped. Resets,
+  new viewers and encode errors are never rate-limited. Under a PLI on every frame for 2 s the
+  test saw 4 keyframes, 503–540 ms apart. A PLI that arrives after the interval still got a
+  keyframe on the next frame (0 inter frames in all three rounds, 30–36 ms). The Chrome
+  glass-to-glass run after these changes measured 298 frames, p50 38 ms and p95 55 ms.
 - Chrome through the gateway (`pkg/gateway/app_webrtc_glass_test.go`,
   `TestGlassToGlassVP8ThroughGatewayWebRTC`): headless Chrome runs the ADR-076 browser load probe
   (`apps/clients/webrtc/load.mjs` via `loadtest.ExecuteBrowser`). It is admitted and signalled

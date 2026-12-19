@@ -316,7 +316,8 @@ fn inbound_event(
         #[cfg(feature = "webrtc")]
         Inbound::Video(signal) => {
             match signal {
-                VideoSignal::Keyframe => session.video.request_keyframe(),
+                // PLI/FIR, or a frame the peer replaced: rate-limited.
+                VideoSignal::Keyframe => session.video.request_keyframe_soon(),
                 VideoSignal::Bitrate(bps) => session.video.set_target_bitrate(bps),
             }
             return None;

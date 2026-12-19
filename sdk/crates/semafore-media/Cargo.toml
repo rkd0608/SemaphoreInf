@@ -24,6 +24,7 @@ nvenc = []
 
 [dependencies]
 thiserror.workspace = true
+tracing.workspace = true
 opus = { workspace = true, optional = true }
 tract-onnx = { workspace = true, optional = true }
 

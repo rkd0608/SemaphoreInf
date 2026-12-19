@@ -105,6 +105,10 @@ fn stride(width: usize) -> Result<c_int, VideoError> {
 pub struct Vp8Encoder {
     raw: *mut RawEncoder,
     config: EncoderConfig,
+    /// Frames given to libvpx so far. libvpx sees `frames * frame_ms` as pts, so its rate
+    /// control gets a steady clock even when model pts restart at a reset or jump; each output
+    /// frame carries its input's model pts.
+    frames: i64,
 }
 
 // SAFETY: the libvpx context is owned by this value and only used through `&mut self`; libvpx
@@ -138,7 +142,11 @@ impl Vp8Encoder {
         if rc != 0 || raw.is_null() {
             return Err(VideoError::Encoder(message(&error)));
         }
-        Ok(Self { raw, config })
+        Ok(Self {
+            raw,
+            config,
+            frames: 0,
+        })
     }
 
     fn last_error(&self) -> String {
@@ -179,7 +187,10 @@ impl VideoEncoder for Vp8Encoder {
             });
         }
         let (cw, _) = frame.chroma_size();
-        let pts = i64::try_from(frame.pts_ms).unwrap_or(i64::MAX);
+        let fps = self.config.fps.max(1);
+        // The same rounding as the shim's frame duration.
+        let frame_ms = i64::from(((1000 + fps / 2) / fps).max(1));
+        let pts = self.frames.saturating_mul(frame_ms);
         // SAFETY: the planes are valid for the frame's dimensions and strides, and live until
         // the call returns (libvpx copies or consumes them during vpx_codec_encode with no lag).
         let rc = unsafe {
@@ -198,11 +209,12 @@ impl VideoEncoder for Vp8Encoder {
         if rc != 0 {
             return Err(VideoError::Encoder(self.last_error()));
         }
+        self.frames = self.frames.saturating_add(1);
         // With no lookahead, one input yields at most one frame packet; join any extras.
         let mut out: Option<EncodedFrame> = None;
         loop {
             let mut data = std::ptr::null();
-            let (mut len, mut key, mut pts_out) = (0usize, 0 as c_int, 0i64);
+            let (mut len, mut key, mut encoder_pts) = (0usize, 0 as c_int, 0i64);
             // SAFETY: out-pointers are valid; the packet stays valid until the next encode.
             let got = unsafe {
                 sema_vp8_enc_next(
@@ -210,7 +222,7 @@ impl VideoEncoder for Vp8Encoder {
                     &raw mut data,
                     &raw mut len,
                     &raw mut key,
-                    &raw mut pts_out,
+                    &raw mut encoder_pts,
                 )
             };
             if got != 1 {
@@ -223,7 +235,8 @@ impl VideoEncoder for Vp8Encoder {
                 None => {
                     out = Some(EncodedFrame {
                         data: bytes.to_vec(),
-                        pts_ms: u64::try_from(pts_out).unwrap_or(0),
+                        // No lookahead: the packet is the frame just given.
+                        pts_ms: frame.pts_ms,
                         keyframe: key != 0,
                     });
                 }

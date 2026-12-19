@@ -48,6 +48,10 @@ const VIDEO_DESIRED_BITRATE_KBPS: u64 = 4_000;
 const VIDEO_BITRATE_SHARE: f64 = 0.85;
 /// The 90 kHz RTP clock of video, per millisecond.
 const VIDEO_RTP_PER_MS: u64 = 90;
+/// Frame interval assumed until two frames have been seen (30 fps).
+const VIDEO_DEFAULT_INTERVAL_MS: u64 = 33;
+/// A forward pts step larger than this is a discontinuity, not a frame interval.
+const VIDEO_MAX_STEP_MS: u64 = 1_000;
 
 /// What a peer's link hears from the hub. The receiver ends when the peer is gone.
 #[derive(Debug)]
@@ -120,34 +124,53 @@ struct QueuedVideo {
 }
 
 /// Maps model pts to wall-clock due times and a continuous 90 kHz RTP clock.
-#[derive(Default)]
 struct VideoClock {
     /// Wall clock and pts of the anchor frame.
     anchor: Option<(Instant, u64)>,
-    /// RTP time of pts 0 in the current pts epoch (episodes restart pts at 0).
+    /// RTP time of pts 0 in the current pts epoch (episodes restart pts at 0). RTP time wraps.
     rtp_base: u64,
     last: Option<(u64, u64)>,
+    /// The frame interval seen most recently, ms (the step used across a discontinuity).
+    interval_ms: u64,
+}
+
+impl Default for VideoClock {
+    fn default() -> Self {
+        Self {
+            anchor: None,
+            rtp_base: 0,
+            last: None,
+            interval_ms: VIDEO_DEFAULT_INTERVAL_MS,
+        }
+    }
 }
 
 impl VideoClock {
-    /// Due time and RTP time of a frame at `pts_ms` arriving at `now`.
+    /// Due time and RTP time of a frame at `pts_ms` arriving at `now`. Model pts are not
+    /// trusted: a step back (a new episode) or forward by more than [`VIDEO_MAX_STEP_MS`]
+    /// starts a new epoch one frame interval on, so the RTP clock stays continuous, the frame
+    /// plays now instead of being held or frozen, and no arithmetic can overflow.
     fn place(&mut self, pts_ms: u64, now: Instant) -> (Instant, u64) {
-        if let Some((last_pts, last_rtp)) = self.last
-            && pts_ms <= last_pts
-        {
-            // pts went back (a new episode): continue RTP time one frame on, re-anchor.
-            self.rtp_base =
-                (last_rtp + 33 * VIDEO_RTP_PER_MS).saturating_sub(pts_ms * VIDEO_RTP_PER_MS);
-            self.anchor = None;
+        if let Some((last_pts, last_rtp)) = self.last {
+            let step = pts_ms.wrapping_sub(last_pts);
+            if pts_ms <= last_pts || step > VIDEO_MAX_STEP_MS {
+                self.rtp_base = last_rtp
+                    .wrapping_add(self.interval_ms * VIDEO_RTP_PER_MS)
+                    .wrapping_sub(pts_ms.wrapping_mul(VIDEO_RTP_PER_MS));
+                self.anchor = None;
+            } else {
+                self.interval_ms = step;
+            }
         }
         let due = match self.anchor {
             Some((at, pts)) => {
-                let due = at + Duration::from_millis(pts_ms.saturating_sub(pts));
-                if due + VIDEO_LATE < now {
-                    self.anchor = Some((now, pts_ms));
-                    now
-                } else {
-                    due
+                match at.checked_add(Duration::from_millis(pts_ms.saturating_sub(pts))) {
+                    Some(due) if now.saturating_duration_since(due) <= VIDEO_LATE => due,
+                    // Late (the model or encoder stalled): play now rather than burst to catch up.
+                    _ => {
+                        self.anchor = Some((now, pts_ms));
+                        now
+                    }
                 }
             }
             None => {
@@ -155,7 +178,9 @@ impl VideoClock {
                 now
             }
         };
-        let rtp = self.rtp_base + pts_ms * VIDEO_RTP_PER_MS;
+        let rtp = self
+            .rtp_base
+            .wrapping_add(pts_ms.wrapping_mul(VIDEO_RTP_PER_MS));
         self.last = Some((pts_ms, rtp));
         (due, rtp)
     }
@@ -608,7 +633,41 @@ pub(crate) fn opus_samples_48k(packet: &[u8]) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::opus_samples_48k;
+    use super::{Duration, Instant, VIDEO_RTP_PER_MS, VideoClock, opus_samples_48k};
+
+    #[test]
+    fn the_video_clock_paces_by_pts_and_survives_resets_and_absurd_pts() {
+        let t0 = Instant::now();
+        let mut c = VideoClock::default();
+        let (d0, r0) = c.place(0, t0);
+        assert_eq!(d0, t0);
+        // Frames arriving early are due at their pts.
+        let (d1, r1) = c.place(40, t0);
+        assert_eq!(d1, t0 + Duration::from_millis(40));
+        assert_eq!(r1 - r0, 40 * VIDEO_RTP_PER_MS);
+        // A reset to pts 0 continues RTP one *observed* interval (40 ms) on, playing now.
+        let now = t0 + Duration::from_millis(50);
+        let (d2, r2) = c.place(0, now);
+        assert_eq!(d2, now);
+        assert_eq!(r2 - r1, 40 * VIDEO_RTP_PER_MS);
+        // A forward jump far past a frame interval re-anchors instead of freezing the video.
+        let now = t0 + Duration::from_millis(90);
+        let (d3, r3) = c.place(3_600_000, now);
+        assert_eq!(d3, now);
+        assert_eq!(r3.wrapping_sub(r2), 40 * VIDEO_RTP_PER_MS);
+        // Absurd pts never panic.
+        let (d4, _) = c.place(u64::MAX, now);
+        assert_eq!(d4, now);
+        let (d5, _) = c.place(u64::MAX - 1, now);
+        assert_eq!(d5, now);
+        let (d6, _) = c.place(u64::MAX, now);
+        assert!(d6 >= now);
+        // A frame arriving long after its pts re-anchors to now.
+        let mut c = VideoClock::default();
+        c.place(0, t0);
+        let late = t0 + Duration::from_secs(5);
+        assert_eq!(c.place(33, late).0, late);
+    }
 
     #[test]
     fn opus_packet_durations_follow_the_toc_byte() {

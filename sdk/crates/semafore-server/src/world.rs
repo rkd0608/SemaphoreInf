@@ -132,8 +132,13 @@ impl Stream {
         }
         #[cfg(feature = "video")]
         {
-            crate::video::WorldEncoder::start(format, self.out.clone(), self.video.clone())
-                .map(Sink::Encoded)
+            crate::video::WorldEncoder::start(
+                format,
+                self.out.clone(),
+                self.events.clone(),
+                self.video.clone(),
+            )
+            .map(Sink::Encoded)
         }
         #[cfg(not(feature = "video"))]
         {
@@ -209,6 +214,9 @@ impl Stream {
                         }
                         #[cfg(feature = "video")]
                         if let Sink::Encoded(enc) = &sink {
+                            if enc.stopped() {
+                                return self.closed("the video encoder stopped".into()).await;
+                            }
                             enc.submit(f);
                             continue;
                         }

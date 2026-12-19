@@ -1,6 +1,6 @@
 //! Raw frames: I420 (planar 4:2:0) and RGB24 → I420 conversion.
 
-use super::VideoError;
+use super::{VideoError, check_size};
 
 /// The pixel layout a model hands over, told apart by payload length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,14 +30,6 @@ impl RawFormat {
                 got: len,
             })
         }
-    }
-}
-
-fn check_size(width: u32, height: u32) -> Result<(), VideoError> {
-    if (2..=8192).contains(&width) && (2..=8192).contains(&height) {
-        Ok(())
-    } else {
-        Err(VideoError::Size(width, height))
     }
 }
 

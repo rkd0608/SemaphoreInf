@@ -1,11 +1,13 @@
 //! A runtime-encoded world stream as a VP8 RTP track over localhost WebRTC: a real str0m
 //! client peer receives VP8 frames that decode, the first being a keyframe, and a PLI makes the
-//! next encoded frame a keyframe.
+//! next encoded frame a keyframe (rate-limited to one per `KEYFRAME_MIN_INTERVAL`). A peer
+//! without a video section gets the encoded world frames on the data channel instead.
 #![cfg(all(feature = "webrtc", feature = "video"))]
 
 use futures_util::{SinkExt, StreamExt};
+use semafore_core::protocol::binary;
 use semafore_media::video::vp8::Vp8Decoder;
-use semafore_media::video::vp8_is_keyframe;
+use semafore_media::video::{KEYFRAME_MIN_INTERVAL, vp8_is_keyframe};
 use semafore_models::FakeModel;
 use semafore_models::world::FakeWorld;
 use semafore_server::webrtc::{CONTROL_CHANNEL, SIGNAL_PATH, WebRtc, WebRtcConfig};
@@ -55,7 +57,10 @@ async fn start() -> String {
     addr.to_string()
 }
 
-async fn dial(addr: &str) -> (mpsc::Sender<Say>, mpsc::Receiver<Heard>, impl Send) {
+async fn dial(
+    addr: &str,
+    with_video: bool,
+) -> (mpsc::Sender<Say>, mpsc::Receiver<Heard>, impl Send) {
     let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let local = udp.local_addr().unwrap();
     let mut rtc = RtcConfig::new()
@@ -65,7 +70,8 @@ async fn dial(addr: &str) -> (mpsc::Sender<Say>, mpsc::Receiver<Heard>, impl Sen
     rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
     let mut change = rtc.sdp_api();
     let cid = change.add_channel(CONTROL_CHANNEL.into());
-    let mid = change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+    let mid = with_video
+        .then(|| change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None));
     let (offer, pending) = change.apply().unwrap();
     let mut signal = tokio_tungstenite::connect_async(format!("ws://{addr}{SIGNAL_PATH}"))
         .await
@@ -82,8 +88,10 @@ async fn dial(addr: &str) -> (mpsc::Sender<Say>, mpsc::Receiver<Heard>, impl Sen
         }
     };
     let sdp = answer["sdp"].as_str().expect("an answer");
-    assert!(sdp.contains("m=video "), "{sdp}");
-    assert!(sdp.contains("VP8/90000"), "{sdp}");
+    assert_eq!(sdp.contains("m=video "), with_video, "{sdp}");
+    if with_video {
+        assert!(sdp.contains("VP8/90000"), "{sdp}");
+    }
     rtc.sdp_api()
         .accept_answer(pending, SdpAnswer::from_sdp_string(sdp).unwrap())
         .unwrap();
@@ -98,7 +106,7 @@ async fn drive(
     mut rtc: Rtc,
     udp: UdpSocket,
     cid: str0m::channel::ChannelId,
-    mid: Mid,
+    mid: Option<Mid>,
     mut say: mpsc::Receiver<Say>,
     heard: mpsc::Sender<Heard>,
 ) {
@@ -162,7 +170,7 @@ async fn drive(
                     assert!(rtc.channel(cid).unwrap().write(false, t.as_bytes()).unwrap());
                 }
                 Some(Say::Pli) => {
-                    rtc.writer(mid)
+                    rtc.writer(mid.expect("a video section"))
                         .unwrap()
                         .request_keyframe(None, KeyframeRequestKind::Pli)
                         .unwrap();
@@ -179,6 +187,23 @@ async fn drive(
             }
         }
     }
+}
+
+/// Sends `runtime.hello` and checks the welcome's world codec.
+async fn hello(say: &mpsc::Sender<Say>, rx: &mut mpsc::Receiver<Heard>) {
+    assert!(matches!(heard(rx).await, Heard::Open));
+    let hello = json!({"v": "1.0", "type": "runtime.hello", "payload": {"versions": ["1.0"],
+        "required": ["text.control", "world.stream"], "optional": []}});
+    say.send(Say::Text(hello.to_string())).await.unwrap();
+    let welcome = loop {
+        if let Heard::Text(t) = heard(rx).await {
+            let v: Value = serde_json::from_str(&t).unwrap();
+            if v["type"] == "runtime.welcome" {
+                break v;
+            }
+        }
+    };
+    assert_eq!(welcome["payload"]["world"]["codec"], "vp8", "{welcome}");
 }
 
 async fn heard(rx: &mut mpsc::Receiver<Heard>) -> Heard {
@@ -202,20 +227,8 @@ async fn video(rx: &mut mpsc::Receiver<Heard>) -> (Vec<u8>, Instant) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_world_stream_is_a_vp8_track_and_a_pli_brings_a_keyframe() {
     let addr = start().await;
-    let (say, mut rx, _signal) = dial(&addr).await;
-    assert!(matches!(heard(&mut rx).await, Heard::Open));
-    let hello = json!({"v": "1.0", "type": "runtime.hello", "payload": {"versions": ["1.0"],
-        "required": ["text.control", "world.stream"], "optional": []}});
-    say.send(Say::Text(hello.to_string())).await.unwrap();
-    let welcome = loop {
-        if let Heard::Text(t) = heard(&mut rx).await {
-            let v: Value = serde_json::from_str(&t).unwrap();
-            if v["type"] == "runtime.welcome" {
-                break v;
-            }
-        }
-    };
-    assert_eq!(welcome["payload"]["world"]["codec"], "vp8", "{welcome}");
+    let (say, mut rx, _signal) = dial(&addr, true).await;
+    hello(&say, &mut rx).await;
 
     // The track starts at a keyframe and every frame decodes; frames arrive about 33 ms apart.
     let mut decoder = Vp8Decoder::new().unwrap();
@@ -238,8 +251,9 @@ async fn the_world_stream_is_a_vp8_track_and_a_pli_brings_a_keyframe() {
     // A PLI: the next frame the encoder makes is a keyframe. One frame may already be in
     // flight (encoded or on the wire before the request arrived).
     for round in 0..3 {
-        // Let a few inter frames go by first.
-        for _ in 0..5 {
+        // Let the keyframe rate limit's interval pass since the last keyframe.
+        let frames = KEYFRAME_MIN_INTERVAL.as_millis() / 33 + 3;
+        for _ in 0..frames {
             let (data, _) = video(&mut rx).await;
             assert!(decoder.decode(&data).unwrap().is_some());
         }
@@ -259,5 +273,61 @@ async fn the_world_stream_is_a_vp8_track_and_a_pli_brings_a_keyframe() {
             before <= 1,
             "round {round}: {before} inter frames before the keyframe"
         );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pli_storm_brings_at_most_one_keyframe_per_interval() {
+    let addr = start().await;
+    let (say, mut rx, _signal) = dial(&addr, true).await;
+    hello(&say, &mut rx).await;
+    let mut decoder = Vp8Decoder::new().unwrap();
+    let mut keyframes = Vec::new();
+    let started = Instant::now();
+    // About 2 s of PLIs on every frame.
+    while started.elapsed() < Duration::from_secs(2) {
+        let (data, at) = video(&mut rx).await;
+        assert!(decoder.decode(&data).unwrap().is_some());
+        if vp8_is_keyframe(&data) {
+            keyframes.push(at);
+        }
+        say.send(Say::Pli).await.unwrap();
+    }
+    let gaps: Vec<_> = keyframes.windows(2).map(|w| w[1] - w[0]).collect();
+    eprintln!(
+        "keyframes under a PLI storm: {} over 2 s, gaps {gaps:?}",
+        keyframes.len()
+    );
+    assert!(keyframes.len() >= 3, "PLIs are still answered: {gaps:?}");
+    // Frame arrival jitters a little around the encoder's interval.
+    let floor = KEYFRAME_MIN_INTERVAL - Duration::from_millis(40);
+    assert!(
+        gaps.iter().all(|g| *g >= floor),
+        "keyframes too close: {gaps:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_peer_without_a_video_section_gets_vp8_world_frames_on_the_data_channel() {
+    let addr = start().await;
+    let (say, mut rx, _signal) = dial(&addr, false).await;
+    hello(&say, &mut rx).await;
+    let mut decoder = Vp8Decoder::new().unwrap();
+    let mut got = 0;
+    while got < 10 {
+        match heard(&mut rx).await {
+            Heard::Binary(b) => {
+                let f = binary::decode_world(&b).expect("a world frame");
+                assert_eq!(f.episode, 1);
+                if got == 0 {
+                    assert!(vp8_is_keyframe(f.payload), "starts at a keyframe");
+                }
+                let back = decoder.decode(f.payload).unwrap().expect("decoded");
+                assert_eq!((back.width(), back.height()), (320, 240));
+                got += 1;
+            }
+            Heard::Video { .. } => panic!("no video section was offered"),
+            _ => {}
+        }
     }
 }

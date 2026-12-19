@@ -6,6 +6,9 @@
 ## Everything CI runs, except PostgreSQL (pg-test) and licences (deny)
 test: rust py-test ts-test node-test loom
 
+## `--all-features` builds the VP8 encoder (semafore-media `vp8`), which links the system libvpx
+## (BSD-3-Clause): `brew install libvpx` on macOS, `apt-get install libvpx-dev pkg-config` on
+## Debian/Ubuntu, or point LIBVPX_INCLUDE_DIR and LIBVPX_LIB_DIR at a build.
 rust: models
 	cargo fmt --all --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --all-features
 

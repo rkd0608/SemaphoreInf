@@ -10,15 +10,49 @@ use super::{EncodedFrame, I420Frame, VideoEncoder, VideoError, clamp_bitrate};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Shortest gap between keyframes asked for with [`VideoFeedback::request_keyframe_soon`].
+/// A keyframe is several times the size of a delta frame: answering every PLI, FIR or lost
+/// frame at once would flood a congested link with keyframes and keep it congested.
+pub const KEYFRAME_MIN_INTERVAL: Duration = Duration::from_millis(500);
+
+/// After this many frames in a row fail to encode, the worker reports
+/// [`WorkerEvent::Failed`] and stops (about one second at 30 fps).
+pub const MAX_CONSECUTIVE_FAILURES: u32 = 30;
+
+/// How often repeated encode failures are logged after the first.
+const FAILURE_LOG_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Never: no keyframe produced yet.
+const NEVER: u64 = u64::MAX;
 
 /// Requests from the transport to the encoder. Cheap to share; every field is latest-wins.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct VideoFeedback {
-    keyframe: AtomicBool,
+    /// A keyframe the next frame must be (a reset, a new viewer, a lost reference).
+    forced: AtomicBool,
+    /// A keyframe the viewer asked for, granted at most once per [`KEYFRAME_MIN_INTERVAL`].
+    soon: AtomicBool,
+    /// When the last keyframe was produced, microseconds since `epoch`; [`NEVER`] if none.
+    last_keyframe_us: AtomicU64,
+    epoch: Instant,
     /// Target bitrate in bits per second; 0 means no change asked.
     bitrate_bps: AtomicU32,
     keyframe_requests: AtomicU64,
+}
+
+impl Default for VideoFeedback {
+    fn default() -> Self {
+        Self {
+            forced: AtomicBool::new(false),
+            soon: AtomicBool::new(false),
+            last_keyframe_us: AtomicU64::new(NEVER),
+            epoch: Instant::now(),
+            bitrate_bps: AtomicU32::new(0),
+            keyframe_requests: AtomicU64::new(0),
+        }
+    }
 }
 
 impl VideoFeedback {
@@ -26,15 +60,51 @@ impl VideoFeedback {
         Arc::default()
     }
 
-    /// The next encoded frame must be a keyframe (PLI/FIR, a reset, a new viewer, a lost frame).
-    pub fn request_keyframe(&self) {
-        self.keyframe_requests.fetch_add(1, Ordering::Relaxed);
-        self.keyframe.store(true, Ordering::Release);
+    fn micros(&self, at: Instant) -> u64 {
+        u64::try_from(at.saturating_duration_since(self.epoch).as_micros()).unwrap_or(NEVER - 1)
     }
 
-    /// Takes a pending keyframe request.
+    /// The next encoded frame must be a keyframe: a reset, a new viewer, or a frame the viewer
+    /// can never get (an encode error, a frame of a closed episode). Never rate-limited.
+    pub fn request_keyframe(&self) {
+        self.keyframe_requests.fetch_add(1, Ordering::Relaxed);
+        self.forced.store(true, Ordering::Release);
+    }
+
+    /// A keyframe the viewer asked for (PLI or FIR) or that a dropped frame calls for. It is
+    /// kept until granted, but at most one is granted per [`KEYFRAME_MIN_INTERVAL`] after the
+    /// last keyframe.
+    pub fn request_keyframe_soon(&self) {
+        self.keyframe_requests.fetch_add(1, Ordering::Relaxed);
+        self.soon.store(true, Ordering::Release);
+    }
+
+    /// Takes a keyframe request due now.
     pub fn take_keyframe_request(&self) -> bool {
-        self.keyframe.swap(false, Ordering::AcqRel)
+        self.take_keyframe_request_at(Instant::now())
+    }
+
+    /// Takes a keyframe request due at `now`: a forced one, or one asked for soon whose rate
+    /// limit has passed (which then stays pending until it has).
+    pub fn take_keyframe_request_at(&self, now: Instant) -> bool {
+        if self.forced.swap(false, Ordering::AcqRel) {
+            return true;
+        }
+        if !self.soon.load(Ordering::Acquire) {
+            return false;
+        }
+        let last = self.last_keyframe_us.load(Ordering::Acquire);
+        let limit = u64::try_from(KEYFRAME_MIN_INTERVAL.as_micros()).unwrap_or(u64::MAX);
+        let due = last == NEVER || self.micros(now).saturating_sub(last) >= limit;
+        due && self.soon.swap(false, Ordering::AcqRel)
+    }
+
+    /// Records a keyframe produced at `now` (forced, asked for or periodic): it answers any
+    /// request asked for soon, and starts the rate limit's interval.
+    pub fn note_keyframe_at(&self, now: Instant) {
+        self.last_keyframe_us
+            .store(self.micros(now), Ordering::Release);
+        self.soon.store(false, Ordering::Release);
     }
 
     /// Asks for a new target bitrate (a bandwidth estimate already scaled for headroom).
@@ -50,7 +120,7 @@ impl VideoFeedback {
         }
     }
 
-    /// Keyframe requests made so far.
+    /// Keyframe requests made so far, of both kinds.
     pub fn keyframe_requests(&self) -> u64 {
         self.keyframe_requests.load(Ordering::Relaxed)
     }
@@ -168,6 +238,8 @@ pub struct VideoStats {
     /// Time spent converting and encoding, microseconds.
     pub encode_us: AtomicU64,
     pub errors: AtomicU64,
+    /// Bitrate changes the encoder refused (frames were still encoded).
+    pub bitrate_errors: AtomicU64,
     last_error: Mutex<Option<VideoError>>,
 }
 
@@ -179,6 +251,22 @@ impl VideoStats {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+
+    fn set_last_error(&self, e: VideoError) {
+        *self
+            .last_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(e);
+    }
+}
+
+/// What an [`EncoderWorker`] hands its sink.
+#[derive(Debug)]
+pub enum WorkerEvent<M> {
+    /// An encoded frame, with its job's `meta`.
+    Frame(EncodedFrame, M),
+    /// [`MAX_CONSECUTIVE_FAILURES`] frames in a row failed to encode; the worker has stopped.
+    Failed { error: VideoError, consecutive: u32 },
 }
 
 /// An encoder on its own thread, fed through a [`FrameSlot`].
@@ -186,60 +274,117 @@ pub struct EncoderWorker<M: Send + 'static> {
     slot: Arc<FrameSlot<EncodeJob<M>>>,
     feedback: Arc<VideoFeedback>,
     stats: Arc<VideoStats>,
+    stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
+/// Counts and logs encode failures: the first at once, repeats at most every
+/// [`FAILURE_LOG_INTERVAL`].
+#[derive(Default)]
+struct Failures {
+    consecutive: u32,
+    unlogged: u64,
+    logged_at: Option<Instant>,
+}
+
+impl Failures {
+    fn record(&mut self, e: &VideoError) -> u32 {
+        self.consecutive = self.consecutive.saturating_add(1);
+        let now = Instant::now();
+        match self.logged_at {
+            Some(at) if now.duration_since(at) < FAILURE_LOG_INTERVAL => self.unlogged += 1,
+            first => {
+                if first.is_none() {
+                    tracing::warn!(error = %e, "video frame failed to encode; skipped");
+                } else {
+                    tracing::warn!(
+                        error = %e,
+                        since_last_log = self.unlogged + 1,
+                        consecutive = self.consecutive,
+                        "video frames still failing to encode"
+                    );
+                }
+                self.logged_at = Some(now);
+                self.unlogged = 0;
+            }
+        }
+        self.consecutive
+    }
+}
+
 impl<M: Send + 'static> EncoderWorker<M> {
-    /// Starts the worker. `sink` gets each encoded frame with its job's `meta` and returns
-    /// `false` to stop. A frame the encoder could not convert or encode is counted and skipped,
-    /// and the next one is forced to a keyframe so the decoder can recover.
+    /// Starts the worker. `sink` gets each encoded frame and returns `false` to stop. A frame
+    /// that cannot be converted or encoded is counted, logged (rate-limited) and skipped, and
+    /// the next one is forced to a keyframe so the decoder can recover; after
+    /// [`MAX_CONSECUTIVE_FAILURES`] in a row the sink gets [`WorkerEvent::Failed`] and the
+    /// worker stops.
     pub fn spawn<F>(
         mut encoder: Box<dyn VideoEncoder>,
         feedback: Arc<VideoFeedback>,
         mut sink: F,
     ) -> std::io::Result<Self>
     where
-        F: FnMut(EncodedFrame, M) -> bool + Send + 'static,
+        F: FnMut(WorkerEvent<M>) -> bool + Send + 'static,
     {
         let slot: Arc<FrameSlot<EncodeJob<M>>> = Arc::default();
         let stats: Arc<VideoStats> = Arc::default();
-        let (s, f, st) = (slot.clone(), feedback.clone(), stats.clone());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (s, f, st, done) = (
+            slot.clone(),
+            feedback.clone(),
+            stats.clone(),
+            stopped.clone(),
+        );
         let thread = std::thread::Builder::new()
             .name("semafore-video-encode".into())
             .spawn(move || {
+                let mut failures = Failures::default();
                 while let Some(job) = s.take() {
                     let started = Instant::now();
-                    let out = encode_job(encoder.as_mut(), &f, &job);
+                    let out = encode_job(encoder.as_mut(), &f, &st, &job);
                     st.encode_us.fetch_add(
                         u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
                         Ordering::Relaxed,
                     );
-                    match out {
+                    let keep = match out {
                         Ok(Some(frame)) => {
+                            failures.consecutive = 0;
                             st.frames_encoded.fetch_add(1, Ordering::Relaxed);
                             st.bytes_out
                                 .fetch_add(frame.data.len() as u64, Ordering::Relaxed);
                             if frame.keyframe {
                                 st.keyframes.fetch_add(1, Ordering::Relaxed);
+                                f.note_keyframe_at(Instant::now());
                             }
-                            if !sink(frame, job.meta) {
-                                s.close();
-                                return;
-                            }
+                            sink(WorkerEvent::Frame(frame, job.meta))
                         }
-                        Ok(None) => {}
-                        Err(e) => {
+                        Ok(None) => true,
+                        Err(error) => {
                             st.errors.fetch_add(1, Ordering::Relaxed);
                             f.request_keyframe();
-                            *st.last_error.lock().unwrap_or_else(PoisonError::into_inner) = Some(e);
+                            let consecutive = failures.record(&error);
+                            st.set_last_error(error.clone());
+                            if consecutive >= MAX_CONSECUTIVE_FAILURES {
+                                tracing::error!(error = %error, consecutive, "video encoder stopped");
+                                let _ = sink(WorkerEvent::Failed { error, consecutive });
+                                false
+                            } else {
+                                true
+                            }
                         }
+                    };
+                    if !keep {
+                        break;
                     }
                 }
+                s.close();
+                done.store(true, Ordering::Release);
             })?;
         Ok(Self {
             slot,
             feedback,
             stats,
+            stopped,
             thread: Some(thread),
         })
     }
@@ -260,6 +405,11 @@ impl<M: Send + 'static> EncoderWorker<M> {
         self.feedback.request_keyframe();
     }
 
+    /// Whether the worker has stopped (its sink returned `false` or it failed).
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
     pub fn feedback(&self) -> &Arc<VideoFeedback> {
         &self.feedback
     }
@@ -267,10 +417,10 @@ impl<M: Send + 'static> EncoderWorker<M> {
     pub fn stats(&self) -> &Arc<VideoStats> {
         &self.stats
     }
-}
 
-impl<M: Send + 'static> Drop for EncoderWorker<M> {
-    fn drop(&mut self) {
+    /// Stops the worker and waits for the frame in progress to finish. Dropping the worker
+    /// stops it without waiting, which is what async code wants.
+    pub fn shutdown(mut self) {
         self.slot.close();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -278,9 +428,19 @@ impl<M: Send + 'static> Drop for EncoderWorker<M> {
     }
 }
 
+impl<M: Send + 'static> Drop for EncoderWorker<M> {
+    fn drop(&mut self) {
+        // The thread finishes the frame in progress (milliseconds), sees the closed slot and
+        // exits on its own; it owns the encoder, so nothing outlives it. Not joining keeps a
+        // session's teardown from blocking an async runtime thread.
+        self.slot.close();
+    }
+}
+
 fn encode_job<M>(
     encoder: &mut dyn VideoEncoder,
     feedback: &VideoFeedback,
+    stats: &VideoStats,
     job: &EncodeJob<M>,
 ) -> Result<Option<EncodedFrame>, VideoError> {
     let cfg = *encoder.config();
@@ -292,8 +452,12 @@ fn encode_job<M>(
             want_h: cfg.height,
         });
     }
-    if let Some(bps) = feedback.take_target_bitrate() {
-        encoder.set_bitrate(clamp_bitrate(bps))?;
+    if let Some(bps) = feedback.take_target_bitrate()
+        && let Err(e) = encoder.set_bitrate(clamp_bitrate(bps))
+    {
+        // Not fatal: the frame is still encoded at the bitrate in force.
+        stats.bitrate_errors.fetch_add(1, Ordering::Relaxed);
+        tracing::warn!(error = %e, bps, "video encoder refused a bitrate change");
     }
     let frame = I420Frame::from_payload(job.width, job.height, job.pts_ms, &job.payload)?;
     let force = feedback.take_keyframe_request();
@@ -342,6 +506,33 @@ mod tests {
     }
 
     #[test]
+    fn keyframes_asked_for_soon_are_rate_limited_but_never_lost() {
+        let f = VideoFeedback::new();
+        let t0 = Instant::now();
+        // None produced yet: granted at once.
+        f.request_keyframe_soon();
+        assert!(f.take_keyframe_request_at(t0));
+        f.note_keyframe_at(t0);
+        // A storm of PLIs right after a keyframe is held back, not dropped.
+        let soon = t0 + Duration::from_millis(100);
+        for _ in 0..10 {
+            f.request_keyframe_soon();
+        }
+        assert!(!f.take_keyframe_request_at(soon));
+        assert!(!f.take_keyframe_request_at(t0 + Duration::from_millis(499)));
+        assert!(f.take_keyframe_request_at(t0 + KEYFRAME_MIN_INTERVAL));
+        assert!(!f.take_keyframe_request_at(t0 + Duration::from_secs(5)));
+        // A forced request (a reset) ignores the limit.
+        f.note_keyframe_at(t0 + Duration::from_secs(5));
+        f.request_keyframe();
+        assert!(f.take_keyframe_request_at(t0 + Duration::from_millis(5_001)));
+        // A periodic keyframe answers a pending soft request.
+        f.request_keyframe_soon();
+        f.note_keyframe_at(t0 + Duration::from_secs(9));
+        assert!(!f.take_keyframe_request_at(t0 + Duration::from_secs(20)));
+    }
+
+    #[test]
     fn feedback_is_latest_wins_and_taken_once() {
         let f = VideoFeedback::new();
         assert!(!f.take_keyframe_request());
@@ -361,6 +552,7 @@ mod tests {
         cfg: EncoderConfig,
         delay: Duration,
         calls: Arc<Mutex<Vec<(u64, bool, u32)>>>,
+        refuse_bitrate: bool,
     }
 
     impl VideoEncoder for Fake {
@@ -387,8 +579,19 @@ mod tests {
             }))
         }
         fn set_bitrate(&mut self, bps: u32) -> Result<(), VideoError> {
+            if self.refuse_bitrate {
+                return Err(VideoError::Encoder("bitrate refused".into()));
+            }
             self.cfg.bitrate_bps = bps;
             Ok(())
+        }
+    }
+
+    /// A sink that forwards frames and stops on failure.
+    fn frames(e: WorkerEvent<u64>, tx: &mpsc::Sender<EncodedFrame>) -> bool {
+        match e {
+            WorkerEvent::Frame(f, _) => tx.send(f).is_ok(),
+            WorkerEvent::Failed { .. } => false,
         }
     }
 
@@ -409,10 +612,12 @@ mod tests {
             cfg: EncoderConfig::realtime(4, 4, 30),
             delay: Duration::from_millis(30),
             calls: Arc::clone(&calls),
+            refuse_bitrate: false,
         };
         let (tx, rx) = mpsc::channel();
-        let worker = EncoderWorker::spawn(Box::new(fake), VideoFeedback::new(), move |f, m| {
-            tx.send((f.pts_ms, m)).is_ok()
+        let worker = EncoderWorker::spawn(Box::new(fake), VideoFeedback::new(), move |e| match e {
+            WorkerEvent::Frame(f, m) => tx.send((f.pts_ms, m)).is_ok(),
+            WorkerEvent::Failed { .. } => false,
         })
         .unwrap();
         for pts in 0..10 {
@@ -420,7 +625,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         std::thread::sleep(Duration::from_millis(120));
-        drop(worker);
+        worker.shutdown();
         let got: Vec<_> = rx.try_iter().collect();
         // The first frame is taken at once; the rest collapse to the newest.
         assert!(got.len() < 5, "{got:?}");
@@ -435,13 +640,13 @@ mod tests {
             cfg: EncoderConfig::realtime(4, 4, 30),
             delay: Duration::ZERO,
             calls: Arc::clone(&calls),
+            refuse_bitrate: false,
         };
         let feedback = VideoFeedback::new();
         let (tx, rx) = mpsc::channel();
-        let worker = EncoderWorker::spawn(Box::new(fake), feedback.clone(), move |f, _| {
-            tx.send(f).is_ok()
-        })
-        .unwrap();
+        let worker =
+            EncoderWorker::spawn(Box::new(fake), feedback.clone(), move |e| frames(e, &tx))
+                .unwrap();
         worker.submit(job(1));
         let first = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(!first.keyframe);
@@ -453,7 +658,7 @@ mod tests {
         worker.restart();
         worker.submit(job(3));
         assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap().keyframe);
-        drop(worker);
+        worker.shutdown();
         let calls = calls.lock().unwrap().clone();
         assert_eq!(calls[1].2, super::super::MIN_BITRATE_BPS);
     }
@@ -464,13 +669,13 @@ mod tests {
             cfg: EncoderConfig::realtime(8, 8, 30),
             delay: Duration::ZERO,
             calls: Arc::default(),
+            refuse_bitrate: false,
         };
         let feedback = VideoFeedback::new();
         let (tx, rx) = mpsc::channel();
-        let worker = EncoderWorker::spawn(Box::new(fake), feedback.clone(), move |f, _| {
-            tx.send(f).is_ok()
-        })
-        .unwrap();
+        let worker =
+            EncoderWorker::spawn(Box::new(fake), feedback.clone(), move |e| frames(e, &tx))
+                .unwrap();
         worker.submit(job(1));
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(worker.stats().errors.load(Ordering::Relaxed), 1);
@@ -480,5 +685,66 @@ mod tests {
         ));
         assert!(rx.try_recv().is_err());
         assert!(feedback.take_keyframe_request());
+    }
+
+    #[test]
+    fn a_refused_bitrate_change_still_encodes_the_frame() {
+        let fake = Fake {
+            cfg: EncoderConfig::realtime(4, 4, 30),
+            delay: Duration::ZERO,
+            calls: Arc::default(),
+            refuse_bitrate: true,
+        };
+        let feedback = VideoFeedback::new();
+        let (tx, rx) = mpsc::channel();
+        let worker =
+            EncoderWorker::spawn(Box::new(fake), feedback.clone(), move |e| frames(e, &tx))
+                .unwrap();
+        feedback.set_target_bitrate(900_000);
+        worker.submit(job(1));
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok());
+        assert_eq!(worker.stats().bitrate_errors.load(Ordering::Relaxed), 1);
+        assert_eq!(worker.stats().errors.load(Ordering::Relaxed), 0);
+        worker.shutdown();
+    }
+
+    #[test]
+    fn repeated_failures_report_once_and_stop_the_worker() {
+        let fake = Fake {
+            cfg: EncoderConfig::realtime(8, 8, 30),
+            delay: Duration::ZERO,
+            calls: Arc::default(),
+            refuse_bitrate: false,
+        };
+        let (tx, rx) = mpsc::channel();
+        let worker = EncoderWorker::spawn(Box::new(fake), VideoFeedback::new(), move |e| {
+            if let WorkerEvent::Failed { consecutive, .. } = e {
+                let _ = tx.send(consecutive);
+            }
+            true
+        })
+        .unwrap();
+        for pts in 0..u64::from(MAX_CONSECUTIVE_FAILURES) + 5 {
+            worker.submit(job(pts));
+            // Let each frame be taken so none is replaced in the slot.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while worker.slot.lock().item.is_some() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            MAX_CONSECUTIVE_FAILURES
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !worker.is_stopped() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(worker.is_stopped());
+        assert_eq!(
+            worker.stats().errors.load(Ordering::Relaxed),
+            u64::from(MAX_CONSECUTIVE_FAILURES)
+        );
+        assert!(rx.try_recv().is_err(), "reported once");
     }
 }

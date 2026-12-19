@@ -22,7 +22,26 @@ pub mod stamp;
 pub mod vp8;
 
 pub use frame::{I420Frame, RawFormat, rgb24_to_i420};
-pub use pipeline::{EncodeJob, EncoderWorker, FrameSlot, VideoFeedback, VideoStats};
+pub use pipeline::{
+    EncodeJob, EncoderWorker, FrameSlot, KEYFRAME_MIN_INTERVAL, MAX_CONSECUTIVE_FAILURES,
+    VideoFeedback, VideoStats, WorkerEvent,
+};
+
+/// Longest side of a frame, in pixels.
+pub const MAX_SIDE: u32 = 8192;
+/// Most pixels in one frame: 4096x2304 (room for 4K UHD). Bounds the memory one frame takes
+/// (about 28 MiB as RGB24) whatever its shape.
+pub const MAX_PIXELS: u64 = 4096 * 2304;
+
+/// Checks that `width`x`height` is a frame size the encoders accept.
+pub fn check_size(width: u32, height: u32) -> Result<(), VideoError> {
+    let sides = (2..=MAX_SIDE).contains(&width) && (2..=MAX_SIDE).contains(&height);
+    if sides && u64::from(width) * u64::from(height) <= MAX_PIXELS {
+        Ok(())
+    } else {
+        Err(VideoError::Size(width, height))
+    }
+}
 
 /// Lowest bitrate an encoder accepts, bits per second.
 pub const MIN_BITRATE_BPS: u32 = 100_000;
@@ -31,7 +50,9 @@ pub const MAX_BITRATE_BPS: u32 = 20_000_000;
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum VideoError {
-    #[error("video frames must be at least 2x2 and at most 8192x8192, not {0}x{1}")]
+    #[error(
+        "video frames must be 2 to 8192 pixels a side and at most 4096x2304 pixels in all, not {0}x{1}"
+    )]
     Size(u32, u32),
     #[error("a {width}x{height} frame is {rgb} bytes as RGB24 or {i420} as I420, not {got}")]
     Payload {
@@ -104,9 +125,7 @@ impl EncoderConfig {
     }
 
     pub fn validate(&self) -> Result<(), VideoError> {
-        if !(2..=8192).contains(&self.width) || !(2..=8192).contains(&self.height) {
-            return Err(VideoError::Size(self.width, self.height));
-        }
+        check_size(self.width, self.height)?;
         if !(1..=240).contains(&self.fps) {
             return Err(VideoError::Fps(self.fps));
         }
@@ -188,6 +207,13 @@ mod tests {
         assert_eq!(
             EncoderConfig::realtime(1, 720, 30).validate(),
             Err(VideoError::Size(1, 720))
+        );
+        assert!(EncoderConfig::realtime(3840, 2160, 30).validate().is_ok());
+        assert!(EncoderConfig::realtime(8192, 1024, 30).validate().is_ok());
+        // A long thin frame within the side limit but over the pixel budget.
+        assert_eq!(
+            EncoderConfig::realtime(8192, 2048, 30).validate(),
+            Err(VideoError::Size(8192, 2048))
         );
         assert_eq!(
             EncoderConfig::realtime(64, 64, 0).validate(),
