@@ -11,6 +11,10 @@ session grant of migration 0017 and the versioned admission function of
 [ADR-139](0139-versioned-grant-admission-function.md). Catalog, revisions, licence classes and prices
 are in the companion [ADR-152](0152-model-catalog-revisions-licences.md).
 
+**Video classes** (world models, avatars) use the same front door, credentials, control channel, limits
+and billing clock under the addendum [ADR-155](0155-realtime-video-sessions.md); their encoding is
+[ADR-154](0154-video-encoding-ownership.md).
+
 Research: [`reports/Realtime speech API design.md`](../../reports/Realtime%20speech%20API%20design.md).
 
 ## 1. Context
