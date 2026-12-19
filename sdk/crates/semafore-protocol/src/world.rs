@@ -23,6 +23,10 @@ pub enum WorldCodec {
     Webp,
     /// Uncompressed 8-bit RGB, row-major, `width * height * 3` bytes.
     Rgb24,
+    /// VP8 (RFC 6386) encoded by the runtime, one compressed frame per world frame. Decoding
+    /// starts at a keyframe (frame tag bit 0 clear): the first frame of the stream and of every
+    /// episode is one. Browsers decode it with WebCodecs `VideoDecoder` (codec `vp8`).
+    Vp8,
 }
 
 /// What the world model accepts, as it declares it.

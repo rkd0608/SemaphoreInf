@@ -30,7 +30,7 @@ from . import _native
 
 __all__ = ["World", "WorldInput", "WorldProvider", "WorldStream", "fake"]
 
-Codec = Literal["jpeg", "png", "webp", "rgb24"]
+Codec = Literal["jpeg", "png", "webp", "rgb24", "vp8"]
 
 
 @dataclass(frozen=True)

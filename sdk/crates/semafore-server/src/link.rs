@@ -32,10 +32,23 @@ pub(crate) enum Inbound {
     /// an open audio track.
     #[cfg(feature = "webrtc")]
     Audio(MediaPacket),
+    /// Feedback for the session's video encoder from the transport (WebRTC RTCP).
+    #[cfg(feature = "webrtc")]
+    Video(VideoSignal),
     /// Nothing to act on (keepalives).
     Skip,
     /// The transport is gone.
     Closed,
+}
+
+/// What a viewer's transport tells the video encoder.
+#[cfg(feature = "webrtc")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VideoSignal {
+    /// PLI or FIR: the next frame must be a keyframe.
+    Keyframe,
+    /// Target bitrate from the egress bandwidth estimate, bit/s.
+    Bitrate(u32),
 }
 
 /// The client → runtime half of a transport. `recv` must be cancel-safe.
@@ -149,6 +162,8 @@ pub(crate) async fn run_link(
         }
     };
 
+    // Whoever attached decodes from a keyframe: the next encoded frame is one.
+    session.video.request_keyframe();
     let over = pump(rx, tx, &mut session, shape).await;
     if resident && !over {
         rt.residents.release(&session_id, epoch, session, false);
@@ -298,6 +313,14 @@ fn inbound_event(
             code: ErrorCode::InvalidFrame,
             message: "binary frames need the audio.input or video.input feature".into(),
         },
+        #[cfg(feature = "webrtc")]
+        Inbound::Video(signal) => {
+            match signal {
+                VideoSignal::Keyframe => session.video.request_keyframe(),
+                VideoSignal::Bitrate(bps) => session.video.set_target_bitrate(bps),
+            }
+            return None;
+        }
         #[cfg(feature = "webrtc")]
         Inbound::Audio(packet) => {
             if shape.audio {

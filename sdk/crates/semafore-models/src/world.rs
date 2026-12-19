@@ -28,6 +28,20 @@ pub enum FrameCodec {
     Webp,
     /// Uncompressed 8-bit RGB, row-major.
     Rgb24,
+    /// VP8, encoded by the runtime (ADR-154: the Runtime SDK owns video encoding). The model
+    /// hands over raw host-memory frames, RGB24 (`width * height * 3` bytes) or I420 (Y, then U,
+    /// then V with chroma planes of `ceil(w/2) x ceil(h/2)`), told apart by length, and one
+    /// encoder per session compresses them: WebSocket clients get VP8 frames on `world.stream`,
+    /// WebRTC peers with a video section get a VP8 RTP track. Needs the server's `video`
+    /// feature (libvpx).
+    Vp8,
+}
+
+impl FrameCodec {
+    /// Whether the runtime encodes this stream (the model's payloads are raw pixels).
+    pub fn runtime_encoded(self) -> bool {
+        matches!(self, Self::Vp8)
+    }
 }
 
 /// The stream a world model produces.
@@ -134,6 +148,10 @@ pub trait WorldModel: Send + Sync + 'static {
 /// A deterministic world for tests. Each frame is one RGB pixel `[episode, seq, action_seq]`
 /// (each modulo 256), paced by tokio time at `fps`, so paused-clock tests can count frames.
 /// Frames go out with `try_send`: a full queue drops them, as a real model must.
+///
+/// [`FakeWorld::video`] instead declares [`FrameCodec::Vp8`] and sends raw RGB24 frames of its
+/// size for the runtime to encode: a moving gradient whose first 8 rows repeat
+/// `[episode, seq, action_seq]` (see [`FakeWorld::raw_frame`]).
 #[derive(Clone)]
 pub struct FakeWorld {
     pub format: WorldFormat,
@@ -160,6 +178,41 @@ impl FakeWorld {
             queue: 8,
             setups: Arc::default(),
         }
+    }
+
+    /// A world of raw `width x height` RGB24 frames that the runtime encodes to VP8.
+    pub fn video(fps: u32, width: u32, height: u32) -> Self {
+        let mut world = Self::new(fps);
+        world.format.codec = FrameCodec::Vp8;
+        world.format.width = width.max(8);
+        world.format.height = height.max(8);
+        world
+    }
+
+    /// The raw RGB24 frame [`FakeWorld::video`] sends: rows 0..8 are three solid bands with
+    /// the values `episode`, `seq` and `action_seq` (each modulo 256) in every channel, so a
+    /// decoded frame identifies itself within codec error; the rest is a gradient that moves
+    /// with `seq`.
+    pub fn raw_frame(width: u32, height: u32, episode: u64, seq: u64, action_seq: u64) -> Vec<u8> {
+        let (w, h) = (width as usize, height as usize);
+        let byte = |n: u64| u8::try_from(n % 256).unwrap_or(0);
+        let mut rgb = vec![0u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let v = if y < 8 {
+                    match x * 3 / w {
+                        0 => byte(episode),
+                        1 => byte(seq),
+                        _ => byte(action_seq),
+                    }
+                } else {
+                    u8::try_from((x + y + seq as usize * 4) % 256).unwrap_or(0)
+                };
+                let i = (y * w + x) * 3;
+                rgb[i..i + 3].fill(v);
+            }
+        }
+        rgb
     }
 
     /// Every setup the world started from, resets included.
@@ -218,12 +271,18 @@ impl FakeWorld {
                     seq += 1;
                     let action_seq = actions.borrow_and_update().as_ref().map(|a| a.seq);
                     let byte = |n: u64| u8::try_from(n % 256).unwrap_or(0);
+                    let payload = if self.format.codec.runtime_encoded() {
+                        let f = self.format;
+                        Self::raw_frame(f.width, f.height, episode, seq, action_seq.unwrap_or(0))
+                    } else {
+                        vec![byte(episode), byte(seq), byte(action_seq.unwrap_or(0))]
+                    };
                     let frame = WorldFrame {
                         episode,
                         seq,
                         action_seq,
                         pts_ms: (seq - 1) * 1000 / u64::from(self.format.fps),
-                        payload: Arc::from(vec![byte(episode), byte(seq), byte(action_seq.unwrap_or(0))]),
+                        payload: Arc::from(payload),
                     };
                     // Never wait for the consumer: a full queue drops this frame.
                     let _ = events.try_send(WorldEvent::Frame(frame));

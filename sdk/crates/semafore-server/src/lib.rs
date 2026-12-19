@@ -14,6 +14,8 @@ mod images;
 mod link;
 mod resident;
 mod speech;
+#[cfg(feature = "video")]
+pub mod video;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
 mod world;

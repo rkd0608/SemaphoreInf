@@ -32,8 +32,8 @@ export interface AudioOutputFormat {
   channels: number;
 }
 
-/** How world frames are encoded (`world.stream`). `rgb24` is raw 8-bit RGB, row-major. */
-export type WorldCodec = "jpeg" | "png" | "webp" | "rgb24";
+/** How world frames are encoded (`world.stream`). `rgb24` is raw 8-bit RGB, row-major; `vp8` is VP8 encoded by the runtime (decode with WebCodecs). */
+export type WorldCodec = "jpeg" | "png" | "webp" | "rgb24" | "vp8";
 
 /** The session's world stream, announced as `world` in `runtime.welcome`. */
 export interface WorldOutputFormat {

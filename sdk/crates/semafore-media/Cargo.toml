@@ -1,6 +1,6 @@
 [package]
 name = "semafore-media"
-description = "Semafore Runtime media: PCM frames, resampling, voice activity, turn detection and jitter buffering."
+description = "Semafore Runtime media: PCM frames, resampling, voice activity, turn detection, jitter buffering and video encoding."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,14 +16,34 @@ default = ["opus"]
 opus = ["dep:opus"]
 # Silero VAD on tract, a pure-Rust ONNX runtime. The model file is supplied at run time.
 silero = ["dep:tract-onnx"]
+# VP8 video through the system libvpx (BSD-3-Clause) and a small C shim (needs a C compiler and
+# the libvpx headers; see build.rs).
+vp8 = []
+# NVENC backend placeholder (compile-gated; reports Unavailable until it is implemented).
+nvenc = []
 
 [dependencies]
 thiserror.workspace = true
 opus = { workspace = true, optional = true }
 tract-onnx = { workspace = true, optional = true }
 
+[build-dependencies]
+cc = "1.2"
+pkg-config = "0.3"
+
 [dev-dependencies]
 proptest.workspace = true
 
-[lints]
-workspace = true
+[[example]]
+name = "vp8_bench"
+required-features = ["vp8"]
+
+# The workspace forbids unsafe code; this crate denies it instead so that the libvpx FFI module
+# alone can allow it. Keep the rest in step with the workspace lints.
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(semafore_loom)"] }
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
