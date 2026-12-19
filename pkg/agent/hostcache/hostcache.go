@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -74,6 +76,7 @@ type Entry struct {
 	External bool      `json:"external,omitempty"`
 	pins     int
 	touched  time.Time
+	evicting bool // chosen as a victim; its files are being removed outside the lock
 }
 
 // Config sets a cache.
@@ -94,7 +97,8 @@ type Cache struct {
 	cfg     Config
 	mu      sync.Mutex
 	entries map[string]*Entry
-	used    int64
+	used    int64 // committed and recorded entries
+	pending int64 // open reservations, not yet committed or aborted
 }
 
 func id(kind Kind, key string) string { return string(kind) + "/" + key }
@@ -180,12 +184,13 @@ type Staging struct {
 	key      string
 	Dir      string
 	reserved int64
+	written  atomic.Int64 // bytes written through Create
 	done     bool
 }
 
-// Reserve evicts least-recently-used unpinned entries until bytes fit, and returns a staging
-// directory to write the entry into. The reservation counts against the cache until Commit or
-// Abort.
+// Reserve makes room for bytes (evicting least-recently-used unpinned entries only when that
+// is enough) and returns a staging directory to write the entry into. The reservation counts
+// against the cache and the filesystem's free space until Commit or Abort.
 func (c *Cache) Reserve(ctx context.Context, kind Kind, key string, bytes int64) (*Staging, error) {
 	if err := validate(kind, key); err != nil {
 		return nil, err
@@ -196,21 +201,60 @@ func (c *Cache) Reserve(ctx context.Context, kind Kind, key string, bytes int64)
 	if bytes <= 0 {
 		return nil, fmt.Errorf("%w: size must be positive", ErrInvalid)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, ok := c.entries[id(kind, key)]; ok {
-		return nil, ErrExists
-	}
-	if err := c.makeRoomLocked(ctx, bytes); err != nil {
+	if err := c.claim(ctx, kind, key, bytes); err != nil {
 		return nil, err
 	}
 	dir, err := os.MkdirTemp(filepath.Join(c.cfg.Root, string(kind)), stagingPrefix)
 	if err != nil {
+		c.release(bytes)
 		return nil, fmt.Errorf("hostcache: create staging: %w", err)
 	}
-	c.used += bytes
 	return &Staging{c: c, kind: kind, key: key, Dir: dir, reserved: bytes}, nil
 }
+
+// Create opens a new file in the staging directory (name is relative and stays inside it)
+// whose writes, together with every other file opened through Create, cannot exceed the
+// reservation: a write past it fails with ErrNoSpace. Writers should use it rather than
+// writing into Dir directly, so a runaway writer cannot fill the disk before Commit measures.
+func (s *Staging) Create(name string) (io.WriteCloser, error) {
+	if s.done {
+		return nil, errors.New("hostcache: staging already finished")
+	}
+	root, err := os.OpenRoot(s.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("hostcache: open staging: %w", err)
+	}
+	defer root.Close()
+	if dir := filepath.Dir(name); dir != "." {
+		if err := root.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("hostcache: create %s: %w", dir, err)
+		}
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("hostcache: create %s: %w", name, err)
+	}
+	return &boundedFile{f: f, s: s}, nil
+}
+
+type boundedFile struct {
+	f *os.File
+	s *Staging
+}
+
+func (b *boundedFile) Write(p []byte) (int, error) {
+	if b.s.written.Add(int64(len(p))) > b.s.reserved {
+		b.s.written.Add(-int64(len(p)))
+		return 0, fmt.Errorf("%w: write exceeds the %d-byte reservation", ErrNoSpace, b.s.reserved)
+	}
+	n, err := b.f.Write(p)
+	if n < len(p) {
+		b.s.written.Add(-int64(len(p) - n))
+	}
+	return n, err
+}
+
+func (b *boundedFile) Close() error { return b.f.Close() }
 
 // Commit measures what was written, refuses an entry larger than its reservation, and moves
 // it under its key.
@@ -231,7 +275,7 @@ func (s *Staging) Commit() (Entry, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s.done = true
-	c.used -= s.reserved
+	c.pending -= s.reserved
 	if _, ok := c.entries[id(s.kind, s.key)]; ok {
 		_ = os.RemoveAll(s.Dir)
 		return Entry{}, ErrExists
@@ -259,9 +303,7 @@ func (s *Staging) Abort() {
 	}
 	s.done = true
 	_ = os.RemoveAll(s.Dir)
-	s.c.mu.Lock()
-	s.c.used -= s.reserved
-	s.c.mu.Unlock()
+	s.c.release(s.reserved)
 }
 
 // Record adds an external entry (a pulled image) after making room for it. Its metadata lives
@@ -274,12 +316,19 @@ func (c *Cache) Record(ctx context.Context, kind Kind, key string, bytes int64) 
 		return Entry{}, fmt.Errorf("%w: only images are external, with a positive size", ErrInvalid)
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if e, ok := c.entries[id(kind, key)]; ok {
+	if e, ok := c.entries[id(kind, key)]; ok && !e.evicting {
+		c.mu.Unlock()
 		return *e, nil
 	}
-	if err := c.makeRoomLocked(ctx, bytes); err != nil {
+	c.mu.Unlock()
+	if err := c.claim(ctx, kind, key, bytes); err != nil {
 		return Entry{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pending -= bytes
+	if e, ok := c.entries[id(kind, key)]; ok && !e.evicting {
+		return *e, nil // recorded concurrently
 	}
 	if err := os.MkdirAll(c.dir(kind, key), 0o700); err != nil {
 		return Entry{}, fmt.Errorf("hostcache: record %s: %w", key, err)
@@ -303,7 +352,7 @@ func (c *Cache) Acquire(kind Kind, key string) (path string, release func(), err
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[id(kind, key)]
-	if !ok {
+	if !ok || e.evicting {
 		return "", nil, ErrNotFound
 	}
 	e.pins++
@@ -335,77 +384,132 @@ func (c *Cache) Remove(ctx context.Context, kind Kind, key string) error {
 		return err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	e, ok := c.entries[id(kind, key)]
-	if !ok {
+	switch {
+	case !ok || e.evicting:
+		c.mu.Unlock()
 		return ErrNotFound
-	}
-	if e.pins > 0 {
+	case e.pins > 0:
+		c.mu.Unlock()
 		return ErrPinned
+	case e.External && c.cfg.EvictExternal == nil:
+		c.mu.Unlock()
+		return errors.New("hostcache: no external evictor configured")
 	}
-	return c.evictLocked(ctx, e)
+	e.evicting = true
+	c.mu.Unlock()
+	return c.evict(ctx, []*Entry{e})
 }
 
-// makeRoomLocked evicts least-recently-used unpinned entries until need fits both the cache's
-// size and the filesystem's free-space floor.
-func (c *Cache) makeRoomLocked(ctx context.Context, need int64) error {
-	if need > c.cfg.MaxBytes {
-		return fmt.Errorf("%w: %d bytes exceeds the cache size %d", ErrNoSpace, need, c.cfg.MaxBytes)
+// claim reserves need bytes. Under the lock it plans the eviction, refusing with ErrNoSpace
+// (and evicting nothing) when even every evictable entry would not make room or the free
+// space cannot be read; it then records the claim as pending and evicts the planned victims
+// outside the lock. A failed eviction gives the claim back.
+func (c *Cache) claim(ctx context.Context, kind Kind, key string, need int64) error {
+	c.mu.Lock()
+	if e, ok := c.entries[id(kind, key)]; ok && !e.evicting && kind != KindImage {
+		c.mu.Unlock()
+		return ErrExists
 	}
-	for !c.fitsLocked(need) {
-		victim := c.lruLocked()
-		if victim == nil {
-			return ErrNoSpace
-		}
-		if err := c.evictLocked(ctx, victim); err != nil {
-			return fmt.Errorf("hostcache: evict %s/%s: %w", victim.Kind, victim.Key, err)
-		}
+	victims, err := c.planLocked(need)
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	for _, v := range victims {
+		v.evicting = true
+	}
+	c.pending += need
+	c.mu.Unlock()
+	if err := c.evict(ctx, victims); err != nil {
+		c.release(need)
+		return err
 	}
 	return nil
 }
 
-func (c *Cache) fitsLocked(need int64) bool {
-	if c.used+need > c.cfg.MaxBytes {
-		return false
+func (c *Cache) release(bytes int64) {
+	c.mu.Lock()
+	c.pending -= bytes
+	c.mu.Unlock()
+}
+
+// planLocked returns the least-recently-used victims whose eviction makes need fit both the
+// cache's size and the filesystem's free-space floor, or ErrNoSpace if nothing would. Open
+// reservations count as used against both: their bytes are not on disk yet, so the
+// filesystem's free space still includes them.
+func (c *Cache) planLocked(need int64) ([]*Entry, error) {
+	if need > c.cfg.MaxBytes {
+		return nil, fmt.Errorf("%w: %d bytes exceeds the cache size %d", ErrNoSpace, need, c.cfg.MaxBytes)
 	}
-	if c.cfg.FreeBytes != nil && c.cfg.MinFreeBytes > 0 {
-		free, err := c.cfg.FreeBytes(c.cfg.Root)
-		if err != nil || free-need < c.cfg.MinFreeBytes {
+	checkFree := c.cfg.FreeBytes != nil && c.cfg.MinFreeBytes > 0
+	var free int64
+	if checkFree {
+		f, err := c.cfg.FreeBytes(c.cfg.Root)
+		if err != nil {
+			return nil, fmt.Errorf("%w: read free space: %v", ErrNoSpace, err)
+		}
+		free = f
+	}
+	fits := func(freed int64) bool {
+		if c.used+c.pending-freed+need > c.cfg.MaxBytes {
 			return false
 		}
+		return !checkFree || free+freed-c.pending-need >= c.cfg.MinFreeBytes
 	}
-	return true
-}
-
-func (c *Cache) lruLocked() *Entry {
-	var victim *Entry
+	if fits(0) {
+		return nil, nil
+	}
+	var candidates []*Entry
 	for _, e := range c.entries {
-		if e.pins > 0 {
+		if e.pins > 0 || e.evicting || (e.External && c.cfg.EvictExternal == nil) {
 			continue
 		}
-		if victim == nil || e.LastUsed.Before(victim.LastUsed) ||
-			(e.LastUsed.Equal(victim.LastUsed) && id(e.Kind, e.Key) < id(victim.Kind, victim.Key)) {
-			victim = e
+		candidates = append(candidates, e)
+	}
+	slices.SortFunc(candidates, func(a, b *Entry) int {
+		if d := a.LastUsed.Compare(b.LastUsed); d != 0 {
+			return d
+		}
+		return strings.Compare(id(a.Kind, a.Key), id(b.Kind, b.Key))
+	})
+	var freed int64
+	for i, e := range candidates {
+		freed += e.Bytes
+		if fits(freed) {
+			return candidates[:i+1], nil
 		}
 	}
-	return victim
+	return nil, ErrNoSpace
 }
 
-func (c *Cache) evictLocked(ctx context.Context, e *Entry) error {
-	if e.External {
-		if c.cfg.EvictExternal == nil {
-			return errors.New("no external evictor configured")
+// evict removes victims already marked evicting, outside the lock, and drops each from the
+// index once its files are gone. On a failure the remaining victims are kept.
+func (c *Cache) evict(ctx context.Context, victims []*Entry) error {
+	for i, e := range victims {
+		err := c.evictFiles(ctx, e)
+		c.mu.Lock()
+		if err != nil {
+			for _, rest := range victims[i:] {
+				rest.evicting = false
+			}
+			c.mu.Unlock()
+			return fmt.Errorf("hostcache: evict %s/%s: %w", e.Kind, e.Key, err)
 		}
+		delete(c.entries, id(e.Kind, e.Key))
+		c.used -= e.Bytes
+		c.mu.Unlock()
+	}
+	return nil
+}
+
+func (c *Cache) evictFiles(ctx context.Context, e *Entry) error {
+	if e.External {
 		if err := c.cfg.EvictExternal(ctx, *e); err != nil {
 			return err
 		}
 	}
-	if err := os.RemoveAll(c.dir(e.Kind, e.Key)); err != nil {
-		return err
-	}
-	delete(c.entries, id(e.Kind, e.Key))
-	c.used -= e.Bytes
-	return nil
+	return os.RemoveAll(c.dir(e.Kind, e.Key))
 }
 
 // Holdings lists the keys of one kind the host holds: what the controller's warm placement
@@ -415,7 +519,7 @@ func (c *Cache) Holdings(kind Kind) []string {
 	defer c.mu.Unlock()
 	var out []string
 	for _, e := range c.entries {
-		if e.Kind == kind {
+		if e.Kind == kind && !e.evicting {
 			out = append(out, e.Key)
 		}
 	}
@@ -435,7 +539,7 @@ type Stats struct {
 func (c *Cache) Stats() Stats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s := Stats{UsedBytes: c.used, MaxBytes: c.cfg.MaxBytes, Entries: len(c.entries)}
+	s := Stats{UsedBytes: c.used + c.pending, MaxBytes: c.cfg.MaxBytes, Entries: len(c.entries)}
 	for _, e := range c.entries {
 		if e.pins > 0 {
 			s.Pinned++
