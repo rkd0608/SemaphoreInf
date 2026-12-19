@@ -132,8 +132,12 @@ charge. The monthly loss count-back still uses the constant.
   cache column yet.
 - Scratch planning estimates the compressed image size and cache size (16 GiB + 10 GiB for GPU,
   2 GiB for CPU) because `appdir.CreateRequest` does not carry them.
-- Migration number 0128 may collide with another branch: check before merging.
-- Track C1 also edits `infra/worker-image-nebius/provision-r7-gpu.sh` (CRIU, cuda-checkpoint).
+- Migration 0128 is settled (orchestrator, 2026-12-18): the integration branch tops out at 0127
+  and only this branch has 0128; track C2 uses 0129 if it needs one.
+- `infra/worker-image-nebius/provision-r7-gpu.sh` belongs to track B. Track C1 keeps its CRIU and
+  cuda-checkpoint steps in its own opt-in `provision-snapshot.sh` and adds at most one guarded call
+  line here, so the end of this script (pre-pull loop, daemon.json check, preflight, cleanup)
+  stays stable.
   Expect a merge to touch both changes.
 
 ## Offline verification
@@ -160,3 +164,30 @@ charge. The monthly loss count-back still uses the constant.
 - How large the boot image gets with the pre-pulled engine images (the bake disk stays at 120 GiB).
 - Nebius network SSD throughput scaling past 5 units. Instance-store mount logic on a real
   instance.
+
+## Paid-check quote (2026-12-18, not approved, nothing run)
+
+GPUs are priced at the Nebius list rate of $4.50 per H100-hour. Stage is torn down (its
+database is kept as snapshot `stage-db-final`), so **check 3 rebuilds stage**
+(`semafore_deploy.py infra --env stage`, then `boot --env stage`). The AWS figure is an estimate
+from the stage Terraform (4 t3.large services, 2 t3.small, db.t4g.medium single-AZ, one NAT
+gateway, two load balancers in eu-north-1), not a past bill.
+
+| Check | What it measures | GPU time | Cost |
+|---|---|---|---|
+| 1. Nebius bake | R595 H100 image with pigz, 6 parallel downloads and the catalog vLLM images pre-pulled; image size, bake time, whether dockerd uses unpigz | 1 H100, at most 2 h | $9 |
+| 2. Disk throughput | Boot-disk read/write at today's size and one larger size; cold engine-image pull with and without the 6-download setting | 1 H100, about 1 h | $4.50 |
+| 3. Stage rebuild + readiness | Rebuild stage; on a vLLM catalog revision check progress readiness (phase lines, 503 extends), engine phases on the timeline, split image/app budgets, and GPU facts (compute_cap 9.0, sm_count 132) | 1 H100, about 3 h | $13.50 GPU + about $3.50 AWS (1 h rebuild + 5 h window) |
+| 4. Fresh-start series | 8 fresh starts in the same stage window: 1 miss that captures, 5 hits, 2 misses with the cache turned off; then check the catalog estimate switches to the measured p95 | about 3 H100-hours | $13.50 |
+
+- **Total:** about 9 H100-hours, $40.50, plus about $3.50 of AWS for the window: about $44.
+- **After the window** stage stays up until the user says to take it down, at an estimated
+  $14 per day.
+- **Before check 3:** decide whether to restore `stage-db-final` (recommended: keeps
+  organizations and the catalog) or start empty. Stage deploys from main through the release
+  pipeline, so this branch has to be merged and released first. Checks 1 and 2 do not need stage.
+- **Nebius read-only check (2026-12-18 ~20:00 UTC):** CLI signed in; tenant
+  `tenant-e00m5gz4brmqv4maec` state ACTIVE (last updated 19:47 UTC today, after the earlier
+  suspension); user account ACTIVE; eu-north1 H100 quota 8 with none in use; no instances in the
+  project. A read cannot show that a launch will be accepted: if the first instance is refused,
+  stop and report.
