@@ -20,6 +20,7 @@ package hardening
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -93,6 +94,12 @@ type Profile struct {
 	AppArmorProfile string
 	// Arch is the seccomp target, "amd64" or "arm64".
 	Arch string
+	// HostNetwork allows the container to share the host's network namespace (the snapshot
+	// spike only); otherwise it must have its own.
+	HostNetwork bool
+	// HookPaths are the OCI hook binaries the spec may run on the host: the CDI spec's hooks
+	// (nvidia-cdi-hook). Any other hook is a violation.
+	HookPaths []string
 }
 
 // Validate refuses a profile that would not hold option E.
@@ -156,6 +163,46 @@ func (p Profile) apparmor() string {
 		return p.AppArmorProfile
 	}
 	return DefaultAppArmorProfile
+}
+
+// maxUserDB bounds /etc/passwd and /etc/group read from an image.
+const maxUserDB = 4 << 20
+
+// ReadUserDB reads an unpacked image's /etc/passwd and /etc/group confined to rootfs: a
+// symlink or ".." in the image cannot make it read a host file. A missing file reads as
+// empty (ResolveUser then accepts only numeric users).
+func ReadUserDB(rootfs string) (passwd, group []byte, err error) {
+	root, err := os.OpenRoot(rootfs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("hardening: open image root: %w", err)
+	}
+	defer root.Close()
+	read := func(name string) ([]byte, error) {
+		f, err := root.Open(name)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("hardening: read image %s: %w", name, err)
+		}
+		defer f.Close()
+		buf := make([]byte, maxUserDB+1)
+		n, err := io.ReadFull(f, buf)
+		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("hardening: read image %s: %w", name, err)
+		}
+		if n > maxUserDB {
+			return nil, fmt.Errorf("hardening: image %s is larger than %d bytes", name, maxUserDB)
+		}
+		return buf[:n], nil
+	}
+	if passwd, err = read("etc/passwd"); err != nil {
+		return nil, nil, err
+	}
+	if group, err = read("etc/group"); err != nil {
+		return nil, nil, err
+	}
+	return passwd, group, nil
 }
 
 // ResolveUser picks the numeric identity for an image's configured user (its OCI config

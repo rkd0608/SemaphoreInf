@@ -42,7 +42,7 @@ const specTemplate = `{
       {"path": "/dev/nvidia0", "type": "c", "major": 195, "minor": 0}
     ],
     "resources": {"devices": [{"allow": true, "access": "rwm"}]},
-    "namespaces": [{"type": "pid"}, {"type": "mount"}]
+    "namespaces": [{"type": "pid"}, {"type": "ipc"}, {"type": "uts"}, {"type": "mount"}, {"type": "network"}]
   }
 }`
 

@@ -3,6 +3,7 @@ package hardening
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -88,8 +89,23 @@ func ApplyOCI(spec []byte, p Profile) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hardening: encode spec: %w", err)
 	}
+	// What ApplyOCI keeps from the input (namespaces, hooks, system mounts) must pass the same
+	// check a restore makes, so a spec that cannot hold the profile is refused here.
+	if problems := CheckSpec(out, p); len(problems) > 0 {
+		return nil, refuse(ReasonInvalidProfile, "spec cannot hold the profile: %s", strings.Join(problems, "; "))
+	}
 	return out, nil
 }
+
+// systemMounts are the kernel filesystems a container gets at fixed paths. A writable mount
+// at one of these paths must be that filesystem, never a bind mount of something else.
+var systemMounts = map[string]string{
+	"/proc": "proc", "/dev": "tmpfs", "/dev/shm": "tmpfs", "/dev/pts": "devpts", "/dev/mqueue": "mqueue",
+}
+
+// requiredNamespaces must each be the container's own (no path into an existing namespace);
+// "network" too unless the profile allows the host network.
+var requiredNamespaces = []string{"pid", "ipc", "uts", "mount"}
 
 // CheckSpec lists how an OCI spec departs from the profile; an empty list means it matches.
 // It is the check made before a restore, on the bundle the restore will use.
@@ -105,16 +121,24 @@ func CheckSpec(spec []byte, p Profile) []string {
 	if num(user["uid"]) != float64(p.UID) || num(user["gid"]) != float64(p.GID) || num(user["uid"]) == 0 {
 		add("user %v:%v, want %d:%d", user["uid"], user["gid"], p.UID, p.GID)
 	}
+	if gids, _ := user["additionalGids"].([]any); len(gids) > 0 {
+		add("additional gids %v", gids)
+	}
 	if process["noNewPrivileges"] != true {
 		add("no-new-privileges not set")
 	}
 	if process["apparmorProfile"] != p.apparmor() {
 		add("apparmor profile %v, want %s", process["apparmorProfile"], p.apparmor())
 	}
-	caps, _ := process["capabilities"].(map[string]any)
+	caps, ok := process["capabilities"].(map[string]any)
+	if !ok {
+		add("no capabilities object (the runtime default would apply)")
+	}
 	for _, set := range []string{"bounding", "effective", "permitted", "inheritable", "ambient"} {
-		if list, _ := caps[set].([]any); len(list) > 0 {
-			add("capabilities %s %v", set, list)
+		if v, present := caps[set]; present {
+			if list, isList := v.([]any); !isList || len(list) > 0 {
+				add("capabilities %s %v", set, v)
+			}
 		}
 	}
 	if root, _ := s["root"].(map[string]any); root["readonly"] != true {
@@ -132,17 +156,39 @@ func CheckSpec(spec []byte, p Profile) []string {
 		if mountWritable(mm) && !slices.Contains(allowedRW, dest) && mm["type"] != "proc" && mm["type"] != "sysfs" && mm["type"] != "cgroup" && mm["type"] != "cgroup2" {
 			add("writable mount %s", dest)
 		}
+		if fsType, ok := systemMounts[dest]; ok && (mm["type"] != fsType || hasOption(mm, "bind") || hasOption(mm, "rbind")) {
+			add("mount %s is %v from %v, want a %s filesystem", dest, mm["type"], mm["source"], fsType)
+		}
+		if dest == "/tmp" && (mm["type"] != "tmpfs" || hasOption(mm, "bind") || hasOption(mm, "rbind")) {
+			add("mount /tmp is %v from %v, want tmpfs", mm["type"], mm["source"])
+		}
 	}
 	if !hasTmp {
 		add("no tmpfs /tmp")
 	}
+	if hooks, _ := s["hooks"].(map[string]any); len(hooks) > 0 {
+		for stage, list := range hooks {
+			entries, _ := list.([]any)
+			for _, h := range entries {
+				hm, _ := h.(map[string]any)
+				if path, _ := hm["path"].(string); !slices.Contains(p.HookPaths, path) {
+					add("%s hook %v is not a CDI hook", stage, hm["path"])
+				}
+			}
+		}
+	}
 	linux, _ := s["linux"].(map[string]any)
+	problems = append(problems, checkNamespaces(linux["namespaces"], p.HostNetwork)...)
 	devices, _ := linux["devices"].([]any)
+	granted := map[string]bool{}
 	for _, d := range devices {
 		dm, _ := d.(map[string]any)
-		if path, _ := dm["path"].(string); !slices.Contains(p.Devices, path) {
+		path, _ := dm["path"].(string)
+		if !slices.Contains(p.Devices, path) {
 			add("device %s not granted", path)
+			continue
 		}
+		granted[deviceKey(dm)] = true
 	}
 	resources, _ := linux["resources"].(map[string]any)
 	rules, _ := resources["devices"].([]any)
@@ -150,6 +196,15 @@ func CheckSpec(spec []byte, p Profile) []string {
 		add("no device cgroup rules")
 	} else if first, _ := rules[0].(map[string]any); first["allow"] != false || first["type"] != nil && first["type"] != "a" {
 		add("device cgroup does not start with deny-all")
+	}
+	for i, r := range rules {
+		rm, _ := r.(map[string]any)
+		if i == 0 || rm["allow"] != true {
+			continue
+		}
+		if rm["major"] == nil || rm["minor"] == nil || num(rm["major"]) < 0 || num(rm["minor"]) < 0 || !granted[deviceKey(rm)] {
+			add("device cgroup allows %v %v:%v, which is not a granted device", rm["type"], rm["major"], rm["minor"])
+		}
 	}
 	pids, _ := resources["pids"].(map[string]any)
 	if num(pids["limit"]) != float64(p.PIDs) {
@@ -159,32 +214,79 @@ func CheckSpec(spec []byte, p Profile) []string {
 	if num(memory["limit"]) != float64(p.MemoryBytes) || num(memory["swap"]) != float64(p.MemoryBytes) {
 		add("memory %v swap %v, want %d and no swap", memory["limit"], memory["swap"], p.MemoryBytes)
 	}
-	problems = append(problems, checkSpecSeccomp(linux["seccomp"])...)
+	problems = append(problems, checkSpecSeccomp(linux["seccomp"], p.Arch)...)
 	return problems
 }
 
-func checkSpecSeccomp(v any) []string {
-	data, err := json.Marshal(v)
-	if err != nil || v == nil {
+// checkSpecSeccomp requires the spec's seccomp profile to equal the generated one exactly
+// (canonical JSON), so no rule can be added, widened or dropped.
+func checkSpecSeccomp(v any, arch string) []string {
+	if v == nil {
 		return []string{"no seccomp profile"}
 	}
-	var p SeccompProfile
-	if err := json.Unmarshal(data, &p); err != nil {
-		return []string{"seccomp profile does not decode"}
-	}
-	if err := checkSeccomp(p); err != nil {
+	want, err := seccompMap(arch)
+	if err != nil {
 		return []string{err.Error()}
 	}
-	denied := false
-	for _, r := range p.Syscalls {
-		if r.Action == "SCMP_ACT_ERRNO" && slices.Contains(r.Names, "io_uring_setup") {
-			denied = true
-		}
+	got, err1 := canonical(v)
+	exp, err2 := canonical(want)
+	if err1 != nil || err2 != nil {
+		return []string{"seccomp profile does not encode"}
 	}
-	if !denied {
-		return []string{"seccomp has no explicit io_uring deny rule"}
+	if !reflect.DeepEqual(got, exp) {
+		return []string{"seccomp profile differs from the generated profile"}
 	}
 	return nil
+}
+
+// canonical round-trips a value through JSON so that equal profiles compare equal whatever
+// their Go types.
+func canonical(v any) (any, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	return out, json.Unmarshal(data, &out)
+}
+
+func checkNamespaces(v any, hostNetwork bool) []string {
+	var problems []string
+	list, _ := v.([]any)
+	seen := map[string]bool{}
+	for _, n := range list {
+		nm, _ := n.(map[string]any)
+		typ, _ := nm["type"].(string)
+		if path, _ := nm["path"].(string); path != "" {
+			problems = append(problems, fmt.Sprintf("namespace %s joins %s", typ, path))
+			continue
+		}
+		seen[typ] = true
+	}
+	required := requiredNamespaces
+	if !hostNetwork {
+		required = append(slices.Clone(required), "network")
+	}
+	for _, typ := range required {
+		if !seen[typ] {
+			problems = append(problems, fmt.Sprintf("no own %s namespace", typ))
+		}
+	}
+	return problems
+}
+
+func deviceKey(m map[string]any) string {
+	return fmt.Sprintf("%v:%v:%v", m["type"], num(m["major"]), num(m["minor"]))
+}
+
+func hasOption(m map[string]any, opt string) bool {
+	opts, _ := m["options"].([]any)
+	for _, o := range opts {
+		if s, _ := o.(string); s == opt {
+			return true
+		}
+	}
+	return false
 }
 
 func mountWritable(m map[string]any) bool {

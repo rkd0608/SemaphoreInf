@@ -294,8 +294,10 @@ func (h *Host) writeCRIUConfig() (string, error) {
 // harden resolves the image's user, builds the option E profile, writes it into the bundle
 // spec and loads the AppArmor profile. An engine that needs root is refused here.
 func (h *Host) harden(ctx context.Context, spec []byte, img imageConfig, lower string, cdi snapshot.CDIEdits) ([]byte, error) {
-	passwd, _ := os.ReadFile(filepath.Join(lower, "etc", "passwd"))
-	group, _ := os.ReadFile(filepath.Join(lower, "etc", "group"))
+	passwd, group, err := hardening.ReadUserDB(lower)
+	if err != nil {
+		return nil, err
+	}
 	uid, gid, err := hardening.ResolveUser(img.User, passwd, group, h.cfg.RequiresRoot)
 	if err != nil {
 		return nil, err
@@ -303,6 +305,11 @@ func (h *Host) harden(ctx context.Context, spec []byte, img imageConfig, lower s
 	p := hardening.Profile{
 		UID: uid, GID: gid, TmpfsMB: h.cfg.TmpfsMB, PIDs: h.cfg.PIDs, MemoryBytes: h.cfg.MemoryBytes,
 		Arch: runtime.GOARCH, AppArmorProfile: hardening.DefaultAppArmorProfile,
+		// The spike runs the engine on the host network (snapshot.SpecInput.HostNetwork).
+		HostNetwork: true,
+	}
+	for _, hk := range cdi.Hooks {
+		p.HookPaths = append(p.HookPaths, hk.Path)
 	}
 	for _, m := range h.cfg.Mounts {
 		if !m.ReadOnly {
