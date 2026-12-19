@@ -1,0 +1,7 @@
+{
+  "request_started_at": "2026-12-18T16:11:44.011331+00:00",
+  "elapsed_seconds": 1.5056688748300076,
+  "returncode": 0,
+  "stdout": "data: {\"id\":\"chatcmpl-abf7651e5c4778bc\",\"object\":\"chat.completion.chunk\",\"created\":1797610305,\"model\":\"Qwen/Qwen3-VL-8B-Instruct\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"logprobs\":null,\"finish_reason\":null}],\"prompt_token_ids\":null,\"prompt_text\":null}\n\ndata: {\"id\":\"chatcmpl-abf7651e5c4778bc\",\"object\":\"chat.completion.chunk\",\"created\":1797610305,\"model\":\"Qwen/Qwen3-VL-8B-Instruct\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Red\"},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}]}\n\ndata: {\"id\":\"chatcmpl-abf7651e5c4778bc\",\"object\":\"chat.completion.chunk\",\"created\":1797610305,\"model\":\"Qwen/Qwen3-VL-8B-Instruct\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"logprobs\":null,\"finish_reason\":\"stop\",\"stop_reason\":null,\"token_ids\":null}],\"system_fingerprint\":\"vllm-0.32.0-09ecb415\"}\n\ndata: [DONE]\n\n",
+  "stderr": "session c9322e9871446b1083d856b64bec1a25 \u00b7 grant 140 ms \u00b7 first output 606 ms \u00b7 total 728 ms \u00b7 826 bytes in 2 chunks\n"
+}

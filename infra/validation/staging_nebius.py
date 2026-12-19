@@ -128,7 +128,7 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
     The AWS entry carries exactly what the legacy single-provider controller read from its
     environment; the Nebius entry keeps its own artifact copies (ADR-112). A GPU fleet may add
     the AWS CPU worker too, so CPU apps place beside GPU apps; with an agent_url it boots a
-    stock image and downloads the release instead of needing a prepared one.
+    stock or runtime-only image and downloads the pinned agent.
     """
     billing = {"increment_seconds": 1, "minimum_seconds": 60}
     no_gpu = {"type": "", "count": 0}
@@ -192,6 +192,7 @@ def fleet_catalog(*, aws, nebius, control_url, agent_sha256, app_port, ingress_p
                     "gpu": no_gpu,
                     "billing": billing,
                     "detailed_monitoring": True,
+                    **({"prepared_runtime": True} if aws.get("prepared_runtime") else {}),
                     **({"agent_url": aws["agent_url"]} if aws.get("agent_url") else {}),
                 },
             },
@@ -855,6 +856,7 @@ def boot_fleet(cli, *, inputs, outputs, expires_at, service_account, save_state)
             "price_micros": cpu["price_micros"] if cpu else inputs["worker_hourly_cost_micros"],
             "control_url": control["api_origin"],
             "cap": cpu.get("cap", AWS_CAP) if cpu else AWS_CAP,
+            **({"prepared_runtime": True} if cpu and cpu.get("prepared_runtime") else {}),
             **({"agent_url": cpu["agent_url"]} if cpu and cpu.get("agent_url") else {}),
         },
         nebius={**nebius, "security_group": state["group"]},

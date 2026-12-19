@@ -1,0 +1,20 @@
+{
+  "public_base": "docker.io/vllm/vllm-openai@sha256:be7326dd2f0731b3c49bd7c09975b46323733dcac74757aa5d5ada60acdee217",
+  "app_sha256": "893ad97e9a16d0eacf0846746879a98bab2d0d72df2f0d90062522373b3583ea",
+  "base_layers": 40,
+  "app_layers": 42,
+  "matching_prefix_bytes": 11182267339,
+  "remaining_layer_bytes": 11190487,
+  "remaining_layers": [
+    {
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 2329,
+      "digest": "sha256:268469262599c247f5ef6659b340d5071985c06d660654f90e3dc91ec3a3c1c0"
+    },
+    {
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 11188158,
+      "digest": "sha256:d5b634faf3ee0d5a37c26dea63b3f3ac0b67b4e5c2681ec8a6b3659d7dcedad7"
+    }
+  ]
+}

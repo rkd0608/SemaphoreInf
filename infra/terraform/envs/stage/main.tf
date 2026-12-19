@@ -36,6 +36,7 @@ module "platform" {
   service_instance_type  = "t3.large"
   builder_instance_type  = "t3.small"
   build_worker_ami       = false
+  worker_internet        = true # Stock CPU workers fetch the pinned agent and customer images.
   gateway_count          = 1
   nebius_worker_ingress  = true
   central_service_logs   = true

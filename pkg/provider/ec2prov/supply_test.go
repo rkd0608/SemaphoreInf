@@ -143,3 +143,20 @@ func TestSupplyCountsAWholeEightGPUMachine(t *testing.T) {
 		})
 	}
 }
+
+func TestStockImagePublisher(t *testing.T) {
+	p := launchProfile()
+	const amazon = "137112412989"
+	const name = "al2023-ami-2023.12.20261217.0-kernel-6.18-x86_64"
+	if p.acceptsPublisher(amazon, name, true) || !p.acceptsPublisher(p.Account, "custom", false) {
+		t.Fatal("baked image ownership")
+	}
+	p.AgentURL = "https://get.example.test/agent"
+	if !p.acceptsPublisher(amazon, name, true) || p.acceptsPublisher(p.Account, name, true) || p.acceptsPublisher(amazon, "other", true) || p.acceptsPublisher(amazon, name, false) {
+		t.Fatal("stock image ownership")
+	}
+	p.GPU.Count = 1
+	if p.acceptsPublisher(amazon, name, true) {
+		t.Fatal("GPU accepted stock image")
+	}
+}

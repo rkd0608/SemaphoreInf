@@ -278,6 +278,27 @@ run "single_gateway_has_one_target" {
   }
 }
 
+run "stock_cpu_worker_bootstrap_network" {
+  state_key = "stock_cpu"
+  command   = apply
+  variables {
+    build_worker_ami = false
+    worker_internet  = true
+  }
+  assert {
+    condition = alltrue([
+      one(aws_route_table.workers.route).cidr_block == "0.0.0.0/0",
+      one(aws_route_table.workers.route).nat_gateway_id == aws_nat_gateway.staging.id,
+      alltrue([for subnet in aws_subnet.workers : !subnet.map_public_ip_on_launch]),
+      one(aws_vpc_security_group_egress_rule.worker_https).ip_protocol == "tcp",
+      one(aws_vpc_security_group_egress_rule.worker_https).from_port == 443,
+      one(aws_vpc_security_group_egress_rule.worker_https).to_port == 443,
+      one(aws_vpc_security_group_egress_rule.worker_https).cidr_ipv4 == "0.0.0.0/0",
+    ])
+    error_message = "Stock CPU hosts need outbound HTTPS through NAT for the agent and registry."
+  }
+}
+
 run "w0_staging_turn_foundation" {
   command = apply
 

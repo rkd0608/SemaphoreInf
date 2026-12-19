@@ -128,6 +128,12 @@ func TestArtifactImportClientWaitsAndChecksIdentity(t *testing.T) {
 	if err != nil || job.ArtifactID != digest || calls != 3 {
 		t.Fatalf("job %+v calls %d %v", job, calls, err)
 	}
+	client.Transport = importCLITransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"ok":false,"error":"not found"}`)), Request: r}, nil
+	})
+	if _, err := api.startAndWaitImport(t.Context(), "org_a", "my-app", request, time.Millisecond, nil); err == nil || !strings.Contains(err.Error(), "organization and app name") {
+		t.Fatalf("ambiguous 404 should prompt a scope check, got %v", err)
+	}
 	for _, test := range []string{"scope", "digest", "failed", "unknown"} {
 		t.Run(test, func(t *testing.T) {
 			client.Transport = importCLITransport(func(r *http.Request) (*http.Response, error) {

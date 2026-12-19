@@ -323,6 +323,9 @@ func (p *AppProxy) sendUpstream(admit, upstream context.Context, w http.Response
 	// The body copy may exceed the bound only when the client did not declare its length;
 	// the transport then fails the upload and the client is told, not the app blamed.
 	request.Body = http.MaxBytesReader(w, r.Body, p.cfg.MaxMessageBytes)
+	// Let the transport frame known-length requests using the parsed length,
+	// never the raw client header. Unknown-length streams stay unbuffered.
+	request.ContentLength = r.ContentLength
 	transport := &http.Transport{}
 	release := transport.CloseIdleConnections
 	if lease.Ingress != nil {

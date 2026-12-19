@@ -18,7 +18,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/provisioning"
 )
 
-// ObserveSupply reads account identity, the exact private AMI, zonal offering, and regional
+// ObserveSupply reads account identity, the exact configured AMI, zonal offering, and regional
 // vCPU quota minus all consuming on-demand instances in that quota class. Stock is unknown
 // until RunInstances. Failure or incomplete pagination never supplies a positive observation.
 func (l *Launcher) ObserveSupply(ctx context.Context) (provisioning.Facts, error) {
@@ -37,6 +37,7 @@ func (l *Launcher) ObserveSupply(ctx context.Context) (provisioning.Facts, error
 	var images struct {
 		Items []struct {
 			ID           string `xml:"imageId"`
+			Name         string `xml:"name"`
 			State        string `xml:"imageState"`
 			Owner        string `xml:"imageOwnerId"`
 			Public       bool   `xml:"isPublic"`
@@ -49,7 +50,7 @@ func (l *Launcher) ObserveSupply(ctx context.Context) (provisioning.Facts, error
 	f.Image = provisioning.Denied
 	if len(images.Items) == 1 {
 		i := images.Items[0]
-		if i.ID == l.profile.Image && i.Owner == l.profile.Account && !i.Public && i.State == "available" && i.Architecture == "x86_64" {
+		if i.ID == l.profile.Image && l.profile.acceptsPublisher(i.Owner, i.Name, i.Public) && i.State == "available" && i.Architecture == "x86_64" {
 			f.Image = provisioning.Ready
 		}
 	}
@@ -238,4 +239,13 @@ func (l *Launcher) supplyCall(ctx context.Context, service, target, body string,
 		return json.Unmarshal(raw, out)
 	}
 	return xml.Unmarshal(raw, out)
+}
+
+// Only the stock CPU bootstrap may use the public Amazon Linux 2023 publisher.
+// ObserveSupply separately checks the pinned image ID, state and architecture.
+func (p LaunchProfile) acceptsPublisher(owner, name string, public bool) bool {
+	if p.AgentURL == "" || p.PreparedRuntime {
+		return !public && owner == p.Account
+	}
+	return p.GPU.Count == 0 && public && owner == "137112412989" && strings.HasPrefix(name, "al2023-ami-")
 }

@@ -1,3 +1,9 @@
+**December 18 custom workloads.** [Stage results and CPU launch diagnostics](../verification/coldstart-generic-20261218.md) cover a 2.72 GB import (73.2 s to 50.1 s in one pair) and independent Python and Node HTTP probes. GPU targets remain unverified.
+
+**December 18 startup scope.** The user reaffirmed broad support for custom workloads. [Proposed targets and offline catalog preload](../verification/coldstart-goals-20261218.md) keep the catalog optional. Hardware performance remains open.
+
+**Real cold-start baseline, December18:** [one fresh stage H100](../verification/coldstart-baseline-20261218.md) reached admittable in9m17s versus the historical19m22s same-image run. Weights52.5s and image292.4s overlap. Image pull, boot and model initialization remain dominant. Public-import tmpfs scratch was corrected. A harness protocol mistake invalidated initial-process useful-output timing; corrected vision inference after recycle succeeded. Stage/H100 remain running by user instruction.
+
 **Artifact quota enforcement, December16:** [uploads, imports, placement copies, inventory and fenced deletion](../verification/artifact-quota-enforcement-20261216.md) are integrated locally with migration0098 and no WIP tag. Real PostgreSQL/MinIO race checks, compiled CLI/CPU preparation, vet/build, mocked Terraform and IAM statement validation pass. Existing organizations require reviewed writer drain and complete inventory before rollout; live/GPU qualification remains open. All local jobs are settled.
 
 **Audit implementation, December16:** the [remaining local remediation](../verification/audit-implementation-20261216.md)
