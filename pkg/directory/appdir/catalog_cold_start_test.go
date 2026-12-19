@@ -69,4 +69,27 @@ VALUES ($1, $2, $3, 1, 'http://127.0.0.1:9/x', 1, 'spec-a', 'ready', 1, false)`,
 	if d := start(); d.EstimatedCostMicros < 1_000*300 || d.EstimatedCostMicros > 1_000*302 {
 		t.Fatalf("the measured p95 is charged: %+v", d)
 	}
+	// Starts that restored a startup cache are fast, but the next start may miss: they never
+	// lower the charge.
+	if err := f.Migrate(ctx, catalogMigrations+"0128_startup_caches.sql"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		id := "alloc-hit-" + string(rune('a'+i))
+		f.exec(t, `
+INSERT INTO app_allocations (allocation_id, cluster, app, spec_sha256, state, controller_id, controller_epoch,
+  created_at, updated_at, org_id, profile_id, placement, reservation, org_revision_id)
+VALUES ($1,'local',$2,'spec-a','running','ctl',1, clock_timestamp(), clock_timestamp(), $3,'local-h100','local',
+  '{"instances":1,"gpu_count":1,"gpu_type":"H100","hourly_cost_micros":1}', 'rev-measured')`, id, app, f.org)
+		f.exec(t, `INSERT INTO app_allocation_timeline (allocation_id, name, at) VALUES ($1, $2, clock_timestamp() - interval '40 seconds')`, id, LaunchIntent)
+		f.exec(t, `INSERT INTO app_members (member_id, kind, epoch, address, renewed_at, expires_at)
+VALUES ($1,'agent',1,'127.0.0.1',clock_timestamp(),clock_timestamp()+interval '1 hour')`, id)
+		f.exec(t, `INSERT INTO app_replicas (replica_id, app, agent_id, agent_epoch, endpoint, capacity, spec_sha256, state, generation, restart_after_session)
+VALUES ($1, $2, $3, 1, 'http://127.0.0.1:9/x', 1, 'spec-a', 'ready', 1, false)`, id+"-r", app, id)
+		f.exec(t, `INSERT INTO app_replica_timeline (replica_id, agent_epoch, generation, kind, name, at) VALUES ($1, 1, 1, 'startup_cache', 'hit', clock_timestamp())`, id+"-r")
+		f.exec(t, `INSERT INTO app_replica_timeline (replica_id, agent_epoch, generation, kind, name, at) VALUES ($1, 1, 1, 'gateway_path', 'healthy', clock_timestamp())`, id+"-r")
+	}
+	if d := start(); d.EstimatedCostMicros < 1_000*300 || d.EstimatedCostMicros > 1_000*302 {
+		t.Fatalf("cache hits lowered the charge: %+v", d)
+	}
 }

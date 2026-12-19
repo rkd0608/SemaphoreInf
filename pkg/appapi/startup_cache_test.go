@@ -154,19 +154,30 @@ func (d *cacheDirectory) LookupStartupCache(_ context.Context, m appdir.Member, 
 	return rec, ok, nil
 }
 
-func (d *cacheDirectory) RegisterStartupCache(_ context.Context, m appdir.Member, replica string, rec appdir.StartupCacheRecord) error {
+func (d *cacheDirectory) StartupCacheTaken(_ context.Context, m appdir.Member, replica, key, replaces string) (bool, error) {
 	if err := d.owned(m, replica); err != nil {
-		return err
+		return false, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	old, ok := d.records[key]
+	return ok && (replaces == "" || old.ArchiveSHA256 != replaces), nil
+}
+
+func (d *cacheDirectory) RegisterStartupCache(_ context.Context, m appdir.Member, replica string, rec appdir.StartupCacheRecord, replaces string) (bool, error) {
+	if err := d.owned(m, replica); err != nil {
+		return false, err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if rec.Catalog {
-		return errors.New("a worker set the catalog flag")
+		return false, errors.New("a worker set the catalog flag")
 	}
-	if _, ok := d.records[rec.Key]; !ok {
-		d.records[rec.Key], d.owners[rec.Key] = rec, ownerA
+	if old, ok := d.records[rec.Key]; ok && (replaces == "" || old.ArchiveSHA256 != replaces) {
+		return false, nil
 	}
-	return nil
+	d.records[rec.Key], d.owners[rec.Key] = rec, ownerA
+	return true, nil
 }
 
 func (d *cacheDirectory) RecordStartupCacheOutcome(_ context.Context, m appdir.Member, replica, outcome string) error {
@@ -262,8 +273,8 @@ func TestStartupCacheTransportRoundTrip(t *testing.T) {
 	}
 	withCatalog := rec
 	withCatalog.Catalog = true // a worker cannot make its cache a catalog cache
-	if err := client.StoreStartupCache(ctx, m, "r1", withCatalog, path); err != nil {
-		t.Fatal(err)
+	if ok, err := client.StoreStartupCache(ctx, m, "r1", withCatalog, "", path); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
 	if objects.signed != 2 {
 		t.Fatalf("signed %d chunks, want 2", objects.signed)
@@ -280,9 +291,17 @@ func TestStartupCacheTransportRoundTrip(t *testing.T) {
 	if got, _ := os.ReadFile(out); !bytes.Equal(got, want) {
 		t.Fatal("fetched archive differs from the stored one")
 	}
-	// A second store of the same archive resumes as complete and registers nothing new.
-	if err := client.StoreStartupCache(ctx, m, "r1", rec, path); err != nil || objects.signed != 2 {
-		t.Fatalf("repeat store: %v, signed %d", err, objects.signed)
+	// A second capture of the key uploads nothing and is told it did not register.
+	if ok, err := client.StoreStartupCache(ctx, m, "r1", rec, "", path); err != nil || ok || objects.signed != 2 {
+		t.Fatalf("repeat store: %v %v, signed %d", ok, err, objects.signed)
+	}
+	// A recapture naming the registered archive replaces it.
+	newPath, fresh := cacheArchive(t, 2048)
+	if ok, err := client.StoreStartupCache(ctx, m, "r1", fresh, rec.ArchiveSHA256, newPath); err != nil || !ok {
+		t.Fatalf("recapture: %v %v", ok, err)
+	}
+	if got, _ := client.LookupStartupCache(ctx, m, "r1", rec.Key); got.Record.ArchiveSHA256 != fresh.ArchiveSHA256 {
+		t.Fatalf("recapture did not replace the archive: %+v", got.Record)
 	}
 	if strings.Join(dir.outcomes, ",") != "miss" {
 		t.Fatalf("outcomes %v", dir.outcomes)
@@ -302,19 +321,19 @@ func TestStartupCacheTransportRefusals(t *testing.T) {
 	}
 	stale := m
 	stale.Epoch = 2
-	if err := client.StoreStartupCache(ctx, stale, "r1", rec, path); !errors.Is(err, appdir.ErrStateConflict) {
+	if _, err := client.StoreStartupCache(ctx, stale, "r1", rec, "", path); !errors.Is(err, appdir.ErrStateConflict) {
 		t.Fatalf("other epoch: %v", err)
 	}
 	// A record whose size does not match the file is never uploaded.
 	wrong := rec
 	wrong.ArchiveBytes++
-	if err := client.StoreStartupCache(ctx, m, "r1", wrong, path); err == nil {
+	if _, err := client.StoreStartupCache(ctx, m, "r1", wrong, "", path); err == nil {
 		t.Fatal("a mismatched archive was uploaded")
 	}
 	// Bytes that do not hash to the record never complete, so nothing is registered.
 	other := rec
 	other.ArchiveSHA256 = strings.Repeat("e", 64)
-	if err := client.StoreStartupCache(ctx, m, "r1", other, path); err == nil || len(dir.records) != 0 {
+	if _, err := client.StoreStartupCache(ctx, m, "r1", other, "", path); err == nil || len(dir.records) != 0 {
 		t.Fatalf("an unverified archive registered: %v %d", err, len(dir.records))
 	}
 	invalid := rec

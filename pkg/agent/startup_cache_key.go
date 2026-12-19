@@ -1,12 +1,17 @@
 package agent
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
+	"runtime"
 	"strings"
+	"sync"
+	"unicode"
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
@@ -17,7 +22,9 @@ const StartupCacheFormat = 1
 
 // StartupCacheKeyInput is everything a startup cache depends on (report §6.2): the image,
 // the revision configuration, the weights, the GPU SKU (name, compute capability and SM
-// count), the GPU count and the driver, which the CUDA PTX cache is keyed on.
+// count), the GPU count and the driver, which the CUDA PTX cache is keyed on, and the host CPU
+// (architecture and model), which CPU-side compiled code (torch inductor's C++ kernels, numba)
+// is built for.
 type StartupCacheKeyInput struct {
 	ImageDigest        string `json:"image_digest"`
 	RevisionConfigHash string `json:"revision_config_hash"`
@@ -27,10 +34,42 @@ type StartupCacheKeyInput struct {
 	SMCount            int    `json:"sm_count"`
 	GPUsPerReplica     int    `json:"gpus_per_replica"`
 	DriverVersion      string `json:"driver_version"`
+	CPUArch            string `json:"cpu_arch"`
+	CPUModel           string `json:"cpu_model,omitempty"`
+}
+
+// hostCPUModel is the worker's CPU model name, read once ("" where the OS does not say).
+var hostCPUModel = sync.OnceValue(func() string { return cpuModelFrom("/proc/cpuinfo") })
+
+// cpuModelFrom reads the first "model name" of a /proc/cpuinfo file.
+func cpuModelFrom(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	scan := bufio.NewScanner(f)
+	for scan.Scan() {
+		name, value, ok := strings.Cut(scan.Text(), ":")
+		if ok && strings.TrimSpace(name) == "model name" {
+			return cleanCPUModel(value)
+		}
+	}
+	return ""
+}
+
+// cleanCPUModel keeps a CPU model printable, single-spaced and bounded.
+func cleanCPUModel(v string) string {
+	v = strings.Join(strings.FieldsFunc(v, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
+	if len(v) > 128 {
+		v = v[:128]
+	}
+	return v
 }
 
 var (
 	hex64      = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	cpuArch    = regexp.MustCompile(`^[a-z0-9_]{1,16}$`)
 	cacheImage = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	// ErrStartupCacheUnkeyed means the worker could not read enough GPU facts to key a cache.
 	// The start then runs without one; it never guesses a key.
@@ -60,6 +99,9 @@ func (in StartupCacheKeyInput) validate() error {
 	if in.GPUsPerReplica < 0 || in.GPUsPerReplica > appspec.MaxGPUsPerReplica {
 		return errors.New("startup cache: gpus per replica out of range")
 	}
+	if !cpuArch.MatchString(in.CPUArch) || cleanCPUModel(in.CPUModel) != in.CPUModel {
+		return errors.New("startup cache: host CPU architecture or model invalid")
+	}
 	cpu := in.GPUsPerReplica == 0
 	empty := in.GPUName == "" && in.ComputeCap == "" && in.SMCount == 0 && in.DriverVersion == ""
 	if cpu != empty {
@@ -88,6 +130,8 @@ func StartupCacheKeyFor(spec appspec.Spec, set []GPUReading) (StartupCacheKeyInp
 		ImageDigest:        ImageDigestOf(spec.Image),
 		RevisionConfigHash: spec.StartupConfigHash(),
 		GPUsPerReplica:     spec.GPU.Count,
+		CPUArch:            runtime.GOARCH,
+		CPUModel:           hostCPUModel(),
 	}
 	if spec.Artifacts != nil {
 		id, err := spec.Artifacts.Digest()

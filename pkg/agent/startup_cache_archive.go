@@ -80,6 +80,14 @@ func scanStartupCache(ctx context.Context, root *os.Root, limit int64) (StartupC
 		if name == "." || name == startupCacheManifestName {
 			return nil
 		}
+		if !validCacheEntry(name) {
+			// A name extraction would refuse (a backslash, a NUL) is never archived: one such
+			// file would make every later restore of the cache fail.
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		switch {
 		case d.IsDir():
 			m.Dirs = append(m.Dirs, name)

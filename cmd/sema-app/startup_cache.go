@@ -21,18 +21,25 @@ import (
 // startupCacheTransport is the prepared worker client's startup cache surface.
 type startupCacheTransport interface {
 	LookupStartupCache(ctx context.Context, m appdir.Member, replica, key string) (appapi.StartupCacheLookup, error)
-	StoreStartupCache(ctx context.Context, m appdir.Member, replica string, rec appdir.StartupCacheRecord, path string) error
+	StoreStartupCache(ctx context.Context, m appdir.Member, replica string, rec appdir.StartupCacheRecord, replaces, path string) (bool, error)
 	RecordStartupCacheOutcome(ctx context.Context, m appdir.Member, replica, outcome string) error
 }
 
 var _ startupCacheTransport = (*appapi.PreparedWorkerClient)(nil)
 
-// startupCacheRoot is the operator-private cache directory beside the artifact root.
+// startupCacheDir is the cache directory's name inside the artifact root. The store's own
+// children are org_<hex> bundle directories and its preparation scratch, so it never collides.
+const startupCacheDir = "startup-cache"
+
+// startupCacheRoot is the operator-private cache directory inside the artifact root. It shares
+// the artifact root's disk: the NVMe instance store when the worker mounts one there (EC2
+// instanceStoreSetup), else the root or boot disk, which the scratch plan then sizes for the
+// cache's archive, restored and capture copies (scratch.StartupCacheCopies).
 func startupCacheRoot(artifactRoot string) (string, error) {
 	if artifactRoot == "" {
 		return "", errors.New("startup cache: artifact root required")
 	}
-	root := filepath.Join(filepath.Dir(filepath.Clean(artifactRoot)), "startup-cache")
+	root := filepath.Join(filepath.Clean(artifactRoot), startupCacheDir)
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", fmt.Errorf("startup cache: %w", err)
 	}
@@ -82,8 +89,8 @@ func (s *preparedStartupCacheSource) Fetch(ctx context.Context, rec agent.Startu
 	return appapi.FetchStartupCache(ctx, res, path)
 }
 
-func (s *preparedStartupCacheSource) Store(ctx context.Context, rec agent.StartupCacheRecord, path string) error {
-	return s.transport.StoreStartupCache(ctx, s.member, s.replica, appdir.StartupCacheRecord(rec), path)
+func (s *preparedStartupCacheSource) Store(ctx context.Context, rec agent.StartupCacheRecord, replaces, path string) (bool, error) {
+	return s.transport.StoreStartupCache(ctx, s.member, s.replica, appdir.StartupCacheRecord(rec), replaces, path)
 }
 
 // withStartupCache adds the startup cache to a prepared replica's options when the directory

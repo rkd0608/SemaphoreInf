@@ -56,6 +56,7 @@ var cliCommands = []cliCommand{
 	{name: "migrate", summary: "Apply directory schema migrations", operator: true},
 	{name: "db-idle-default", summary: "Read the database role's idle transaction default", operator: true},
 	{name: "db-settings", summary: "Read effective database limits and diagnostic readiness", operator: true},
+	{name: "startup-cache-purge", summary: "Remove registered startup caches of an organization", operator: true},
 	{name: "api", summary: "Run the deployment API", operator: true},
 	{name: "agent", summary: "Run a replica agent", operator: true},
 	{name: "prepared-worker", summary: "Run the enrolled agent of one prepared allocation", operator: true},
@@ -155,6 +156,8 @@ func run(args []string) error {
 		err = runDatabaseIdleDefault(options, os.Stdout)
 	case "db-settings":
 		err = runDatabaseSettings(options, os.Stdout)
+	case "startup-cache-purge":
+		err = runStartupCachePurge(options, os.Stdout)
 	default:
 		err = runCommand(args)
 	}

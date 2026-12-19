@@ -15,10 +15,12 @@ func TestRequiredGiBCountsImageExpansionCacheCopiesReserveAndHeadroom(t *testing
 	}{
 		// (0 + 0 + 0 + 0 + 30 GiB reserve) * 1.25 = 37.5 -> 38.
 		"empty revision keeps the system reserve": {RevisionBytes{}, 38},
-		// (1 + 16*3 + 10*2 + 30) * 1.25 = 123.75 -> 124.
-		"small GPU model with default estimates": {Estimate(1*GiB, true), 124},
-		// (70.5 GB = 65.66 GiB + 48 + 20 + 30) * 1.25 = 204.6 -> 205.
-		"Qwen3-Omni BF16 weights": {Estimate(70_500_000_000, true), 205},
+		// (1 + 16*3 + 0 + 30) * 1.25 = 98.75 -> 99.
+		"small GPU model with default estimates": {Estimate(1*GiB, true), 99},
+		// (70.5 GB = 65.66 GiB + 48 + 30) * 1.25 = 179.6 -> 180.
+		"Qwen3-Omni BF16 weights": {Estimate(70_500_000_000, true), 180},
+		// A declared 10 GiB startup cache counts three times: (1 + 48 + 30 + 30) * 1.25 = 136.25 -> 137.
+		"declared startup cache": {RevisionBytes{Weights: 1 * GiB, ImageCompressed: 16 * GiB, StartupCache: 10 * GiB}, 137},
 		// (0 + 2*3 + 0 + 30) * 1.25 = 45.
 		"CPU app": {Estimate(0, false), 45},
 		// App disk counts once: (0 + 0 + 0 + 8 + 30) * 1.25 = 47.5 -> 48.
@@ -56,10 +58,19 @@ func TestFromSpecSumsArtifactsAndAppDisk(t *testing.T) {
 		Resources: &appspec.Resources{DiskBytes: 4 * GiB},
 	}
 	got := FromSpec(spec)
-	want := RevisionBytes{Weights: 5 * GiB, ImageCompressed: DefaultGPUImageCompressedBytes,
-		StartupCache: DefaultStartupCacheBytes, AppDisk: 4 * GiB}
+	want := RevisionBytes{Weights: 5 * GiB, ImageCompressed: DefaultGPUImageCompressedBytes, AppDisk: 4 * GiB}
 	if got != want {
 		t.Fatalf("FromSpec = %+v, want %+v", got, want)
+	}
+	// A startup cache counts only when the revision declares one, at its own limit.
+	spec.Startup = &appspec.Startup{Cache: &appspec.StartupCache{}}
+	if got := FromSpec(spec); got.StartupCache != appspec.DefaultStartupCacheBytes {
+		t.Fatalf("default cache limit: %+v", got)
+	}
+	spec.Startup.Cache.MaxBytes = 3 * GiB
+	// (5 + 48 + 3*3 + 4 + 30) * 1.25 = 120, against 109 without the cache.
+	if got := FromSpec(spec); got.StartupCache != 3*GiB || got.RequiredGiB() != 120 {
+		t.Fatalf("declared cache limit: %+v (%d GiB)", got, got.RequiredGiB())
 	}
 	if cpu := FromSpec(appspec.Spec{}); cpu != Estimate(0, false) {
 		t.Fatalf("CPU spec = %+v", cpu)
@@ -78,25 +89,25 @@ func TestNebiusTierScalesPerUnitWithinMinAndCap(t *testing.T) {
 	}{
 		// Every revision valid today fits in the current 465 GiB floor, so nothing changes.
 		"small model stays on the 465 GiB floor": {tier, Estimate(1*GiB, true),
-			Plan{Kind: NetworkDisk, SizeGiB: 465, RequiredGiB: 124, ReadMiBps: 550, WriteMiBps: 410, ThroughputMiBps: 410, Fits: true}},
+			Plan{Kind: NetworkDisk, SizeGiB: 465, RequiredGiB: 99, ReadMiBps: 550, WriteMiBps: 410, ThroughputMiBps: 410, Fits: true}},
 		"largest artifact bundle still fits the floor": {tier, Estimate(appspec.MaxArtifactBytes, true),
-			Plan{Kind: NetworkDisk, SizeGiB: 465, RequiredGiB: 283, ReadMiBps: 550, WriteMiBps: 410, ThroughputMiBps: 410, Fits: true}},
-		// 500 GiB weights: (500+48+20+30)*1.25 = 747.5 -> 748 -> 9 units = 837 GiB.
+			Plan{Kind: NetworkDisk, SizeGiB: 465, RequiredGiB: 258, ReadMiBps: 550, WriteMiBps: 410, ThroughputMiBps: 410, Fits: true}},
+		// 500 GiB weights: (500+48+30)*1.25 = 722.5 -> 723 -> 8 units = 744 GiB.
 		"large revision rounds up to whole 93 GiB units": {tier, Estimate(500*GiB, true),
-			Plan{Kind: NetworkDisk, SizeGiB: 837, RequiredGiB: 748, ReadMiBps: 990, WriteMiBps: 738, ThroughputMiBps: 738, Fits: true}},
+			Plan{Kind: NetworkDisk, SizeGiB: 744, RequiredGiB: 723, ReadMiBps: 880, WriteMiBps: 656, ThroughputMiBps: 656, Fits: true}},
 		// 3 TiB of weights cannot fit under the 2,325 GiB cap: capped and flagged.
 		"oversized revision is capped and does not fit": {tier, Estimate(3072*GiB, true),
-			Plan{Kind: NetworkDisk, SizeGiB: 2325, RequiredGiB: 3963, ReadMiBps: 2048, WriteMiBps: 2048, ThroughputMiBps: 2048, Fits: false}},
-		// Target fill: 80 GiB of weights + 16 + 10 = 106 GiB = 108,544 MiB in 60 s needs 1,810 MiB/s
-		// write -> 23 units (1,886 MiB/s) = 2,139 GiB.
+			Plan{Kind: NetworkDisk, SizeGiB: 2325, RequiredGiB: 3938, ReadMiBps: 2048, WriteMiBps: 2048, ThroughputMiBps: 2048, Fits: false}},
+		// Target fill: 80 GiB of weights + 16 = 96 GiB = 98,304 MiB in 60 s needs 1,639 MiB/s
+		// write -> 20 units (1,640 MiB/s) = 1,860 GiB.
 		"target fill time sizes for throughput": {withFill(tier, 60), Estimate(80*GiB, true),
-			Plan{Kind: NetworkDisk, SizeGiB: 2139, RequiredGiB: 223, ReadMiBps: 2048, WriteMiBps: 1886, ThroughputMiBps: 1886, Fits: true}},
+			Plan{Kind: NetworkDisk, SizeGiB: 1860, RequiredGiB: 198, ReadMiBps: 2048, WriteMiBps: 1640, ThroughputMiBps: 1640, Fits: true}},
 		// A target the cap cannot meet takes the cap, never more.
 		"unreachable target fill stops at the cap": {withFill(tier, 10), Estimate(80*GiB, true),
-			Plan{Kind: NetworkDisk, SizeGiB: 2325, RequiredGiB: 223, ReadMiBps: 2048, WriteMiBps: 2048, ThroughputMiBps: 2048, Fits: true}},
+			Plan{Kind: NetworkDisk, SizeGiB: 2325, RequiredGiB: 198, ReadMiBps: 2048, WriteMiBps: 2048, ThroughputMiBps: 2048, Fits: true}},
 		// An explicit lower cap (e.g. a quota decision) is honoured.
 		"explicit cap": {NebiusNVMeTier(465, 930), Estimate(1024*GiB, true),
-			Plan{Kind: NetworkDisk, SizeGiB: 930, RequiredGiB: 1403, ReadMiBps: 1100, WriteMiBps: 820, ThroughputMiBps: 820, Fits: false}},
+			Plan{Kind: NetworkDisk, SizeGiB: 930, RequiredGiB: 1378, ReadMiBps: 1100, WriteMiBps: 820, ThroughputMiBps: 820, Fits: false}},
 	} {
 		got, err := ScratchPlan(tc.tier, tc.bytes)
 		if err != nil {
@@ -118,11 +129,11 @@ func TestLocalNVMeIsPreferredWhenItHoldsTheRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != (Plan{Kind: LocalNVMe, SizeGiB: 232, RequiredGiB: 124, Fits: true}) {
+	if got != (Plan{Kind: LocalNVMe, SizeGiB: 232, RequiredGiB: 99, Fits: true}) {
 		t.Fatalf("local plan = %+v", got)
 	}
 	// Too small for the revision: fall back to the network disk sized by bytes.
-	got, err = ScratchPlan(tier, Estimate(200*GiB, true))
+	got, err = ScratchPlan(tier, Estimate(220*GiB, true))
 	if err != nil {
 		t.Fatal(err)
 	}

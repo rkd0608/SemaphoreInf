@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,9 +29,9 @@ func (f *fakeCacheTransport) LookupStartupCache(_ context.Context, m appdir.Memb
 	return appapi.StartupCacheLookup{Found: true, Record: f.record, Grant: &appartifact.ObjectGrant{URL: "http://127.0.0.1:1/x"}}, nil
 }
 
-func (f *fakeCacheTransport) StoreStartupCache(_ context.Context, m appdir.Member, replica string, rec appdir.StartupCacheRecord, _ string) error {
-	f.stored = append(f.stored, m.ID+"/"+replica+"/"+rec.Key)
-	return nil
+func (f *fakeCacheTransport) StoreStartupCache(_ context.Context, m appdir.Member, replica string, rec appdir.StartupCacheRecord, replaces, _ string) (bool, error) {
+	f.stored = append(f.stored, m.ID+"/"+replica+"/"+rec.Key+"/"+replaces)
+	return true, nil
 }
 
 func (f *fakeCacheTransport) RecordStartupCacheOutcome(_ context.Context, _ appdir.Member, replica, outcome string) error {
@@ -57,7 +58,7 @@ func TestPreparedStartupCacheSourceBindsTheEpochAndReplica(t *testing.T) {
 	if err := src.Fetch(t.Context(), changed, filepath.Join(t.TempDir(), "a")); err == nil || transport.lookups != 2 {
 		t.Fatalf("changed record: %v, lookups %d", err, transport.lookups)
 	}
-	if err := src.Store(t.Context(), got, "unused"); err != nil || transport.stored[0] != "w1/r1/"+rec.Key {
+	if ok, err := src.Store(t.Context(), got, strings.Repeat("9", 64), "unused"); err != nil || !ok || transport.stored[0] != "w1/r1/"+rec.Key+"/"+strings.Repeat("9", 64) {
 		t.Fatalf("store: %v %v", err, transport.stored)
 	}
 }
@@ -89,11 +90,21 @@ func TestWithStartupCacheNeedsTheTransportAndReplica(t *testing.T) {
 	}
 }
 
-func TestStartupCacheRootIsBesideTheArtifactRoot(t *testing.T) {
-	parent := t.TempDir()
-	root, err := startupCacheRoot(filepath.Join(parent, "artifacts"))
-	if err != nil || root != filepath.Join(parent, "startup-cache") {
+func TestStartupCacheRootIsOnTheArtifactDisk(t *testing.T) {
+	artifacts := filepath.Join(t.TempDir(), "artifacts")
+	if err := os.Mkdir(artifacts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := startupCacheRoot(artifacts)
+	if err != nil || root != filepath.Join(artifacts, "startup-cache") {
 		t.Fatalf("root %q %v", root, err)
+	}
+	if info, err := os.Stat(root); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("root mode: %v %v", info, err)
+	}
+	// The artifact store still opens with the cache directory inside it.
+	if _, err := appartifact.OpenLocal(artifacts); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := startupCacheRoot(""); err == nil {
 		t.Fatal("an empty artifact root was accepted")

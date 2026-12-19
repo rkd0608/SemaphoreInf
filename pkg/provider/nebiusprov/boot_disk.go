@@ -83,13 +83,24 @@ func (p Profile) scratchTier() scratch.Tier {
 	return tier
 }
 
-// ScratchPlan is the boot disk a revision gets: the profile's disk_gib unless the revision's
-// bytes (weights from its spec, image and startup cache estimated) or the fill-time target
-// need more, rounded to whole units and capped. The weights are known here because the spec
-// carries the artifact manifest; once the controller passes the image's compressed size and
-// the startup cache size on the create request, they replace the estimates (scratch.FromSpec).
+// ScratchPlan is the boot disk a revision gets. A profile without a scratch block, starting a
+// revision without a startup block, keeps exactly disk_gib, as before the scratch tier existed:
+// growth is opt-in. Otherwise the disk is disk_gib unless the revision's bytes (weights and the
+// startup cache limit from its spec, image estimated) or the fill-time target need more,
+// rounded to whole units and capped. Once the controller passes the image's compressed size on
+// the create request, it replaces the estimate (scratch.FromSpec).
 func (p Profile) ScratchPlan(spec appspec.Spec) (scratch.Plan, error) {
-	return scratch.ScratchPlan(p.scratchTier(), scratch.FromSpec(spec))
+	tier := p.scratchTier()
+	if !p.growsBootDisk(spec) {
+		tier.MaxGiB, tier.TargetFillSeconds = p.DiskGiB, 0
+	}
+	return scratch.ScratchPlan(tier, scratch.FromSpec(spec))
+}
+
+// growsBootDisk reports whether a start may get a boot disk larger than disk_gib: the profile
+// declares scratch sizing, or the revision declares a startup cache that needs room.
+func (p Profile) growsBootDisk(spec appspec.Spec) bool {
+	return p.Scratch != (scratch.Config{}) || (spec.Startup != nil && spec.Startup.Cache != nil)
 }
 
 func (p Profile) nvmeDisk() bool { return p.DiskType == DiskNonReplicated || p.DiskType == DiskIOM3 }

@@ -156,3 +156,21 @@ func sha(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
+
+// A file name extraction would refuse is left out of the capture, so the archive a replica
+// registers always restores.
+func TestStartupCacheCaptureSkipsNamesExtractionRefuses(t *testing.T) {
+	src := t.TempDir()
+	writeTree(t, src, map[string]string{"ok/kernel": "k", `bad\name`: "x", `bad\dir/inner`: "y"})
+	var archive bytes.Buffer
+	m, err := CaptureStartupCache(context.Background(), src, &archive, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Files) != 1 || m.Files[0].Path != "ok/kernel" {
+		t.Fatalf("captured %+v", m.Files)
+	}
+	if _, err := ExtractStartupCache(context.Background(), bytes.NewReader(archive.Bytes()), t.TempDir(), 1<<20); err != nil {
+		t.Fatalf("the captured archive must restore: %v", err)
+	}
+}

@@ -47,18 +47,25 @@ func TestStoragePlanPerProfileAndRevision(t *testing.T) {
 	}{
 		"CPU worker: modest gp3 with throughput set": {launchProfile(), appspec.Spec{},
 			StoragePlan{RootGiB: 45, ThroughputMiBps: 250, IOPS: 3000}, false},
-		// (1 + 16*3 + 10*2 + 30) * 1.25 = 124 GiB, below the 200 GiB GPU floor.
+		// (1 + 16*3 + 30) * 1.25 = 99 GiB, below the 200 GiB GPU floor.
 		"GPU worker, small model, no instance store": {gpuLaunchProfile(), gpuSpec(1 << 30),
 			StoragePlan{RootGiB: 200, ThroughputMiBps: 1000, IOPS: 16000}, false},
-		// (128 + 98) * 1.25 = 283 GiB.
+		// (128 + 48 + 30) * 1.25 = 257.5 -> 258 GiB.
 		"GPU worker, largest bundle": {gpuLaunchProfile(), gpuSpec(appspec.MaxArtifactBytes),
-			StoragePlan{RootGiB: 283, ThroughputMiBps: 1000, IOPS: 16000}, false},
+			StoragePlan{RootGiB: 258, ThroughputMiBps: 1000, IOPS: 16000}, false},
+		// A declared 10 GiB startup cache lives on the root volume with the weights, three
+		// copies at most: (128 + 48 + 30 + 30) * 1.25 = 295 GiB.
+		"GPU worker, largest bundle and a startup cache": {gpuLaunchProfile(), withStartupCache(gpuSpec(appspec.MaxArtifactBytes)),
+			StoragePlan{RootGiB: 295, ThroughputMiBps: 1000, IOPS: 16000}, false},
+		// With instance store the cache sits on it beside the weights, so the root is not grown.
+		"instance store holds weights and cache": {withNVMe, withStartupCache(gpuSpec(1 << 30)),
+			StoragePlan{RootGiB: 200, ThroughputMiBps: 1000, IOPS: 16000}, true},
 		// Instance store holds the revision: weights go there; the root holds image layers.
 		"instance store preferred": {withNVMe, gpuSpec(1 << 30),
 			StoragePlan{RootGiB: 200, ThroughputMiBps: 1000, IOPS: 16000}, true},
 		// Too much for 232 GiB of instance store: everything on a root sized for it.
 		"instance store too small": {withNVMe, gpuSpec(appspec.MaxArtifactBytes),
-			StoragePlan{RootGiB: 283, ThroughputMiBps: 1000, IOPS: 16000}, false},
+			StoragePlan{RootGiB: 258, ThroughputMiBps: 1000, IOPS: 16000}, false},
 		// 80,000 IOPS needs at least 160 GiB (500 IOPS per GiB); the 200 GiB floor covers it.
 		"newest gp3 maximums": {tuned, gpuSpec(1 << 30),
 			StoragePlan{RootGiB: 200, ThroughputMiBps: 2000, IOPS: 80000}, false},
@@ -209,4 +216,9 @@ func TestCatalogGPUProfilesDeclareTheirScratchTier(t *testing.T) {
 			t.Fatalf("%s: plan %+v, %v", name, plan, err)
 		}
 	}
+}
+
+func withStartupCache(spec appspec.Spec) appspec.Spec {
+	spec.Startup = &appspec.Startup{Cache: &appspec.StartupCache{}}
+	return spec
 }
