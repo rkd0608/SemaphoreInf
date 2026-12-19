@@ -121,6 +121,9 @@ type AgentConfig struct {
 	// GPUSampleDirectory, turns GPU sampling off.
 	SampleGPUs SampleGPUFunc
 	Logger     *slog.Logger
+	// StartupCaptureDelay is how long a replica stays ready before a cache miss is captured
+	// (ADR-153); zero means one minute.
+	StartupCaptureDelay time.Duration
 	// Metrics, when set, records start, recycle and lease outcomes (OPS-04).
 	Metrics *AgentMetrics
 }
@@ -385,11 +388,20 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 		return err
 	}
 	spec, err := appspec.Parse(rec.Spec)
-	start := ctx
+	start, pull := ctx, ctx
 	if err == nil {
+		// One budget covers the whole start unless the spec splits it (ADR-153): then the
+		// image has its own budget and the app's starts when the container starts.
+		budgets := spec.StartupBudgets()
 		var cancel context.CancelFunc
-		start, cancel = context.WithTimeout(ctx, time.Duration(spec.Health.StartupTimeoutS)*time.Second)
+		start, cancel = context.WithTimeout(ctx, budgets.Overall)
 		defer cancel()
+		pull = start
+		if budgets.Split {
+			var cancelPull context.CancelFunc
+			pull, cancelPull = context.WithTimeout(start, budgets.Image)
+			defer cancelPull()
+		}
 	}
 	var replica appcontrol.ManagedReplica
 	if err == nil && rec.ResolvedImage != nil && a.cfg.NewExactReplica == nil {
@@ -398,7 +410,7 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 	}
 	if err == nil && a.cfg.Pull != nil {
 		if err = checkpoint(start, appcontrol.StartupPull); err == nil {
-			err = a.cfg.Pull(start, rec, spec)
+			err = a.cfg.Pull(pull, rec, spec)
 		}
 	}
 	if err == nil {
@@ -415,10 +427,10 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 						return a.cfg.LoadRuntimeSecrets(ctx, a.member, row.ID)
 					}
 				}
-				replica, err = a.cfg.NewExactReplica(start, i, rec.TenantID, spec, *rec.ResolvedImage, secrets)
+				replica, err = a.cfg.NewExactReplica(WithStartingReplica(start, a.member, row.ID), i, rec.TenantID, spec, *rec.ResolvedImage, secrets)
 			}
 		} else {
-			replica, err = a.cfg.NewReplica(start, i, spec)
+			replica, err = a.cfg.NewReplica(WithStartingReplica(start, a.member, row.ID), i, spec)
 		}
 	}
 	a.mu.Lock()
@@ -444,6 +456,7 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 		a.cfg.Metrics.startFinished(nil, err, phase, false)
 		if err == nil {
 			a.refreshServing(ctx)
+			a.scheduleStartupCapture(ctx, i, replica)
 		}
 	} else if a.startup != nil {
 		a.cfg.Metrics.startFinished(err, nil, phase, checkpointFailed)

@@ -3,6 +3,8 @@ package appcontrol
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 )
 
 const MaxReplicaLogBytes = 64 << 10
@@ -20,6 +22,9 @@ const (
 	StartupMount       StartupPhase = "mount_verification"
 	StartupApplication StartupPhase = "application_startup"
 	StartupWarmup      StartupPhase = "application_warmup"
+	// StartupCache is the restore of a startup cache before the container is created
+	// (ADR-153); its outcome is recorded separately as hit or miss.
+	StartupCache StartupPhase = "startup_cache"
 
 	// Recycle steps. A recycle also reports StartupArtifacts and StartupApplication.
 	RecycleStop     StartupPhase = "app_stop"
@@ -30,6 +35,20 @@ const (
 	RecycleProcesses StartupPhase = "device_processes"
 	RecycleReplace   StartupPhase = "container_replacement"
 )
+
+// EnginePhasePrefix marks a phase the app reported itself with a SEMAPHORE_PHASE line
+// (ADR-153). Only the standard names are recorded, so the timeline keeps fixed platform
+// codes and never app-chosen text; any well-formed line still counts as progress.
+const EnginePhasePrefix = "engine_"
+
+// EnginePhaseNames are the standard phase names of the startup contract v1.
+var EnginePhaseNames = []string{"import", "weights", "compile", "graphs", "warmup", "cache_miss"}
+
+// ValidEnginePhase reports whether phase is a recorded app-reported phase.
+func ValidEnginePhase(phase StartupPhase) bool {
+	name, ok := strings.CutPrefix(string(phase), EnginePhasePrefix)
+	return ok && slices.Contains(EnginePhaseNames, name)
+}
 
 // RecycleObserver is told each recycle step as it begins. It only times the recycle, so it
 // returns nothing and can never fail one.

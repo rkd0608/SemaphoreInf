@@ -140,6 +140,12 @@ func runPreparedWorker(args []string) error {
 	if err != nil {
 		return err
 	}
+	// A worker without a usable cache directory starts every replica without a cache.
+	cacheRoot, err := startupCacheRoot(*root)
+	if err != nil {
+		slog.Warn("startup cache disabled", "error", err)
+		cacheRoot = ""
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	token := os.Getenv("SEMA_WORKER_ARTIFACT_TOKEN")
@@ -245,7 +251,7 @@ func runPreparedWorker(args []string) error {
 		slog.Error("prepared worker container limits", "allocation_id", *allocation, "error", err)
 		return fmt.Errorf("prepared-worker container limits: %w", err)
 	}
-	err = runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, gpuSlot, *ttl, store, agentMetrics, limits, placementAuth, serving, prefetch)
+	err = runAgent(ctx, directory, nil, *allocation, *advertise, agentPorts{base: *basePort, claim: *ingressPort, iceBase: *icePort}, true, gpuSlot, *ttl, store, agentMetrics, limits, placementAuth, serving, prefetch, cacheRoot)
 	if err != nil && ctx.Err() == nil {
 		// Logged, not only returned, so the deferred final flush carries it off the machine.
 		slog.Error("prepared worker stopped", "allocation_id", *allocation, "error", err)

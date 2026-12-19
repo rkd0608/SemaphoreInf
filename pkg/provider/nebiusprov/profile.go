@@ -16,6 +16,7 @@ import (
 
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/provider/scratch"
 )
 
 // Profile is one Nebius worker placement: project, region, subnet, VM preset, pinned image and
@@ -35,6 +36,9 @@ type Profile struct {
 	DiskGiB int64  `json:"disk_gib"`
 	// DiskType is the boot disk type (boot_disk.go); empty means Network SSD.
 	DiskType string `json:"disk_type,omitempty"`
+	// Scratch is the scratch-tier capability (ADR-153, boot_disk.go): DiskGiB is the floor and
+	// an NVMe-backed boot disk grows per 93 GiB unit for a revision that needs more.
+	Scratch scratch.Config `json:"scratch,omitzero"`
 	// ServiceAccountID, when set, is attached to the VM. It plays no part in enrollment.
 	ServiceAccountID string                  `json:"service_account_id,omitempty"`
 	GPU              appspec.GPU             `json:"gpu"`

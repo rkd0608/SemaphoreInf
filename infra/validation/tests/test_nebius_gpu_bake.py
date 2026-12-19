@@ -84,6 +84,8 @@ def test_cleanup_failure_never_becomes_verified_even_if_a_later_read_succeeds():
 
 # Plan-23 Phase 2: the bake may pre-pull the pinned fixture runtime images so a worker's
 # startup pull finds every layer already present (the mirror carries the same manifest digest).
+import json  # noqa: E402
+
 from nebius_gpu_bake import (  # noqa: E402
     PREPULL_DISK_GIB,
     bake_disk_gib,
@@ -125,6 +127,58 @@ def test_prepull_refuses_unpinned_foreign_duplicate_or_unsafe_refs(images):
 
 def test_prepull_accepts_pinned_fixture_images_in_plan_order():
     assert prepull_images({"prepull_images": [LLM, STT]}, MODELS) == [LLM, STT]
+
+
+# ADR-150 item 3 / ADR-153: without an explicit list the bake pre-pulls the catalog engine
+# images for its GPU type and driver, so an app on a catalog engine fetches only its own layers.
+ENGINE13 = "docker.io/vllm/vllm-openai@sha256:" + "3" * 64
+ENGINE128 = "docker.io/vllm/vllm-openai@sha256:" + "4" * 64
+
+
+def test_prepull_defaults_to_the_catalog_engine_images():
+    assert prepull_images({}, MODELS, [ENGINE13, ENGINE128]) == [ENGINE13, ENGINE128]
+    # An explicit list is used as given; [] opts out of the default.
+    assert prepull_images({"prepull_images": []}, MODELS, [ENGINE13]) == []
+    assert prepull_images({"prepull_images": [ENGINE128, STT]}, MODELS, [ENGINE13, ENGINE128]) == [
+        ENGINE128,
+        STT,
+    ]
+    with pytest.raises(ValueError, match="prepull"):
+        prepull_images({"prepull_images": [ENGINE13]}, MODELS, [ENGINE128])
+
+
+def test_catalog_engine_images_require_the_catalog_pin():
+    plan = {"files": {}}
+    with pytest.raises(ValueError, match="pkg/engines/catalog.json"):
+        bake.require_catalog_pin(plan, [ENGINE13], [ENGINE13])
+    bake.require_catalog_pin(plan, [STT], [ENGINE13])  # fixtures alone need no catalog pin
+    bake.require_catalog_pin({"files": {"pkg/engines/catalog.json": "x"}}, [ENGINE13], [ENGINE13])
+
+
+def test_plan_engine_images_follow_the_profile_driver():
+    r595 = bake.plan_engine_images(
+        {"kind": "nebius-r7-h100-image", "profile": "infra/worker-ami/gpu/h100-r595.json"}
+    )
+    r575 = bake.plan_engine_images(
+        {"kind": "nebius-r7-h100-image", "profile": "infra/worker-ami/gpu/h100.json"}
+    )
+    assert r595 and set(r575) < set(r595)
+    other = {"kind": "other", "profile": "infra/worker-ami/gpu/h100.json"}
+    assert bake.plan_engine_images(other) == []
+
+
+def test_the_bake_script_uses_pigz_and_parallel_downloads_and_keeps_hardening():
+    script = (wi.ROOT / "infra/worker-image-nebius/provision-r7-gpu.sh").read_text()
+    assert "pigz" in script and "command -v unpigz" in script
+    daemon = script.split("cat > /etc/docker/daemon.json <<'JSON'\n", 1)[1].split("\nJSON", 1)[0]
+    assert json.loads(daemon) == {
+        "userns-remap": "default",
+        "no-new-privileges": True,
+        "features": {"cdi": True},
+        "max-concurrent-downloads": 6,
+    }
+    # The daemon file is written before the toolkit merges its runtime into it.
+    assert script.index("/etc/docker/daemon.json") < script.index("nvidia-ctk runtime configure")
 
 
 def test_provision_command_passes_images_quoted_and_extends_the_bound():

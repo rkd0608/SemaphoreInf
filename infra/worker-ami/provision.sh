@@ -14,6 +14,9 @@
 #   GPU_PROFILE_SOURCE pinned GPU runtime profile (infra/worker-ami/gpu/<name>.json)
 #   DOCKER_SOURCE / DOCKER_SHA256 GPU only: frozen Docker static archive and digest
 #   WORKER_GPU_PROFILE optional path to an already-installed pinned GPU profile
+#   PREPULL_IMAGES optional space-separated repository@sha256:<digest> refs to bake in: the GPU
+#                  profile's list in infra/worker-ami/prepull-images.json (generated from the
+#                  engine catalog by infra/validation/engine_prepull.py); tags are refused
 set -eu
 umask 022
 helper='python@sha256:b95327ce1439e687237841b0210677aeadd62d55a060a5f6bcb9c15bf6251dd3'
@@ -24,19 +27,24 @@ esac
 [ "${#AGENT_SHA256}" -eq 64 ] || { echo 'AGENT_SHA256 must be 64 characters' >&2; exit 1; }
 echo "$AGENT_SHA256  $AGENT_SOURCE" | sha256sum -c - >/dev/null
 
-# Validate the GPU selection before any installation.
+# Validate the GPU selection and the pre-pull references before any installation.
 case "${WORKER_GPU:-}" in ""|l4|a10g|h100) ;; *) echo "invalid WORKER_GPU" >&2; exit 1;; esac
+for ref in ${PREPULL_IMAGES:-}; do
+  printf '%s\n' "$ref" | grep -Eq '^[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$' ||
+    { echo "prepull image is not digest-pinned: $ref" >&2; exit 1; }
+done
 
 # Container runtime and the tools the boot script uses (curl, sha256sum, mkfifo, timeout).
+# pigz: dockerd decompresses layers with `unpigz` whenever it is on its PATH (ADR-150 item 3).
 if [ -z "${WORKER_GPU:-}" ]; then
-  dnf -y install docker
+  dnf -y install docker pigz
 else
   : "${DOCKER_SOURCE:?GPU workers require the frozen Docker static archive}"
   : "${DOCKER_SHA256:?GPU workers require its SHA-256}"
   case "$DOCKER_SHA256" in *[!0-9a-f]*|'') echo 'invalid Docker digest' >&2; exit 1;; esac
   [ "${#DOCKER_SHA256}" -eq 64 ] || exit 1
   echo "$DOCKER_SHA256  $DOCKER_SOURCE" | sha256sum -c - >/dev/null
-  dnf -y install ca-certificates curl iptables shadow-utils
+  dnf -y install ca-certificates curl iptables shadow-utils pigz
   docker_dir=$(mktemp -d)
   tar -xzf "$DOCKER_SOURCE" -C "$docker_dir"
   install -m 0755 "$docker_dir"/docker/* /usr/bin/
@@ -66,17 +74,27 @@ if [ -n "${ECR_REGISTRY:-}" ]; then
 fi
 # CORE-02c (ADR-069): app containers run with root remapped to an unprivileged host user, and
 # no process in any container may gain privileges. Set before the daemon first starts, so every
-# image and volume lives under the remapped root.
+# image and volume lives under the remapped root. Six parallel layer downloads instead of
+# Docker's three (ADR-150 item 3). GPU images add CDI; the toolkit later merges its runtime
+# into this file and keeps every key.
+command -v unpigz >/dev/null || { echo 'pigz did not provide unpigz' >&2; exit 1; }
 install -d -m 0755 /etc/docker
-cat > /etc/docker/daemon.json <<'JSON'
+if [ -z "${WORKER_GPU:-}" ]; then
+  cat > /etc/docker/daemon.json <<'JSON'
 {
   "userns-remap": "default",
-  "no-new-privileges": true
+  "no-new-privileges": true,
+  "max-concurrent-downloads": 6
 }
 JSON
-if [ -n "${WORKER_GPU:-}" ]; then
+else
   cat > /etc/docker/daemon.json <<'JSON'
-{"userns-remap":"default","no-new-privileges":true,"features":{"cdi":true}}
+{
+  "userns-remap": "default",
+  "no-new-privileges": true,
+  "features": { "cdi": true },
+  "max-concurrent-downloads": 6
+}
 JSON
 fi
 systemctl enable docker
@@ -155,6 +173,11 @@ fi
 # Pre-pull the pinned helper image (secret seeding and the egress forwarder) so a worker with
 # default-deny egress never needs a registry for platform containers.
 docker pull --platform linux/amd64 "$helper"
+# Catalog engine base images: an app built on one then fetches only its own layers.
+for ref in ${PREPULL_IMAGES:-}; do
+  timeout 1800 docker pull --platform linux/amd64 "$ref"
+  docker image inspect "$ref" >/dev/null
+done
 
 # Use the same runtime gate as a booted worker. A GPU image can supply its pinned
 # profile after the image builder has installed the matching driver and toolkit.

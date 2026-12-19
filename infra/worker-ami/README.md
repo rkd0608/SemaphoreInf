@@ -14,6 +14,15 @@ these steps:
 - Installs and enables Docker, and enables the SSM agent, which carries the enrollment relay.
 - Pre-pulls the pinned helper image used for secret seeding and the egress forwarder. A test
   keeps it equal to the agent's pin (`pkg/agent/worker_ami_test.go`).
+- Installs `pigz`, so Docker decompresses layers with `unpigz`, and sets Docker's
+  `max-concurrent-downloads` to 6 beside the hardening keys (ADR-150 item 3, ADR-153).
+- Pre-pulls `PREPULL_IMAGES`, space-separated `repository@sha256:<digest>` references; tags are
+  refused before anything is installed. For a GPU image pass that GPU profile's list from
+  `prepull-images.json`, which `infra/validation/engine_prepull.py --write` generates from the
+  engine catalog (`pkg/engines/catalog.json`): built engines for the GPU type whose CUDA the
+  profile's driver supports. An app built on a catalog engine then fetches only its own layers.
+  `engine_prepull.py infra/worker-ami/gpu/<profile>.json` prints the list; a test fails when the
+  file drifts from the catalog. L4 and A10G lists stay empty until `vllm@0.32-cu129` is built.
 - Runs the shared `sema-app worker-preflight` against the pinned helper with networking
   disabled. The probe checks Docker user namespace remapping, the effective container UID
   map, and the presence of init. The booted prepared worker repeats the CPU probe before
@@ -37,6 +46,21 @@ the file and passes it to the prepared worker before enrollment.
 
 Current EC2 user data uses self-enrollment (`--enroll-self --identity ec2`) over private HTTPS.
 The historical relay recipe below remains available for operator-assisted qualification.
+
+## Worker storage (ADR-153 scratch tier)
+
+The launcher (`pkg/provider/ec2prov/storage.go`) never boots a worker on the AMI's default root
+volume. Every launch maps the root device (`root_volume.device`, default `/dev/xvda`) to an
+encrypted gp3 volume, deleted with the instance, sized from the revision's bytes by
+`pkg/provider/scratch` (weights from the spec; image and startup cache estimated) with provisioned
+throughput and IOPS: GPU 1,000 MiB/s and 16,000 IOPS from a 200 GiB floor, CPU 250 MiB/s and
+3,000 IOPS from 40 GiB. The floor must be at least the AMI's snapshot size, or RunInstances
+refuses the mapping; raise `scratch.min_gib` for a larger image. A profile whose instance type has
+NVMe instance store declares it as `scratch.local_nvme_gib`; when it holds the revision, the boot
+script formats and mounts it as the artifact root (striped with mdadm when there are several and
+mdadm is installed) and the root volume holds only the OS and Docker. Docker's data root stays on
+the root volume, where the pre-pulled layers are; they are read lazily from the snapshot unless
+`root_volume.initialization_mibps` (100-300, billed) asks EBS to hydrate the volume.
 
 ## Network
 

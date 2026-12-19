@@ -39,6 +39,10 @@ type GPUReading struct {
 	// supports, so an image built for a newer CUDA is caught before it crash-loops.
 	DriverVersion string `json:"driver_version,omitempty"`
 	CUDAVersion   string `json:"cuda_version,omitempty"`
+	// ComputeCap ("9.0") and SMCount (132 on an H100 SXM) key the startup cache (ADR-153);
+	// empty and 0 when they cannot be read.
+	ComputeCap string `json:"compute_cap,omitempty"`
+	SMCount    int    `json:"sm_count,omitempty"`
 }
 
 const gpuQuery = "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,uuid"
@@ -80,6 +84,7 @@ func SampleGPUs(ctx context.Context, nvidiaSMI string, only ...string) ([]GPURea
 	for i := range readings {
 		readings[i].DriverVersion, readings[i].CUDAVersion = driver, cuda
 	}
+	withGPUFacts(readings, hostComputeCaps(ctx, nvidiaSMI))
 	return readings, nil
 }
 

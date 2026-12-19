@@ -21,6 +21,7 @@ import (
 	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
+	"github.com/semaphoreinf/platform/pkg/provider/scratch"
 )
 
 // The EC2 launcher creates one private, dedicated worker VM per prepared allocation. It uses
@@ -77,6 +78,12 @@ type LaunchProfile struct {
 	// DetailedMonitoring reports the worker's CloudWatch metrics every minute instead of every
 	// five (a small per-instance charge); staging turns it on to observe short runs.
 	DetailedMonitoring bool `json:"detailed_monitoring,omitempty"`
+	// RootVolume tunes the gp3 root volume (storage.go). A profile that declares neither it nor
+	// Scratch keeps the AMI's own root volume, so live profiles launch exactly as before.
+	RootVolume RootVolume `json:"root_volume,omitzero"`
+	// Scratch is the scratch-tier capability (ADR-153): local_nvme_gib declares the instance
+	// type's NVMe instance store; min_gib and max_gib bound the root volume.
+	Scratch scratch.Config `json:"scratch,omitzero"`
 }
 
 // Validate checks offline launch inputs before any credentials are loaded.
@@ -126,7 +133,7 @@ func (p LaunchProfile) Validate() error {
 			return errors.New("EC2 launcher profile identifiers are invalid")
 		}
 	}
-	return nil
+	return p.validateStorage()
 }
 
 // Launcher implements appdir.PreparedRevisionProvider for EC2, with complete paged listings,
@@ -173,7 +180,14 @@ func NewLauncherWithTransport(profile LaunchProfile, credentials aws.Credentials
 // UserData renders the boot script. It holds identifiers and the pinned agent digest only:
 // no credential, token or secret. The worker enrolls itself (ADR-091): it claims its challenge
 // from the private API with its instance-role proof, so no operator or relay is involved.
+//
+// With local NVMe declared in the profile, the script mounts the instance store as the
+// artifact root; CreatePreparedRevision decides per revision (StoragePlan).
 func (l *Launcher) UserData(allocation string) (string, error) {
+	return l.userData(allocation, l.profile.Scratch.LocalNVMeGiB > 0)
+}
+
+func (l *Launcher) userData(allocation string, localScratch bool) (string, error) {
 	if !safeID.MatchString(allocation) {
 		return "", errors.New("invalid allocation ID")
 	}
@@ -187,29 +201,37 @@ func (l *Launcher) UserData(allocation string) (string, error) {
 		gpuCheck = fmt.Sprintf("echo '%s  %s' | sha256sum -c - >/dev/null\n", p.GPUProfileSHA256, p.GPUProfilePath)
 		gpuArgs = fmt.Sprintf(" --gpu-profile '%s'", p.GPUProfilePath)
 	}
+	artifactRoot := "install -d -m 0700 /var/lib/semaphore/artifacts\n"
+	if localScratch {
+		artifactRoot = instanceStoreSetup
+	}
 	return fmt.Sprintf(`#!/bin/sh
 # SemaphoreInf prepared worker bootstrap. Contains no credentials.
 set -eu
 umask 077
 %s
 echo '%s  '"$agent" | sha256sum -c - >/dev/null
-%sinstall -d -m 0700 /var/lib/semaphore/artifacts
-token=$(curl -sf -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
+%s%stoken=$(curl -sf -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
 address=$(curl -sf -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/local-ipv4)
 SEMA_API_URL='%s' exec "$agent" prepared-worker --enroll-self --identity ec2 --require-userns-remap \
   --allocation '%s' --artifact-root /var/lib/semaphore/artifacts \
   --advertise-host "$address" --base-port %d --ingress-port %d%s%s
-`, agentSetup(p), p.AgentSHA256, gpuCheck, control, allocation, p.AppPort, p.IngressPort, iceFlag(p.ICEUDPPort), gpuArgs), nil
+`, agentSetup(p), p.AgentSHA256, gpuCheck, artifactRoot, control, allocation, p.AppPort, p.IngressPort, iceFlag(p.ICEUDPPort), gpuArgs), nil
 }
 
-// agentSetup keeps the release digest independent of the optional CPU runtime image.
+// agentSetup selects the agent. With no AgentURL it is the binary baked into the prepared
+// image. With one, the release is downloaded in the background while the stock image is
+// prepared, exactly as infra/worker-ami/provision.sh prepares a CPU image (Docker with user
+// namespace remapping and no-new-privileges, set before the daemon first starts, with pigz and
+// six parallel layer downloads), unless the optional CPU runtime image already carries it. The
+// release digest stays independent of that choice.
 func agentSetup(p LaunchProfile) string {
 	if p.AgentURL == "" {
 		return fmt.Sprintf("agent='%s'", p.AgentPath)
 	}
-	installRuntime := `dnf -y -q --setopt=tsflags=nodocs --disableplugin=generate_completion_cache install docker
+	installRuntime := `dnf -y -q --setopt=tsflags=nodocs --disableplugin=generate_completion_cache install docker pigz
 install -d -m 0755 /etc/docker
-printf '%s\n' '{"userns-remap":"default","no-new-privileges":true}' > /etc/docker/daemon.json`
+printf '%s\n' '{"userns-remap":"default","no-new-privileges":true,"max-concurrent-downloads":6}' > /etc/docker/daemon.json`
 	if p.PreparedRuntime {
 		installRuntime = `test -f /opt/semaphore/runtime-v1`
 	}
@@ -302,7 +324,12 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 	if req.CacheVolume != nil && !l.PreparedWorkerCapabilities().CacheVolumes {
 		return appdir.CreateResult{}, fmt.Errorf("%w: %w: organization cache volumes are unavailable", appdir.ProviderInvalidProfile, appdir.ErrPlacementUnavailable)
 	}
-	script, err := l.UserData(req.AllocationID)
+	storage, err := l.profile.StoragePlan(spec)
+	if err != nil {
+		return appdir.CreateResult{}, fmt.Errorf("%w: %w", appdir.ProviderInvalidProfile, err)
+	}
+	logStoragePlan(ctx, req.AllocationID, storage)
+	script, err := l.userData(req.AllocationID, storage.LocalScratch())
 	if err != nil {
 		return appdir.CreateResult{}, fmt.Errorf("%w: %w", appdir.ProviderInvalidProfile, err)
 	}
@@ -333,6 +360,9 @@ func (l *Launcher) CreatePreparedRevision(ctx context.Context, req appdir.Create
 	}
 	if p.DetailedMonitoring {
 		form.Set("Monitoring.Enabled", "true")
+	}
+	if p.DeclaresStorage() {
+		p.setBlockDeviceMapping(form, storage)
 	}
 	// The root volume and network interface carry the same tags, so reconciliation can find
 	// any child that outlives the instance before it releases quota.
