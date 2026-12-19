@@ -259,7 +259,8 @@ and each needs its own approval with an exact cost.
 ## 9. Economics
 
 Cost per session-minute = GPU $/hour × GPUs per replica ÷ (60 × sessions per replica × utilisation).
-Price = cost × (1 + margin), floor at measured cost. Illustrative only, not measured: reference code
+Price = cost ÷ (1 − margin), floor at measured cost (ADR-152 §6.2; *corrected 2026-12-19, Plan 40
+A5*: the earlier `cost × (1 + margin)` is a markup, which at a 50% target gives a 33% gross margin). Illustrative only, not measured: reference code
 at ~$0.042/min vs a tuned engine at ~$0.005/min. Public reference points from the research: fal sells
 PersonaPlex at about $0.06/min; Baseten claims about $0.01 per audio minute; NVIDIA's 96 PersonaPlex
 sessions on one RTX Pro 6000 is unproven at latency targets. The decision is to price only from R7's

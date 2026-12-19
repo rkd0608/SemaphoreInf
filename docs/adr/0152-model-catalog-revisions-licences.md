@@ -6,7 +6,11 @@ user accepted the rest as written. R4 and R6 build from this text.
 
 **Amends** [ADR-136](0136-first-party-realtime-engines.md) (adds the preview tier and the alias swap,
 §9) and the **Model APIs entry rule** (§9). Companion to [ADR-151](0151-realtime-speech-api.md), which
-defines the `/v1/realtime` API that serves catalog models. Builds on the Model APIs catalog
+defines the `/v1/realtime` API that serves catalog models.
+
+**Amended (Plan 40 A5, proposed 2026-12-19):** video classes (world models, avatars) are judged by a
+**frame-rate SLO** instead of the first-audio latency bar; the bars are in §6.5. Video tiers and
+their catalog ids are in [ADR-155](0155-realtime-video-sessions.md) §6. Builds on the Model APIs catalog
 (`pkg/modelapi/catalog.go`), the credit ledger (migration 0096) and cost attribution (migration 0065,
 [ADR-108](0108-cost-attribution.md)).
 
@@ -193,7 +197,7 @@ stops accepting it, so `preview` means only one thing in the API: `serving_tier:
 | | `serving_tier: preview` | `serving_tier: tuned` |
 |---|---|---|
 | Engine | Stock open engine or the lab's reference code, pinned | A Semafore engine (Plan 33), passed the same suite |
-| Promise | **No SLA.** Best-effort latency, published from our measurements; published conformance table; clearly labelled "Preview" on every catalog page, playground and model detail; may be **withdrawn with 30 days' notice** *(user, 2026-12-17)* | As preview, plus the latency bar from its own benchmark |
+| Promise | **No SLA.** Best-effort latency (frame rate for video classes, §6.5), published from our measurements; published conformance table; clearly labelled "Preview" on every catalog page, playground and model detail; may be **withdrawn with 30 days' notice** *(user, 2026-12-17)* | As preview, plus the class's SLO bar (§6.5) from its own benchmark |
 | Price | Cost-plus (§6.2) | Same rule, at the tuned margin target |
 | Warm capacity | Scales to zero, except pilots *(user)* | As decided per model |
 
@@ -211,9 +215,9 @@ price_per_minute        = cost_per_session_minute ÷ (1 − margin)
 
 - `gpu_hourly_cost`: a **reviewed provider price** for that GPU type. None exists yet for H100 in
   `infra/provider-catalog` (B8 §9.3), so no price can be published until one is reviewed.
-- `sustainable_sessions_per_replica`: from the revision's capacity-at-SLO `report.json` at the stated
-  first-audio latency bar. Never a vendor figure (for example NVIDIA's 96 PersonaPlex sessions per
-  GPU).
+- `sustainable_sessions_per_replica`: from the revision's capacity-at-SLO `report.json` at its
+  class's SLO bar (§6.5): the first-audio latency bar for speech classes, the frame-rate SLO for
+  video classes. Never a vendor figure (for example NVIDIA's 96 PersonaPlex sessions per GPU).
 - `planned_utilisation` *(user, 2026-12-17)*: the fraction of paid replica time expected to carry
   sessions: **50%** for scale-to-zero previews, **40%** for warm pilots. Stated on the price record and
   **revisited monthly** against measured utilisation from cost attribution.
@@ -260,6 +264,52 @@ pays for are our loss. It is capped:
   30 days after, moves to playground and benchmarks only (API refused with
   `model_not_licensed_for_api`'s sibling `model_playground_only`, 403) until repriced or tuned.
 - **Warm pilot replicas** are approved separately, each with its own cost, and are **outside** the cap.
+
+### 6.5 SLO bars by class
+
+*(Plan 40 A5, proposed 2026-12-19.)* `sustainable_sessions_per_replica` is the **largest
+concurrent session count per replica at which every session meets its class's bar under every seed**
+(the Plan 33 statistics rule), measured end to end through the gateway with the platform's own
+pieces in the loop: for video, encoding by the Runtime SDK (ADR-154) and delivery over the product
+transport (WebRTC VP8). A session that fails, is refused below the declared capacity, or misses any
+condition below does not count.
+
+**Speech classes** (unchanged): the first-audio latency bar from the revision's own benchmark
+(ADR-151 §5.4 `first_audio_ms`), plus no playback gaps and quality non-inferior (ADR-136 decision 6).
+
+**World class** (frame-rate SLO; replaces the first-audio bar):
+
+| Condition | Bar |
+|---|---|
+| Delivered fps | ≥ **95%** of the tier's target fps, counted as frames decoded by the client over the session's wall time after the first frame |
+| Frame interval | p99 ≤ **2×** nominal (1000 ms ÷ target fps); no bursts (late chunks are dropped, not queued) |
+| Input-to-frame | p95 ≤ **150 ms**, from sending a `world.action` to the first decoded frame that reflects its `action_seq` |
+| Time to first frame (TTFF) | p95 ≤ **800 ms** end to end, from the episode's setup (`session.update` / `reset`) to the first decoded frame; the seed frame is reported apart |
+
+These are the world bars of Plan 40 §A5 and Family 3 in the engine metrics
+(`semafore-engines/docs/engine/metrics.md`). Family 3's engine-only targets (TTFF p95 ≤ 500 ms,
+input-to-frame p95 ≤ 150 ms in the engine) are diagnosis numbers; the catalog price uses the end-to-end
+bars above.
+
+**Avatar class** (provisional until the first avatar benchmark):
+
+| Condition | Bar |
+|---|---|
+| Delivered fps | ≥ **95%** of 25 fps |
+| Audio-to-lip latency | p95 ≤ **200 ms** over playout: from an audio sample's arrival at the adapter to the decoded frame lip-synced to it (`audio_pts_ms`, ADR-154 §5) |
+| A/V offset | within **−125 ms / +45 ms** at the client (positive: audio ahead of the picture; negative: audio behind), the ITU-R BT.1359 detectability thresholds |
+| Frame interval | p99 ≤ 2× nominal, as for world |
+
+- **Quality guardrails** gate a revision but do not enter the session count: world, a VBench subset
+  plus action-following accuracy where the model takes keyboard and mouse; avatar, Sync-C/Sync-D,
+  FID against the reference output and identity similarity with a non-InsightFace embedder. No PSNR
+  on chunked samplers. A speed change that worsens them does not ship (ADR-136 decision 6).
+- **Network profiles.** The headline count is taken on a clean same-region network. A second run at
+  50 ms RTT and 1% loss is published beside it; it does not set the price.
+- **Encode cost** is inside the measurement: sessions per replica is the smaller of what the GPU and
+  the host's vCPUs (ADR-154 §8) sustain at the bar.
+- The bar each revision was priced at is frozen in its `benchmark` reference (§4.3) and shown on the
+  model page.
 
 ## 7. Public reads
 
