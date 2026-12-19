@@ -33,6 +33,7 @@ type HostPoolProvider struct {
 	mu         sync.RWMutex
 	controller Member
 	acquirer   HostCapacityRequester
+	warm       *WarmPlacement // ADR-153 C2 groundwork; nil or inactive means best fit alone
 }
 
 // SetHostCapacityRequester is construction-time wiring of a qualified physical
@@ -49,6 +50,19 @@ func (p *HostPoolProvider) SetHostCapacityRequester(a HostCapacityRequester) err
 		return ErrInvalid
 	}
 	p.acquirer = a
+	return nil
+}
+
+// SetWarmPlacement is construction-time wiring of the warm-pool placement order (ADR-153).
+// It takes effect only with SEMAFORE_WARM_PLACEMENT=1 and a holdings source.
+func (p *HostPoolProvider) SetWarmPlacement(w *WarmPlacement) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if w == nil || w.Holdings == nil || p.controller.ID != "" {
+		return ErrInvalid
+	}
+	w.Enabled = w.Enabled && WarmPlacementEnabledFromEnv()
+	p.warm = w
 	return nil
 }
 
@@ -209,7 +223,7 @@ func (p *HostPoolProvider) CreatePreparedRevision(ctx context.Context, req Creat
 	}
 	// Best fit across hosts; the free counts are a snapshot, and reservation rechecks them under
 	// the host lock (Plan 38 M3).
-	for _, h := range rankHosts(hosts, spec.GPU.Count) {
+	for _, h := range p.warm.orderHosts(ctx, req, p.cfg.GPUType, hosts, spec.GPU.Count) {
 		for attempt := 0; attempt < 8; attempt++ {
 			var used []int
 			ports, err := p.store.pool.Query(ctx, `SELECT port FROM app_host_ports WHERE host_id=$1`, h.id)
