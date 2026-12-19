@@ -35,21 +35,22 @@ const (
 
 // Estimates used where the platform does not yet know a revision's bytes at launch time. The
 // GPU image estimate covers the measured vLLM cu129 catalog image (~11.5 GB compressed,
-// ADR-150) with margin; the startup cache estimate is ADR-153's per-engine compile cache order of
-// magnitude until engines publish their expected cache size.
+// ADR-150) with margin. A startup cache is counted only for a revision that declares one, at
+// its declared limit (appspec StartupCache.Limit).
 const (
 	DefaultGPUImageCompressedBytes = 16 * GiB
 	DefaultCPUImageCompressedBytes = 2 * GiB
-	DefaultStartupCacheBytes       = 10 * GiB
 )
 
 // Sizing factors. A pulled image holds its compressed blobs while it unpacks to roughly twice
-// their size, so 3x covers the peak; a startup cache exists as its archive and as the restored
-// writable copy. The reserve is the OS, Docker's own state and logs. Headroom keeps the disk
-// below the fill level where filesystems and Docker slow down.
+// their size, so 3x covers the peak. A startup cache can exist three times at once: the fetched
+// archive, the restored writable copy, and the archive a capture writes. Each is bounded by the
+// cache's limit (the archive is compressed, so never much larger than its content). The reserve
+// is the OS, Docker's own state and logs. Headroom keeps the disk below the fill level where
+// filesystems and Docker slow down.
 const (
 	ImageExpansion     = 3
-	StartupCacheCopies = 2
+	StartupCacheCopies = 3
 	SystemReserveGiB   = 30
 	HeadroomPercent    = 25
 	// MaxTargetFillSeconds bounds a tier's optional fill-time target.
@@ -64,22 +65,22 @@ type RevisionBytes struct {
 	Weights int64
 	// ImageCompressed is the compressed size of the app image's layers.
 	ImageCompressed int64
-	// StartupCache is the compressed startup cache archive (ADR-153).
+	// StartupCache is the startup cache's limit (ADR-153); 0 for a revision without one.
 	StartupCache int64
 	// AppDisk is the writable disk the app reserves (appspec.Resources.DiskBytes).
 	AppDisk int64
 }
 
-// Estimate fills the bytes the platform does not know at launch with the defaults above.
+// Estimate fills the image size the platform does not know at launch with the defaults above.
 func Estimate(weights int64, gpu bool) RevisionBytes {
 	if !gpu {
 		return RevisionBytes{Weights: weights, ImageCompressed: DefaultCPUImageCompressedBytes}
 	}
-	return RevisionBytes{Weights: weights, ImageCompressed: DefaultGPUImageCompressedBytes, StartupCache: DefaultStartupCacheBytes}
+	return RevisionBytes{Weights: weights, ImageCompressed: DefaultGPUImageCompressedBytes}
 }
 
-// FromSpec reads what a parsed app spec declares (artifact sizes and reserved disk) and
-// estimates the rest. Image and startup cache sizes are not on the spec, so they are estimated.
+// FromSpec reads what a parsed app spec declares (artifact sizes, reserved disk and the startup
+// cache's limit) and estimates the image size, which is not on the spec.
 func FromSpec(spec appspec.Spec) RevisionBytes {
 	var weights int64
 	if spec.Artifacts != nil {
@@ -90,6 +91,9 @@ func FromSpec(spec appspec.Spec) RevisionBytes {
 	b := Estimate(weights, spec.GPU.Count > 0)
 	if spec.Resources != nil {
 		b.AppDisk = spec.Resources.DiskBytes
+	}
+	if spec.Startup != nil && spec.Startup.Cache != nil {
+		b.StartupCache = spec.Startup.Cache.Limit()
 	}
 	return b
 }

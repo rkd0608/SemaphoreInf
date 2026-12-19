@@ -98,6 +98,9 @@ type AppReplica struct {
 	started atomic.Pointer[string]
 	// cache is the replica's startup cache mount (ADR-153), nil without one.
 	cache *StartupCacheMount
+	// cancelCapture stops a running startup cache capture; Close calls it before it removes
+	// the cache directory the capture reads.
+	cancelCapture context.CancelFunc
 }
 
 func NewAppReplica(spec appspec.Spec, opts AppReplicaOptions) (*AppReplica, error) {
@@ -597,6 +600,7 @@ func (r *AppReplica) Close(ctx context.Context) error {
 		return nil
 	}
 	r.ready = false
+	r.stopCaptureLocked()
 	if r.container != "" {
 		// Keep using the confirmed ID even if a container is renamed. Only an
 		// ambiguous create is reconciled by unique name and ownership label.

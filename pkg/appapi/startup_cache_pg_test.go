@@ -142,8 +142,8 @@ func (s *clientCacheSource) Fetch(ctx context.Context, _ agent.StartupCacheRecor
 	return FetchStartupCache(ctx, s.last, path)
 }
 
-func (s *clientCacheSource) Store(ctx context.Context, rec agent.StartupCacheRecord, path string) error {
-	return s.client.StoreStartupCache(ctx, s.member, s.replica, appdir.StartupCacheRecord(rec), path)
+func (s *clientCacheSource) Store(ctx context.Context, rec agent.StartupCacheRecord, replaces, path string) (bool, error) {
+	return s.client.StoreStartupCache(ctx, s.member, s.replica, appdir.StartupCacheRecord(rec), replaces, path)
 }
 
 func TestPgStartupCacheRestoresWhatAnEarlierReplicaCaptured(t *testing.T) {

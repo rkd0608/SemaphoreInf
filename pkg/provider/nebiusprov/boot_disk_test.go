@@ -110,6 +110,8 @@ func TestProfileScratchPlanKeepsTodaysDisksAndGrowsOnlyWhenNeeded(t *testing.T) 
 	gpu := appspec.Spec{GPU: appspec.GPU{Type: "H100", Count: 1}}
 	big := gpu
 	big.Artifacts = &appspec.ArtifactManifest{Files: []appspec.ArtifactFile{{Size: appspec.MaxArtifactBytes}}}
+	cached := big
+	cached.Startup = &appspec.Startup{Cache: &appspec.StartupCache{}}
 	for name, tc := range map[string]struct {
 		diskType string
 		gib      int64
@@ -122,11 +124,15 @@ func TestProfileScratchPlanKeepsTodaysDisksAndGrowsOnlyWhenNeeded(t *testing.T) 
 		// Production and stage today: 465 GiB non-replicated holds every valid revision.
 		"production profile, small model": {DiskNonReplicated, 465, scratch.Config{}, gpu, 465, 410, true},
 		"production profile, 128 GiB":     {DiskNonReplicated, 465, scratch.Config{}, big, 465, 410, true},
-		// A one-unit floor grows to the revision's need in whole units.
-		"one unit floor, 128 GiB bundle": {DiskNonReplicated, 93, scratch.Config{}, big, 372, 328, true},
-		// A fill target grows the disk for throughput: 154 GiB fetched in 120 s needs 1,315 MiB/s
-		// write, 17 units.
-		"fill target":             {DiskNonReplicated, 465, scratch.Config{TargetFillSeconds: 120}, big, 1581, 1394, true},
+		// Without a scratch block or a startup block the disk never grows: disk_gib, byte for byte.
+		"one unit floor, no opt-in": {DiskNonReplicated, 93, scratch.Config{}, big, 93, 82, false},
+		// A startup block opts in: (128 + 48 + 10*3 + 30) * 1.25 = 295 GiB -> 4 units.
+		"one unit floor, startup cache": {DiskNonReplicated, 93, scratch.Config{}, cached, 372, 328, true},
+		// So does a scratch block: (128 + 48 + 30) * 1.25 = 257.5 -> 258 GiB -> 3 units.
+		"one unit floor, scratch cap": {DiskNonReplicated, 93, scratch.Config{MaxGiB: 930}, big, 279, 246, true},
+		// A fill target grows the disk for throughput: 144 GiB fetched in 120 s needs 1,229 MiB/s
+		// write, 15 units.
+		"fill target":             {DiskNonReplicated, 465, scratch.Config{TargetFillSeconds: 120}, big, 1395, 1230, true},
 		"fill target under a cap": {DiskNonReplicated, 465, scratch.Config{TargetFillSeconds: 120, MaxGiB: 930}, big, 930, 820, true},
 		// Network SSD never changes size; the plan reports that it does not fit.
 		"network ssd stays put": {"", 120, scratch.Config{}, big, 120, 0, false},
@@ -178,6 +184,22 @@ func TestLauncherSizesTheBootDiskFromTheRevision(t *testing.T) {
 	}
 	f.mu.Lock()
 	disk := f.insts[got.Ref].GetSpec().GetBootDisk().GetManagedDisk().GetSpec()
+	f.mu.Unlock()
+	if disk.GetSizeGibibytes() != 93 || disk.GetType() != compute.DiskSpec_NETWORK_SSD_NON_REPLICATED {
+		t.Fatalf("without opt-in the boot disk = %v, want the profile's 93 GiB non-replicated", disk)
+	}
+
+	// With a scratch block the same revision gets the disk its bytes need.
+	profile.Scratch = scratch.Config{MaxGiB: 930}
+	if launcher, err = NewLauncher(profile, svc.Instance(), svc.Disk(), fakeLaunchKey); err != nil {
+		t.Fatal(err)
+	}
+	req.AllocationID += "-scratch"
+	if got, err = launcher.CreatePreparedRevision(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	disk = f.insts[got.Ref].GetSpec().GetBootDisk().GetManagedDisk().GetSpec()
 	f.mu.Unlock()
 	if disk.GetSizeGibibytes() != 186 || disk.GetType() != compute.DiskSpec_NETWORK_SSD_NON_REPLICATED {
 		t.Fatalf("created boot disk = %v, want 186 GiB non-replicated", disk)

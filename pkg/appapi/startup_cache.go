@@ -39,6 +39,19 @@ type StartupCacheChunk struct {
 	Checksum string `json:"checksum_sha256"`
 }
 
+// StartupCacheUpload answers the start of an upload: the object store's status, or Taken when
+// the organization already has a cache for the key that this capture may not replace, so the
+// worker uploads nothing.
+type StartupCacheUpload struct {
+	appartifact.UploadStatus
+	Taken bool `json:"taken,omitempty"`
+}
+
+// StartupCacheRegistration answers a registration: whether this archive became the key's cache.
+type StartupCacheRegistration struct {
+	Registered bool `json:"registered"`
+}
+
 // StartupCacheLookup is a lookup's answer: the record and a signed grant for its archive.
 type StartupCacheLookup struct {
 	Found  bool                      `json:"found"`
@@ -111,7 +124,12 @@ func serveStartupCache(ctx context.Context, objects startupCacheObjects, d start
 		}
 		manifest := startupCacheManifest(*req.StartupCache)
 		if req.CacheChunk == nil {
-			return objects.StartUpload(ctx, owner.Org, owner.App, manifest)
+			taken, err := d.StartupCacheTaken(ctx, m, req.ReplicaID, req.StartupCache.Key, req.CacheReplaces)
+			if err != nil || taken {
+				return StartupCacheUpload{Taken: taken}, err
+			}
+			status, err := objects.StartUpload(ctx, owner.Org, owner.App, manifest)
+			return StartupCacheUpload{UploadStatus: status}, err
 		}
 		id, err := manifest.Digest()
 		if err != nil {
@@ -140,8 +158,9 @@ func serveStartupCache(ctx context.Context, objects startupCacheObjects, d start
 			return nil, appdir.ErrStateConflict
 		}
 		rec := *req.StartupCache
-		rec.Catalog = false // the directory decides whether the owner is the catalog
-		return nil, d.RegisterStartupCache(ctx, m, req.ReplicaID, rec)
+		rec.Catalog = false // the directory decides whether the revision is a catalog revision
+		registered, err := d.RegisterStartupCache(ctx, m, req.ReplicaID, rec, req.CacheReplaces)
+		return StartupCacheRegistration{Registered: registered}, err
 	}
 	return nil, fmt.Errorf("%w: unknown startup cache operation", appdir.ErrInvalid)
 }
@@ -192,51 +211,59 @@ func FetchStartupCache(ctx context.Context, found StartupCacheLookup, path strin
 	return appartifact.FetchObjectFile(ctx, *found.Grant, found.Record.ArchiveBytes, found.Record.ArchiveSHA256, path)
 }
 
-// StoreStartupCache uploads the archive at path in chunks and registers it under rec.Key.
-// Chunks the store already holds (an interrupted earlier attempt) are skipped.
-func (c *PreparedWorkerClient) StoreStartupCache(ctx context.Context, m appdir.Member, replica string, rec appdir.StartupCacheRecord, path string) error {
+// StoreStartupCache uploads the archive at path in chunks and registers it under rec.Key,
+// reporting whether it became the key's cache. replaces names the registered archive a
+// recapture replaces, or "". Nothing is uploaded when the organization already has the key
+// (another replica captured it first); chunks the store already holds (an interrupted earlier
+// attempt) are skipped.
+func (c *PreparedWorkerClient) StoreStartupCache(ctx context.Context, m appdir.Member, replica string, rec appdir.StartupCacheRecord, replaces, path string) (bool, error) {
 	a, err := c.current()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := validCacheRecord(&rec); err != nil {
-		return err
+		return false, err
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = file.Close() }()
 	if info, err := file.Stat(); err != nil || info.Size() != rec.ArchiveBytes {
-		return errors.New("startup cache: archive size does not match its record")
+		return false, errors.New("startup cache: archive size does not match its record")
 	}
-	var status appartifact.UploadStatus
-	if err := a.do(ctx, startupCacheOpUpload, agentRequest{Member: m, ReplicaID: replica, StartupCache: &rec}, &status); err != nil {
-		return err
+	var status StartupCacheUpload
+	if err := a.do(ctx, startupCacheOpUpload, agentRequest{Member: m, ReplicaID: replica, StartupCache: &rec, CacheReplaces: replaces}, &status); err != nil {
+		return false, err
+	}
+	if status.Taken {
+		return false, nil
 	}
 	if !status.Complete {
 		if len(status.Files) != 1 {
-			return errors.New("startup cache: unexpected upload status")
+			return false, errors.New("startup cache: unexpected upload status")
 		}
 		buffer := make([]byte, appartifact.ObjectChunkBytes)
 		for offset := status.Files[0].Offset - status.Files[0].Offset%appartifact.ObjectChunkBytes; offset < rec.ArchiveBytes; offset += appartifact.ObjectChunkBytes {
 			n, err := file.ReadAt(buffer, offset)
 			if err != nil && !errors.Is(err, io.EOF) {
-				return err
+				return false, err
 			}
 			chunk := buffer[:n]
 			var grant appartifact.UploadGrant
 			req := agentRequest{Member: m, ReplicaID: replica, StartupCache: &rec,
 				CacheChunk: &StartupCacheChunk{Offset: offset, Checksum: appartifact.ChunkChecksum(chunk)}}
 			if err := a.do(ctx, startupCacheOpUpload, req, &grant); err != nil {
-				return err
+				return false, err
 			}
 			if err := appartifact.PutObjectChunk(ctx, grant, chunk); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
-	return a.do(ctx, startupCacheOpRegister, agentRequest{Member: m, ReplicaID: replica, StartupCache: &rec}, nil)
+	var out StartupCacheRegistration
+	err = a.do(ctx, startupCacheOpRegister, agentRequest{Member: m, ReplicaID: replica, StartupCache: &rec, CacheReplaces: replaces}, &out)
+	return out.Registered, err
 }
 
 // RecordStartupCacheOutcome appends hit, miss or captured to the replica's start timeline.

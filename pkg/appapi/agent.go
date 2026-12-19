@@ -59,7 +59,9 @@ type agentRequest struct {
 	CacheKey     string                     `json:"cache_key,omitempty"`
 	StartupCache *appdir.StartupCacheRecord `json:"startup_cache,omitempty"`
 	CacheChunk   *StartupCacheChunk         `json:"cache_chunk,omitempty"`
-	Outcome      string                     `json:"outcome,omitempty"`
+	// CacheReplaces names the archive a recapture replaces: one that failed to restore.
+	CacheReplaces string `json:"cache_replaces,omitempty"`
+	Outcome       string `json:"outcome,omitempty"`
 }
 
 type claimResponse struct {

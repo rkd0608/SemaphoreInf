@@ -137,9 +137,13 @@ func (r *AppReplica) CaptureStartupCache(ctx context.Context) (bool, error) {
 	// replica's own mount is marked first, so a second call cannot capture again.
 	work := *r.cache
 	r.cache.capture = false
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r.cancelCapture = cancel
 	r.mu.Unlock()
 	captured, err := caches.Capture(ctx, &work)
 	r.mu.Lock()
+	r.cancelCapture = nil
 	if r.cache != nil {
 		r.cache.Outcome, r.cache.Reason = work.Outcome, work.Reason
 	}
@@ -148,6 +152,13 @@ func (r *AppReplica) CaptureStartupCache(ctx context.Context) (bool, error) {
 		r.opts.ReportStartupCache(ctx, StartupCacheCaptured)
 	}
 	return captured, err
+}
+
+// stopCaptureLocked cancels a running capture; the caller holds r.mu.
+func (r *AppReplica) stopCaptureLocked() {
+	if r.cancelCapture != nil {
+		r.cancelCapture()
+	}
 }
 
 // StartupCacheOutcome is hit, miss or captured, or "" for a replica without a cache.

@@ -2,6 +2,8 @@ package agent
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -51,6 +53,8 @@ func TestStartupCacheKeyChangesWithEveryInput(t *testing.T) {
 		"sms":     func(in *StartupCacheKeyInput) { in.SMCount = 114 },
 		"gpus":    func(in *StartupCacheKeyInput) { in.GPUsPerReplica = 2 },
 		"driver":  func(in *StartupCacheKeyInput) { in.DriverVersion = "575.57.08" },
+		"arch":    func(in *StartupCacheKeyInput) { in.CPUArch = "arm64x" },
+		"cpu":     func(in *StartupCacheKeyInput) { in.CPUModel = "AMD EPYC 9654 96-Core Processor" },
 	}
 	seen := map[string]string{key: "base"}
 	for name, mutate := range mutations {
@@ -132,5 +136,29 @@ func TestStartupCacheEnvDefaultsOnlyWhatSpecLeaves(t *testing.T) {
 	spec.Startup = nil
 	if StartupCacheEnv(spec) != nil {
 		t.Fatal("no cache, no env")
+	}
+}
+
+func TestStartupCacheKeyCarriesTheHostCPU(t *testing.T) {
+	in, err := StartupCacheKeyFor(cacheSpec(t, 1), []GPUReading{h100(0)})
+	if err != nil || in.CPUArch == "" || in.CPUModel != hostCPUModel() {
+		t.Fatalf("%+v %v", in, err)
+	}
+	info := filepath.Join(t.TempDir(), "cpuinfo")
+	if err := os.WriteFile(info, []byte("processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Xeon(R)  Platinum 8480+\x01\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := cpuModelFrom(info); got != "Intel(R) Xeon(R) Platinum 8480+" {
+		t.Fatalf("model %q", got)
+	}
+	bad := in
+	bad.CPUModel = "two  spaces"
+	if _, err := bad.Key(); err == nil {
+		t.Fatal("an uncleaned CPU model was keyed")
+	}
+	bad = in
+	bad.CPUArch = ""
+	if _, err := bad.Key(); err == nil {
+		t.Fatal("a key without the CPU architecture")
 	}
 }

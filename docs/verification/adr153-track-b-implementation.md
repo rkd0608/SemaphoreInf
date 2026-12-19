@@ -17,29 +17,40 @@ here is a measured cold-start claim.
     `/usr`, `/semaphore/artifacts`, bare `/tmp`, ...), and timeouts outside their bounds.
 - **Key** (`pkg/agent/startup_cache_key.go`): sha256 over format version 1, image digest,
   revision config hash (command, env, GPU block, cache path), weights artifact digest, GPU name,
-  compute capability, SM count, GPUs per replica and driver version. A GPU fact the agent cannot
+  compute capability, SM count, GPUs per replica, driver version, and the host CPU architecture
+  and model (CPU-side compiled code such as inductor's C++ kernels). A GPU fact the agent cannot
   read gives no key: the start is a miss, never a load of a cache built for other hardware.
   A mixed GPU set also gives no key.
 - **Archive** (`pkg/agent/startup_cache_archive.go`): a zstd tar whose first entry is a hash
-  manifest. Capture walks the directory through `os.Root` without following links, refuses
-  anything over the cap before reading it, and re-hashes each file to detect changes mid-copy.
+  manifest. Capture walks the directory through `os.Root` without following links, leaves out
+  any name extraction would refuse (so a registered archive always restores), refuses anything
+  over the cap before reading it, and re-hashes each file to detect changes mid-copy.
   Extraction writes only regular files and directories, in manifest order, with exclusive
   create under `os.Root`, checks every hash and leaves the tree writable (0777/0666, since the
   container user is unknown and Nebius Docker uses userns-remap).
 - **Restore and capture** (`pkg/agent/startup_cache.go`, `app_replica_startup.go`):
   `StartupCaches.Prepare` looks up the key, reuses a host-local archive after verifying it,
-  otherwise fetches, then extracts into a per-replica directory. The directory is bind-mounted
+  otherwise fetches into a temporary file of its own (so replicas restoring one archive at once
+  never write one file) and extracts from that open file. Only an archive that extracted to the
+  registered manifest is renamed into `archives/` for reuse. Archives unused for 24 h and
+  abandoned fetches older than 1 h are pruned. The directory is bind-mounted
   (non-recursive) at `cache.path`. `verifyContainerProfile` allows a writable bind only at the
   declared cache path. Default library cache variables (`SEMAPHORE_CACHE_DIR`, `XDG_CACHE_HOME`,
   `TRITON_CACHE_DIR`, `TORCHINDUCTOR_CACHE_DIR`, `VLLM_CACHE_ROOT`,
   `FLASHINFER_WORKSPACE_BASE`, `CUDA_CACHE_PATH`) are set only where the spec leaves them unset,
   and not at all with `no_default_env`. `AppReplica.CaptureStartupCache` archives a miss once,
-  under the size cap, and stores it under the key. Every failure degrades to an unmounted start
-  with a recorded reason.
+  under the size cap, and stores it under the key. Closing the replica cancels a running
+  capture. A start whose restore failed may capture a replacement for exactly the archive that
+  failed, so a broken cache does not stick. Every failure degrades to an unmounted start with a
+  recorded reason.
 - **Directory** (`pkg/directory/appdir/startup_cache.go`, migration `0128_startup_caches.sql`):
   table `app_startup_caches` keyed by (org, cache key). Lookup reads the agent's own org first,
-  then only rows marked `catalog` (registered by the Semafore catalog owner org). The first
-  registration of a key wins. Every call is fenced on the replica's agent id and epoch.
+  then only rows marked `catalog`: registered by a catalog revision's app (in
+  `catalog_revisions`) of the catalog owner org, not by the owner's other apps. The first
+  registration of a key wins and reports whether it registered; a replacement must name the
+  archive registered now. Every call is fenced on the replica's agent id and epoch. The
+  operator removes caches with `sema-app startup-cache-purge --org <org> (--key <key> | --all)`
+  (`SEMA_APP_DSN` from the environment).
   `RecordStartupCacheOutcome` writes `startup_cache = hit|miss|captured` to
   `app_replica_timeline` (the migration extends its kind check).
 
@@ -71,7 +82,9 @@ unkeyed. The directory validates both fields.
 
 `catalogColdStartSeconds` (`pkg/directory/appdir/catalog_cold_start.go`) uses the nearest-rank
 p95 of the revision's fresh starts in the last 30 days (launch intent to first healthy gateway
-path), bounded to 60–7200 s and needing at least 3 samples. Otherwise it falls back to
+path), bounded to 60–7200 s and needing at least 3 samples. Starts that restored a startup cache
+are left out: the next start may miss, so a run of fast hits never charges a miss below its
+cost against the loss cap. Otherwise it falls back to
 `CatalogColdStartSeconds`. `RecordCatalogStartRequest` uses it for both the join window and the
 charge. The monthly loss count-back still uses the constant.
 
@@ -86,14 +99,23 @@ charge. The monthly loss count-back still uses the constant.
   drift. A Nebius bake plan without `prepull_images` now defaults to the catalog images.
 - `pkg/provider/scratch`: a pure scratch-tier planner (local NVMe if it holds the revision,
   otherwise a network disk sized to the need, optionally sized for a fill-time target).
-  Nebius boot disks use it with `disk_gib` as the floor, so today's sizes are unchanged.
+  A startup cache counts only for a revision that declares one, at its limit, three times (the
+  fetched archive, the restored copy and a capture's archive). Nebius boot disks grow past
+  `disk_gib` only when the profile declares `scratch` or the revision a `startup` block; every
+  other start keeps exactly `disk_gib`.
 - EC2: profiles that declare `root_volume` or `scratch` get a gp3 root mapping (size from the
   plan, throughput/IOPS, encrypted, delete on termination). Profiles with a declared
   `scratch.local_nvme_gib` mount the instance store at the artifact root at boot. **Opt-in on
   purpose:** a mapped size below the AMI snapshot makes `RunInstances` fail, and
   `Encrypted=true` on an unencrypted snapshot may need KMS permissions. Live CPU profiles
   declare neither and launch unchanged. `aws-gpu-l4.json` and `aws-gpu-a10g.json` declare
-  `scratch` and a 1000 MiB/s root. Check their AMI snapshot size before using them.
+  `scratch` and a 1000 MiB/s root. Before a real profile declares storage, check on the AMI it
+  launches: the root device name (`/dev/xvda` for AL2023, else set `root_volume.device`, or the
+  mapping adds an empty volume), the root snapshot size (the planned `RootGiB`, at least 200 GiB
+  for GPU, must not be below it), and the snapshot's encryption (with `Encrypted=true` an
+  unencrypted snapshot is copied under the account's default EBS key, which the launcher role
+  must be allowed to use; check the KMS permissions in the EBS encryption guide before relying
+  on a customer-managed key; not verified here).
 
 ### 6. Cache transport (prepared workers)
 
@@ -117,21 +139,25 @@ charge. The monthly loss count-back still uses the constant.
   `RecordStartupCacheOutcome`.
 - **Agent loop:** `appdir.StartingReplica(ctx)` gives the replica factory the epoch and
   replica ID. `cmd/sema-app` binds a per-replica source (`withStartupCache`), uses
-  `NvidiaSMIGPUFacts`, and keeps archives under `<artifact root>/../startup-cache`. A replica
+  `NvidiaSMIGPUFacts`, and keeps the cache under `<artifact root>/startup-cache`, on the same
+  disk as the weights: the NVMe instance store when EC2 mounts one there, else the root or boot
+  disk the scratch plan sized for it. A replica
   that started on a miss is captured once it has stayed ready for
   `StartupCaptureDelay` (default 60 s, which covers the gateway's first probes), with a
-  30-minute capture timeout.
+  30-minute capture timeout. Before uploading, the worker asks whether the key is already
+  taken, so a second miss of the same key uploads nothing and is not reported as captured.
 
 ## Not built (seams)
 
 - Shared hosts (`shared_worker.go`) do not get the cache yet. Only prepared workers do.
 - Placement copies (ADR-112): caches are stored and served from the home object store only.
 - No eviction: registered archives stay in the org's object store (and count against its
-  quota) until removed by hand. Retention only prunes upload chunks.
+  quota). `startup-cache-purge` removes registry rows only; the archive objects stay until
+  removed by hand. Retention only prunes upload chunks.
 - `app status` prints the start timeline JSON with `startup_cache`. The console screen has no
   cache column yet.
-- Scratch planning estimates the compressed image size and cache size (16 GiB + 10 GiB for GPU,
-  2 GiB for CPU) because `appdir.CreateRequest` does not carry them.
+- Scratch planning estimates the compressed image size (16 GiB for GPU, 2 GiB for CPU) because
+  `appdir.CreateRequest` does not carry it; the cache counts at its declared limit.
 - Migration 0128 is settled (orchestrator, 2026-12-18): the integration branch tops out at 0127
   and only this branch has 0128; track C2 uses 0129 if it needs one.
 - `infra/worker-image-nebius/provision-r7-gpu.sh` belongs to track B. Track C1 keeps its CRIU and
