@@ -252,7 +252,9 @@ func verifyContainerProfile(c containerInspection, spec appspec.Spec, limits Con
 			add("engine socket mounted at %s", m.Destination)
 		case !allowedMounts[m.Destination]:
 			add("unexpected mount %s -> %s", m.Source, m.Destination)
-		case m.Type == "bind" && m.RW:
+		case m.Type == "bind" && m.RW && !writableCacheMount(spec, m.Destination):
+			// The startup cache (ADR-153) is the one writable bind; the agent verifies its
+			// source separately.
 			add("writable bind mount at %s", m.Destination)
 		}
 	}
@@ -266,4 +268,9 @@ func verifyContainerProfile(c containerInspection, spec appspec.Spec, limits Con
 func (r *AppReplica) inspectContainerProfile(ctx context.Context) (containerInspection, error) {
 	snapshot, err := r.inspectContainerSnapshot(ctx)
 	return snapshot.profile, err
+}
+
+// writableCacheMount reports whether destination is the spec's declared startup cache path.
+func writableCacheMount(spec appspec.Spec, destination string) bool {
+	return spec.Startup != nil && spec.Startup.Cache != nil && destination == spec.Startup.Cache.MountPath()
 }

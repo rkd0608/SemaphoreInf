@@ -41,6 +41,8 @@ type StartTimeline struct {
 	Phases            []TimelinePhase `json:"phases"`
 	ReadySeconds      *float64        `json:"ready_seconds,omitempty"`
 	AdmittableSeconds *float64        `json:"admittable_seconds,omitempty"`
+	// StartupCache is the first replica's startup cache outcome: hit, miss or captured.
+	StartupCache string `json:"startup_cache,omitempty"`
 }
 
 // startTimeline builds a worker's timeline from its allocation events and its first replica's
@@ -87,6 +89,7 @@ func startTimeline(events []AllocationEvent, first *ReplicaStart, weightBytes in
 	if first == nil {
 		return t
 	}
+	t.StartupCache = first.StartupCache
 	offset := first.StartedAt
 	for _, step := range first.Steps {
 		name := step.Name

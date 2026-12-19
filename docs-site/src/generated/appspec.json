@@ -301,6 +301,51 @@
       "path": "network",
       "type": "string",
       "doc": "Network is the replica's outbound access. Omitted (or \"internet\"), the app reaches the public internet, never private, metadata or platform addresses. \"none\" gives it no outbound network at all. Specs without it keep their canonical digest."
+    },
+    {
+      "path": "startup",
+      "type": "object",
+      "doc": "Startup is the optional startup contract (ADR-153): a startup cache, phase reporting, progress-extended readiness and a separate image budget. Specs without it keep their canonical digest."
+    },
+    {
+      "path": "startup.cache",
+      "type": "object",
+      "doc": "Cache asks the platform to keep a startup cache (compile and JIT caches) per GPU type."
+    },
+    {
+      "path": "startup.cache.path",
+      "type": "string",
+      "doc": "Path is the absolute container path; default /semaphore/cache."
+    },
+    {
+      "path": "startup.cache.capture",
+      "type": "string",
+      "doc": "Capture is after_ready (default) or never (restore only, e.g. a catalog cache)."
+    },
+    {
+      "path": "startup.cache.max_bytes",
+      "type": "integer",
+      "doc": "MaxBytes caps a capture; over it nothing is captured. 1 MiB-64 GiB, default 10 GiB."
+    },
+    {
+      "path": "startup.cache.no_default_env",
+      "type": "boolean",
+      "doc": "NoDefaultEnv stops the platform from pointing library cache variables into Path."
+    },
+    {
+      "path": "startup.phases",
+      "type": "string",
+      "doc": "Phases is where the app reports startup phases: \"stdout\" for SEMAPHORE_PHASE lines."
+    },
+    {
+      "path": "startup.progress_timeout_s",
+      "type": "integer",
+      "doc": "ProgressTimeoutS: a phase line or a 503 from the health path within this many seconds extends the app budget; silence for longer fails the start. 10 up to health.startup_timeout_s."
+    },
+    {
+      "path": "startup.image_timeout_s",
+      "type": "integer",
+      "doc": "ImageTimeoutS is the budget for the image and weights, separate from health.startup_timeout_s, which then starts when the container starts. 60-7200."
     }
   ]
 }

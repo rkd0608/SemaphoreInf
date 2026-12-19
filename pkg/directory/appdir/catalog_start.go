@@ -17,7 +17,8 @@ import (
 // it would pass the model's $300 or the all-preview $2,000 cap.
 
 const (
-	// CatalogColdStartSeconds is the warm-up a start is charged for: about 20 minutes on prod.
+	// CatalogColdStartSeconds is the warm-up a start is charged for until its revision has
+	// enough measured starts (catalog_cold_start.go, ADR-153): about 20 minutes on prod.
 	CatalogColdStartSeconds = 20 * 60
 	// catalogStartLock serialises start requests so two cannot both fit under the total cap.
 	catalogStartLock = int64(0x5e3a_ca7a_0002)
@@ -106,11 +107,16 @@ func (s *Store) RecordCatalogStartRequest(ctx context.Context, req CatalogStartR
 		if err != nil {
 			return err
 		}
+		// The warm-up window: the revision's measured p95 start, or the fixed estimate.
+		warmup, err := catalogColdStartSeconds(ctx, tx, req.Model, req.Revision, now)
+		if err != nil {
+			return err
+		}
 		// The advisory lock serialises this check with the insert below across callers.
 		if err := tx.QueryRow(ctx, `
 SELECT EXISTS (SELECT 1 FROM catalog_start_requests WHERE model_id=$1 AND revision_id=$2::date AND admitted AND NOT joined
                AND requested_at > $3::timestamptz - make_interval(secs => $4))`,
-			req.Model, req.Revision, now, CatalogColdStartSeconds).Scan(&d.Joined); err != nil {
+			req.Model, req.Revision, now, warmup).Scan(&d.Joined); err != nil {
 			return fmt.Errorf("start request: %w", err)
 		}
 		if req.Strict && !d.Joined {
@@ -129,7 +135,7 @@ WHERE user_id=$2 AND ($2 <> '' OR org_id=$1) AND admitted AND NOT joined AND req
 		}
 		capped := tier == modelapi.TierPreview && !warm && !testMode
 		if capped && d.Refusal == "" && !d.Joined {
-			if d.EstimatedCostMicros, err = coldStartEstimate(ctx, tx, req.Model, req.Revision, now); err != nil {
+			if d.EstimatedCostMicros, err = coldStartEstimate(ctx, tx, req.Model, req.Revision, now, warmup); err != nil {
 				return err
 			}
 			if d.ModelLossMicros, d.TotalLossMicros, err = catalogLossNow(ctx, tx, req.Model, now); err != nil {
@@ -165,9 +171,10 @@ VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, req.Model, req.Revision, req
 }
 
 // coldStartEstimate is the warm-up's GPU cost: the reviewed GPU-hour cost the revision's price
-// was computed from, or the reviewed provider price for its GPU type, times its GPU count.
-// It is 0 for a revision without a GPU type or a reviewed price, which a capped start refuses.
-func coldStartEstimate(ctx context.Context, tx pgx.Tx, model, rev string, now time.Time) (int64, error) {
+// was computed from, or the reviewed provider price for its GPU type, times its GPU count,
+// for warmup seconds. It is 0 for a revision without a GPU type or a reviewed price, which a
+// capped start refuses.
+func coldStartEstimate(ctx context.Context, tx pgx.Tx, model, rev string, now time.Time, warmup int64) (int64, error) {
 	var hourly int64
 	err := tx.QueryRow(ctx, `
 SELECT COALESCE(
@@ -184,7 +191,7 @@ FROM catalog_revisions r WHERE r.model_id=$1 AND r.revision_id=$2::date`, model,
 	if err != nil {
 		return 0, fmt.Errorf("cold start estimate: %w", err)
 	}
-	return hourly * CatalogColdStartSeconds / 3600, nil
+	return hourly * warmup / 3600, nil
 }
 
 // catalogLossNow is the month-to-date loss of one model and of every preview: the last sweep's

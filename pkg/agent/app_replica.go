@@ -55,6 +55,14 @@ type AppReplicaOptions struct {
 	ICE *ICEBinding
 	// Limits bound the app container (CORE-02c, ADR-069); zero fields set no limit.
 	Limits ContainerLimits
+	// StartupCaches restores and captures a spec's startup cache (ADR-153); nil runs a spec
+	// that asks for one without a cache mount.
+	StartupCaches *StartupCaches
+	// GPUFacts reads the replica's GPU set for the cache key; nil on a GPU replica leaves the
+	// cache unkeyed (an empty, never-captured directory).
+	GPUFacts GPUFactsReader
+	// ReportStartupCache records hit, miss or captured on the start timeline.
+	ReportStartupCache StartupCacheReporter
 }
 
 // DefaultBaselineToleranceMiB absorbs driver bookkeeping left after an engine exits (plan 24
@@ -88,6 +96,8 @@ type AppReplica struct {
 	// started is the verified container ID while one exists, readable without mu so output
 	// can be followed during a long start or recycle.
 	started atomic.Pointer[string]
+	// cache is the replica's startup cache mount (ADR-153), nil without one.
+	cache *StartupCacheMount
 }
 
 func NewAppReplica(spec appspec.Spec, opts AppReplicaOptions) (*AppReplica, error) {
@@ -210,6 +220,7 @@ func newAppReplica(spec appspec.Spec, opts AppReplicaOptions, contained bool) (*
 		r.supervisor.AfterStop = r.stopContainer
 		r.supervisor.Environment = dockerCommandEnvironment
 	}
+	r.watchStartup(spec)
 	return r, nil
 }
 
@@ -229,12 +240,17 @@ func (r *AppReplica) StartObserved(ctx context.Context, observe appcontrol.Start
 		observe = func(context.Context, appcontrol.StartupPhase) error { return nil }
 	}
 	if r.spec.Warmup != nil {
-		// Health and warm-up share one startup budget, including direct/local starts.
+		// Health and warm-up share one startup budget, including direct/local starts. A start
+		// that reports progress may run to its progress ceiling (ADR-153).
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(r.spec.Health.StartupTimeoutS)*time.Second)
+		ctx, cancel = context.WithTimeout(ctx, r.spec.StartupBudgets().AppLimit)
 		defer cancel()
 	}
+	r.observePhases(ctx, observe)
 	if r.dockerManaged() {
+		if err := r.prepareStartupCache(ctx, observe); err != nil {
+			return err
+		}
 		if err := r.createContainer(ctx, observe, true); err != nil {
 			return err
 		}
@@ -343,6 +359,8 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 	for _, env := range append(append([]string(nil), r.spec.Env...), r.iceEnv()...) {
 		args = append(args, "--env", env)
 	}
+	// The startup cache mount and the library cache variables the spec leaves unset.
+	args = append(args, r.startupCacheArgs()...)
 	// Device visibility belongs to the allocation, including when the base image
 	// declares NVIDIA_VISIBLE_DEVICES=all. Append after customer environment values.
 	for _, env := range gpuEnvironment(r.spec.Env, r.opts.GPUs) {
@@ -403,6 +421,11 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 			return err
 		}
 	}
+	if r.cache != nil {
+		if err := verifyPreparedMount(snapshot.Mounts, "bind", r.cache.Source, r.cache.Target, false); err != nil {
+			return err
+		}
+	}
 	// The created container must hold its profile before it ever starts (CORE-02c).
 	allowed := map[string]bool{}
 	if r.spec.Artifacts != nil {
@@ -410,6 +433,9 @@ func (r *AppReplica) createContainer(ctx context.Context, observe appcontrol.Sta
 	}
 	if r.opts.LoadSecrets != nil {
 		allowed[runtimeSecretPath] = true
+	}
+	if r.cache != nil {
+		allowed[r.cache.Target] = true
 	}
 	if err := verifyContainerProfile(snapshot.profile, r.spec, r.opts.Limits, allowed); err != nil {
 		return err
@@ -609,6 +635,9 @@ func (r *AppReplica) Close(ctx context.Context) error {
 		return err
 	}
 	if err := r.removeEgress(ctx); err != nil {
+		return err
+	}
+	if err := r.releaseStartupCache(); err != nil {
 		return err
 	}
 	r.closed = true

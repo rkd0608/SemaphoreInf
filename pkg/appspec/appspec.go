@@ -155,6 +155,10 @@ type Spec struct {
 	// public internet, never private, metadata or platform addresses. "none" gives it no
 	// outbound network at all. Specs without it keep their canonical digest.
 	Network string `json:"network,omitempty"`
+	// Startup is the optional startup contract (ADR-153): a startup cache, phase reporting,
+	// progress-extended readiness and a separate image budget. Specs without it keep their
+	// canonical digest.
+	Startup *Startup `json:"startup,omitempty"`
 }
 
 // Network values an app may declare.
@@ -377,6 +381,11 @@ func (s Spec) Validate() error {
 	case "", NetworkInternet, NetworkNone:
 	default:
 		return errors.New(`app spec: network must be "internet" or "none"`)
+	}
+	if s.Startup != nil {
+		if err := s.Startup.validate(s.Health); err != nil {
+			return err
+		}
 	}
 	if s.Artifacts != nil {
 		return s.Artifacts.Validate()

@@ -1,0 +1,139 @@
+# ADR-153 track B: implementation note (2026-12-18)
+
+Branch `claude/coldstart-track-b-224292`, cut from `checkpoint/2026-11-08-black-box-platform`
+(5fc1841). Code and offline tests only: no paid bake, stage deployment or GPU run. Nothing
+here is a measured cold-start claim.
+
+## What is built
+
+### 1. Startup cache (report §6.2)
+
+- **Spec** (`pkg/appspec/startup.go`): an optional `startup` block. Every field is optional, so
+  specs without it keep their digest (ADR-056 black-box contract).
+  - `cache.path` (default `/semaphore/cache`), `cache.capture` (`after_ready` | `never`),
+    `cache.max_bytes` (1 MiB to 64 GiB, default 10 GiB), `cache.no_default_env`.
+  - `phases` (`stdout`), `progress_timeout_s`, `image_timeout_s`.
+  - Validation refuses an empty block, relative or reserved cache paths (`/proc`, `/etc`,
+    `/usr`, `/semaphore/artifacts`, bare `/tmp`, ...), and timeouts outside their bounds.
+- **Key** (`pkg/agent/startup_cache_key.go`): sha256 over format version 1, image digest,
+  revision config hash (command, env, GPU block, cache path), weights artifact digest, GPU name,
+  compute capability, SM count, GPUs per replica and driver version. A GPU fact the agent cannot
+  read gives no key: the start is a miss, never a load of a cache built for other hardware.
+  A mixed GPU set also gives no key.
+- **Archive** (`pkg/agent/startup_cache_archive.go`): a zstd tar whose first entry is a hash
+  manifest. Capture walks the directory through `os.Root` without following links, refuses
+  anything over the cap before reading it, and re-hashes each file to detect changes mid-copy.
+  Extraction writes only regular files and directories, in manifest order, with exclusive
+  create under `os.Root`, checks every hash and leaves the tree writable (0777/0666, since the
+  container user is unknown and Nebius Docker uses userns-remap).
+- **Restore and capture** (`pkg/agent/startup_cache.go`, `app_replica_startup.go`):
+  `StartupCaches.Prepare` looks up the key, reuses a host-local archive after verifying it,
+  otherwise fetches, then extracts into a per-replica directory. The directory is bind-mounted
+  (non-recursive) at `cache.path`. `verifyContainerProfile` allows a writable bind only at the
+  declared cache path. Default library cache variables (`SEMAPHORE_CACHE_DIR`, `XDG_CACHE_HOME`,
+  `TRITON_CACHE_DIR`, `TORCHINDUCTOR_CACHE_DIR`, `VLLM_CACHE_ROOT`,
+  `FLASHINFER_WORKSPACE_BASE`, `CUDA_CACHE_PATH`) are set only where the spec leaves them unset,
+  and not at all with `no_default_env`. `AppReplica.CaptureStartupCache` archives a miss once,
+  under the size cap, and stores it under the key. Every failure degrades to an unmounted start
+  with a recorded reason.
+- **Directory** (`pkg/directory/appdir/startup_cache.go`, migration `0128_startup_caches.sql`):
+  table `app_startup_caches` keyed by (org, cache key). Lookup reads the agent's own org first,
+  then only rows marked `catalog` (registered by the Semafore catalog owner org). The first
+  registration of a key wins. Every call is fenced on the replica's agent id and epoch.
+  `RecordStartupCacheOutcome` writes `startup_cache = hit|miss|captured` to
+  `app_replica_timeline` (the migration extends its kind check).
+
+### 2. GPU facts
+
+`GPUReading` (agent and directory) now carries `compute_cap` and `sm_count` besides name, UUID
+and driver. Compute capability comes from `nvidia-smi --query-gpu=uuid,compute_cap` (cached, with
+retry). SM count comes from a table keyed by name and compute capability (H100 SXM 132, H100
+PCIe 114, A100 108, L4 58, L40S 142, A10G 80, ...). Unknown GPUs report 0, which leaves the cache
+unkeyed. The directory validates both fields.
+
+### 3. Readiness
+
+- `Spec.StartupBudgets()` splits the image budget (`image_timeout_s`) from the app budget. The
+  directory agent runs the pull under the image budget and the whole start under image + app
+  limit + 5 min.
+- With `progress_timeout_s` set, the supervisor fails a start only after that long without
+  progress. Progress is either a `SEMAPHORE_PHASE <name> start|end` line on stdout or a 503 from
+  the health path. Progress can stretch the start to at most 2 h. Without the field, the old
+  fixed `startup_timeout_s` applies unchanged.
+- Phase lines are parsed off the output goroutine and drained on the starting goroutine (no
+  data race). Only the standard names (`import`, `weights`, `compile`, `graphs`, `warmup`,
+  `cache_miss`) become `engine_<name>` timeline phases. Other well-formed lines still count as
+  progress. `appcontrol.StartupCache` and the engine phases are accepted by the directory's
+  startup report check and show on the existing start timeline (`app status` JSON,
+  `StartTimeline.StartupCache`).
+
+### 4. Measured cold-start estimate
+
+`catalogColdStartSeconds` (`pkg/directory/appdir/catalog_cold_start.go`) uses the nearest-rank
+p95 of the revision's fresh starts in the last 30 days (launch intent to first healthy gateway
+path), bounded to 60–7200 s and needing at least 3 samples. Otherwise it falls back to
+`CatalogColdStartSeconds`. `RecordCatalogStartRequest` uses it for both the join window and the
+charge. The monthly loss count-back still uses the constant.
+
+### 5. Image and disk (ADR-150 item 3)
+
+- Worker recipes (`infra/worker-image-nebius/provision*.sh`, `infra/worker-ami/provision.sh`,
+  the stock AL2023 boot path in `ec2prov`): `pigz` installed, `daemon.json` keeps hardening and
+  adds `max-concurrent-downloads: 6`, optional `PREPULL_IMAGES` pulled by digest only.
+- `infra/validation/engine_prepull.py` derives each GPU profile's pre-pull list from
+  `pkg/engines/catalog.json` (built images only, compatible with the driver's CUDA, tags
+  refused, at most 4). `infra/worker-ami/prepull-images.json` is generated and `--check` catches
+  drift. A Nebius bake plan without `prepull_images` now defaults to the catalog images.
+- `pkg/provider/scratch`: a pure scratch-tier planner (local NVMe if it holds the revision,
+  otherwise a network disk sized to the need, optionally sized for a fill-time target).
+  Nebius boot disks use it with `disk_gib` as the floor, so today's sizes are unchanged.
+- EC2: profiles that declare `root_volume` or `scratch` get a gp3 root mapping (size from the
+  plan, throughput/IOPS, encrypted, delete on termination). Profiles with a declared
+  `scratch.local_nvme_gib` mount the instance store at the artifact root at boot. **Opt-in on
+  purpose:** a mapped size below the AMI snapshot makes `RunInstances` fail, and
+  `Encrypted=true` on an unencrypted snapshot may need KMS permissions. Live CPU profiles
+  declare neither and launch unchanged. `aws-gpu-l4.json` and `aws-gpu-a10g.json` declare
+  `scratch` and a 1000 MiB/s root. Check their AMI snapshot size before using them.
+
+## Not built (seams)
+
+- **Cache transport.** Nothing yet implements `agent.StartupCacheSource` over the network.
+  Planned shape: agent-API actions on the long-lived agent credential (the 20-minute `aw_`
+  worker artifact credential is too short to cover capture after readiness):
+  `startup_cache_lookup` (record plus download grants from `ObjectStore.DownloadGrantsUntil` on
+  a one-file manifest), `startup_cache_upload` (start/sign/complete), `startup_cache_register`
+  (after `VerifyCompleted`) and `startup_cache_outcome`. The worker client would implement the
+  interface. `cmd/sema-app` would then pass `StartupCaches{Root: <scratch>/startup-cache}`,
+  `GPUFacts: NvidiaSMIGPUFacts` and `ReportStartupCache`, and trigger capture after readiness, the
+  gateway probe and a quiet period. Placement copies of caches (ADR-112) come after that. Until
+  this lands, no worker mounts a cache: the spec block validates and the default env is set only
+  when a cache mounts.
+- `app status` prints the start timeline JSON with `startup_cache`. The console screen has no
+  cache column yet.
+- Scratch planning estimates the compressed image size and cache size (16 GiB + 10 GiB for GPU,
+  2 GiB for CPU) because `appdir.CreateRequest` does not carry them.
+- Migration number 0128 may collide with another branch: check before merging.
+- Track C1 also edits `infra/worker-image-nebius/provision-r7-gpu.sh` (CRIU, cuda-checkpoint).
+  Expect a merge to touch both changes.
+
+## Offline verification
+
+- `go test -race` for `pkg/agent`, `pkg/appspec`, `pkg/appcontrol`, `pkg/provider/...`,
+  `pkg/directory/appdir` (with `SEMA_TEST_PG` against local Postgres 17: registry org
+  scoping, catalog exception, epoch fence, timeline outcomes, measured p95 charged) and
+  `cmd/sema-app` (docs reference regenerated for the new spec fields).
+- `SEMA_TEST_DOCKER=1 go test ./pkg/agent -run TestNebiusWorkerImageOnASimulatedHost`
+  (simulated Nebius host provisioned with the new `provision.sh`).
+- `infra/validation`: `test_worker_recipes.py`, `test_engine_prepull.py`,
+  `test_nebius_gpu_bake.py` and the related recipe tests pass, along with
+  `engine_prepull.py --check`.
+
+## Unverified (needs the paid check)
+
+- That restore plus a warm compile cache actually shortens a vLLM start on H100, and by how
+  much.
+- That dockerd 28 uses `unpigz`, and how much 6 parallel downloads help on Nebius and EC2.
+- That `pigz` is in the AL2023 repos (the AMI build fails if it is not).
+- How large the boot image gets with the pre-pulled engine images (the bake disk stays at 120 GiB).
+- Nebius network SSD throughput scaling past 5 units. Instance-store mount logic on a real
+  instance.

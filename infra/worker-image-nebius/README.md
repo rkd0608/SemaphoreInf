@@ -22,8 +22,11 @@ Run as root on a temporary build VM in the worker project:
   containers use `--gpus`) and adds `semaphore-cdi.service`, which regenerates
   `/etc/cdi/nvidia.yaml` at every boot before Docker, because GPU UUIDs differ per VM (the
   preflight requests one GPU by UUID through CDI).
-- Pre-pulls the pinned helper image, then runs `sema-app worker-preflight` (with
-  `--gpu-profile` on GPU images), the same gate a booted worker runs.
+- Installs `pigz` (Docker decompresses with `unpigz` when it is on the PATH) and sets Docker's
+  `max-concurrent-downloads` to 6 beside the hardening keys (ADR-150 item 3).
+- Pre-pulls the pinned helper image and any digest-pinned `PREPULL_IMAGES` (tags are refused),
+  then runs `sema-app worker-preflight` (with `--gpu-profile` on GPU images), the same gate a
+  booted worker runs.
 - Removes SSH keys, the toolkit package source, the uploaded binary and cloud-init state. It
   writes no credential.
 
@@ -65,6 +68,13 @@ manifest. `h100-r575` (driver 575.57.08, CUDA 12.9) is the image serving today. 
   `--kernel-module-type=open`. It checks that `nvidia-smi` reports the CUDA version
   `infra/worker-ami/gpu/driver-cuda.json` gives for that driver, and installs fabric manager
   and NSCQ for multi-GPU profiles.
+- The bake installs `pigz`, refuses to continue without `unpigz`, and sets
+  `max-concurrent-downloads` to 6; the nvidia runtime is merged into the same `daemon.json`.
+- A bake plan without a `prepull_images` key pre-pulls the catalog engine images for its GPU type
+  whose CUDA the profile's driver supports (`infra/validation/engine_prepull.py`, read from
+  `pkg/engines/catalog.json`, which the plan must then pin in `files`). For `h100-r595` that is
+  vLLM 0.35 (CUDA 13.2) and vLLM 0.10 (CUDA 12.8); `"prepull_images": []` opts out. App images
+  built on these engines then fetch only their own layers (11 MB for the measured vLLM app).
 - `fetch_artifacts.py` downloads and verifies a variant's pinned artifacts into a new
   directory. Its `manifest.json` is a byte copy of the pinned source, which the bake checks.
 - `infra/validation/nebius_gpu_bake.py` refuses a plan whose profile, manifest, driver or CUDA

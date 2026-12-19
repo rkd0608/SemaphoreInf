@@ -28,8 +28,8 @@ func TestStockImageWorkerPreparesDockerAndDownloadsThePinnedAgent(t *testing.T) 
 		t.Fatal(err)
 	}
 	order := []string{
-		"dnf -y -q install docker",
-		`{"userns-remap":"default","no-new-privileges":true}`,
+		"dnf -y -q install docker pigz",
+		`{"userns-remap":"default","no-new-privileges":true,"max-concurrent-downloads":6}`,
 		"systemctl enable --now docker",
 		"'https://get.example.test/agent/sema-app'",
 		"echo '" + p.AgentSHA256 + `  '"$agent.download" | sha256sum -c -`,

@@ -15,6 +15,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import engine_prepull as ep
 import staging_nebius as sn
 import worker_images as wi
 from ec2_run import ROOT, blocking_resources, plan_digest
@@ -26,20 +27,28 @@ sys.path.insert(0, str(ROOT))
 from tools import agent_harness as harness
 
 BASE_DISK_GIB = 60
-# A bake that pre-pulls the fixture runtimes (vLLM ~11.5 GB compressed, Speaches ~2.9 GB)
-# needs room for the unpacked layers beside the driver stack.
+# A bake that pre-pulls runtimes (the catalog's vLLM engine images ~11.5 GB compressed each,
+# the Speaches fixture ~2.9 GB) needs room for the unpacked layers beside the driver stack.
 PREPULL_DISK_GIB = 120
 BASE_PROVISION_TIMEOUT_S = 2400
 PREPULL_TIMEOUT_S = 1800
-MAX_PREPULL_IMAGES = 4
+MAX_PREPULL_IMAGES = ep.MAX_PREPULL_IMAGES
 MODELS_PATH = "apps/fixtures/r7-models.json"
-PINNED_IMAGE = re.compile(r"[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}")
+PINNED_IMAGE = ep.PINNED_IMAGE
+GPU_TYPES = {"nebius-r7-l40s-image": "L40S", "nebius-r7-h100-image": "H100"}
 
 
-def prepull_images(plan, models):
-    """Return the plan's pre-pull refs: digest-pinned, unique, and pinned fixture runtimes only."""
-    images = plan.get("prepull_images", [])
-    allowed = {model["image"] for model in models.values()}
+def prepull_images(plan, models, engines=()):
+    """Return the plan's pre-pull refs: unique, digest-pinned fixture or engine images.
+
+    Without a ``prepull_images`` key the plan takes ``engines``, the catalog engine images for
+    its GPU type and driver (ADR-150 item 3), so an app built on a catalog engine finds its base
+    layers already in the image. An explicit list (``[]`` included) is used as given.
+    """
+    images = plan.get("prepull_images")
+    if images is None:
+        images = list(engines)
+    allowed = {model["image"] for model in models.values() if model.get("image")} | set(engines)
     if (
         not isinstance(images, list)
         or len(images) > MAX_PREPULL_IMAGES
@@ -47,8 +56,31 @@ def prepull_images(plan, models):
         or not all(isinstance(i, str) and PINNED_IMAGE.fullmatch(i) for i in images)
         or not set(images) <= allowed
     ):
-        raise ValueError("prepull images must be unique digest-pinned fixture runtime images")
+        raise ValueError(
+            "prepull images must be unique digest-pinned fixture runtime or catalog engine images"
+        )
     return list(images)
+
+
+def plan_engine_images(plan):
+    """The catalog engine images for the plan's GPU type under its profile's pinned driver."""
+    if plan.get("kind") not in GPU_TYPES or not plan.get("profile"):
+        return []
+    return ep.profile_engine_images(ROOT / plan["profile"])
+
+
+def plan_prepull_images(plan):
+    """The refs a plan bakes in; catalog engine images require the catalog to be pinned."""
+    engines = plan_engine_images(plan)
+    images = prepull_images(plan, json.loads((ROOT / MODELS_PATH).read_text()), engines)
+    require_catalog_pin(plan, images, engines)
+    return images
+
+
+def require_catalog_pin(plan, images, engines):
+    """A plan that bakes catalog engine images pins the catalog file it read them from."""
+    if set(images) & set(engines) and ep.ENGINE_CATALOG_PATH not in plan.get("files", {}):
+        raise ValueError(f"unpinned bake input: {ep.ENGINE_CATALOG_PATH}")
 
 
 def bake_disk_gib(images):
@@ -98,8 +130,8 @@ def provision_command(verification, images):
 
 def validate(plan):
     """Reject unpinned artifacts or a widened topology before any cloud operation."""
-    gpu_type = {"nebius-r7-l40s-image": "L40S", "nebius-r7-h100-image": "H100"}.get(plan.get("kind"))
-    images = prepull_images(plan, json.loads((ROOT / MODELS_PATH).read_text()))
+    gpu_type = GPU_TYPES.get(plan.get("kind"))
+    images = plan_prepull_images(plan)
     if (
         gpu_type is None
         or plan.get("plan_sha256") != plan_digest(plan)
@@ -517,7 +549,7 @@ class Bake:
                 f"echo '{agent_sha}  /tmp/r7-build/sema-linux' | sha256sum -c - && "
                 f"echo '{profile_sha}  /tmp/r7-build/gpu-profile.json' | sha256sum -c -"
             )
-            images = prepull_images(p, json.loads((ROOT / MODELS_PATH).read_text()))
+            images = plan_prepull_images(p)
             self.command(
                 "ssh",
                 *opts,

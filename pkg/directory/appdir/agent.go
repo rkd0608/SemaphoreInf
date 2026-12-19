@@ -385,11 +385,20 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 		return err
 	}
 	spec, err := appspec.Parse(rec.Spec)
-	start := ctx
+	start, pull := ctx, ctx
 	if err == nil {
+		// One budget covers the whole start unless the spec splits it (ADR-153): then the
+		// image has its own budget and the app's starts when the container starts.
+		budgets := spec.StartupBudgets()
 		var cancel context.CancelFunc
-		start, cancel = context.WithTimeout(ctx, time.Duration(spec.Health.StartupTimeoutS)*time.Second)
+		start, cancel = context.WithTimeout(ctx, budgets.Overall)
 		defer cancel()
+		pull = start
+		if budgets.Split {
+			var cancelPull context.CancelFunc
+			pull, cancelPull = context.WithTimeout(start, budgets.Image)
+			defer cancelPull()
+		}
 	}
 	var replica appcontrol.ManagedReplica
 	if err == nil && rec.ResolvedImage != nil && a.cfg.NewExactReplica == nil {
@@ -398,7 +407,7 @@ func (a *agentRun) fillSlot(ctx context.Context, i int, _ Replica) {
 	}
 	if err == nil && a.cfg.Pull != nil {
 		if err = checkpoint(start, appcontrol.StartupPull); err == nil {
-			err = a.cfg.Pull(start, rec, spec)
+			err = a.cfg.Pull(pull, rec, spec)
 		}
 	}
 	if err == nil {
