@@ -197,6 +197,12 @@ Tests (`go test -race ./pkg/agent/snapshot/... ./cmd/sema-snapshot-spike/`): pas
 - A Nebius VM is a whole VM with root, and we choose the driver.
 
 **Plan:** time-box 10 h; cap ≈ $60 at Nebius's $4.50/GPU-hour list price, plus disk.
+
+**Quote (re-quoted 2026-12-18 at the $4.50/GPU-h list rate):**
+- GPU: 1 H100 × 10 h × $4.50 = **$45**.
+- The other ≈ $15 of the $60 cap covers the 5×93 GiB network SSD, boot and driver install time, and slack. If Nebius bills that disk separately above that amount, the cap holds by cutting GPU hours, not by spending more.
+- If the VM is kept up after the run (see Teardown), it costs $4.50 per hour, ≈ $108 per day, until the user says to tear it down.
+- **No stage dependency.** Stage is torn down, and the spike does not need it: the VM runs `sema-snapshot-spike` by itself, with no controller, directory, gateway or database. Nothing on stage has to be stood up for it.
 1. Boot `ubuntu24.04-driverless` with a 5×93 GiB network SSD.
 2. Install the R595 driver, Docker and the toolkit with `provision-r7-gpu.sh` on the VM itself, with no image bake.
 3. Pin and install CRIU 4.3.1 with `provision-snapshot.sh`. Pinning means one approved download of each artifact.
