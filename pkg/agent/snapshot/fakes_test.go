@@ -190,11 +190,21 @@ func (h *fakeHook) Resume(context.Context) error {
 // fakeLayer writes the diff file on capture and returns a bundle path on prepare.
 type fakeLayer struct {
 	prepareErr error
+	captureErr error
 	prepared   []string
+	removed    []string
 }
 
 func (l *fakeLayer) Capture(_ context.Context, _ string, dst string) error {
+	if l.captureErr != nil {
+		return l.captureErr
+	}
 	return os.WriteFile(dst, []byte("diff"), 0o600)
+}
+
+func (l *fakeLayer) Remove(_ context.Context, id string) error {
+	l.removed = append(l.removed, id)
+	return nil
 }
 
 func (l *fakeLayer) Prepare(_ context.Context, newID, diff string) (string, error) {

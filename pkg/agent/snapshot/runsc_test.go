@@ -138,11 +138,11 @@ func runscFacts() HostFacts {
 
 func TestRunscKeyAndCompatibility(t *testing.T) {
 	id := testIdentity()
-	runcKey, err := Key(id, h100Facts())
+	runcKey, err := Key(id, h100Facts(), GPUModePlugin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runscKey, err := Key(id, runscFacts())
+	runscKey, err := Key(id, runscFacts(), GPUModeRunsc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,11 +151,11 @@ func TestRunscKeyAndCompatibility(t *testing.T) {
 	}
 	noABI := runscFacts()
 	noABI.NvproxyABI = ""
-	if _, err := Key(id, noABI); err == nil {
+	if _, err := Key(id, noABI, GPUModeRunsc); err == nil {
 		t.Error("runsc facts without an ABI keyed")
 	}
-	m := Manifest{Schema: ManifestSchema, Identity: id, Host: runscFacts()}
-	if r := m.Compatible(id, runscFacts()); r != "" {
+	m := Manifest{Schema: ManifestSchema, Identity: id, Host: runscFacts(), GPUMode: GPUModeRunsc}
+	if r := m.Compatible(id, runscFacts(), GPUModeRunsc); r != "" {
 		t.Errorf("same host: %s", r)
 	}
 	for want, mutate := range map[string]func(*HostFacts){
@@ -166,14 +166,14 @@ func TestRunscKeyAndCompatibility(t *testing.T) {
 	} {
 		h := runscFacts()
 		mutate(&h)
-		if got := m.Compatible(id, h); got != want {
+		if got := m.Compatible(id, h, GPUModeRunsc); got != want {
 			t.Errorf("want %s, got %q", want, got)
 		}
 	}
 	// CRIU versions do not matter to a gVisor snapshot.
 	h := runscFacts()
 	h.CRIU = "4.4"
-	if got := m.Compatible(id, h); got != "" {
+	if got := m.Compatible(id, h, GPUModeRunsc); got != "" {
 		t.Errorf("criu version mattered for runsc: %s", got)
 	}
 }

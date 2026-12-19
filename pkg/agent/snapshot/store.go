@@ -74,11 +74,25 @@ func (s Store) Commit(staging string, m Manifest) (Manifest, error) {
 	if err := os.WriteFile(filepath.Join(staging, manifestFile), data, 0o600); err != nil {
 		return Manifest{}, fmt.Errorf("snapshot: write manifest: %w", err)
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		return Manifest{}, fmt.Errorf("snapshot: remove older snapshot: %w", err)
+	// Swap: move an older snapshot aside, rename the new one in, then drop the old one. A
+	// failed rename puts the old snapshot back, so the key never points at nothing or at half.
+	aside := ""
+	if _, err := os.Lstat(dir); err == nil {
+		aside = filepath.Join(s.Root, ".replaced-"+filepath.Base(staging))
+		if err := os.Rename(dir, aside); err != nil {
+			return Manifest{}, fmt.Errorf("snapshot: move older snapshot aside: %w", err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Manifest{}, fmt.Errorf("snapshot: stat older snapshot: %w", err)
 	}
 	if err := os.Rename(staging, dir); err != nil {
+		if aside != "" {
+			_ = os.Rename(aside, dir)
+		}
 		return Manifest{}, fmt.Errorf("snapshot: commit: %w", err)
+	}
+	if aside != "" {
+		_ = os.RemoveAll(aside)
 	}
 	return m, nil
 }

@@ -44,6 +44,12 @@ type RootfsLayer interface {
 	Prepare(ctx context.Context, newID, diff string) (bundle string, err error)
 }
 
+// LayerRemover is a RootfsLayer that can remove what Prepare built (bundle, overlay mount);
+// OverlayLayer is one. A failed restore removes its layer through it.
+type LayerRemover interface {
+	Remove(ctx context.Context, id string) error
+}
+
 // Snapshotter checkpoints ready containers and restores them into fresh ones.
 type Snapshotter struct {
 	Enabled   bool
@@ -190,8 +196,20 @@ func (s *Snapshotter) workDir(id string) (string, error) {
 	return dir, nil
 }
 
+// cleanupTimeout bounds each cleanup step (resume, GPU restore, delete) that runs after a
+// failure; cleanup runs on a context detached from the request's cancellation.
+const cleanupTimeout = 30 * time.Second
+
+// cleanupContext keeps the request's values but not its cancellation, so a cancelled or
+// timed-out request still resumes the engine and deletes what it created.
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+}
+
 // Checkpoint pauses the engine, checkpoints the container (which stops it) and stores the
-// snapshot. On failure before the dump the engine is resumed and the container keeps running.
+// snapshot. On failure before the dump the engine is resumed (and its GPU state restored) and
+// the container keeps running; on failure after it the stopped container and the work
+// directory are removed.
 func (s *Snapshotter) Checkpoint(ctx context.Context, req CheckpointRequest) (Manifest, error) {
 	if err := s.validate(); err != nil {
 		return Manifest{}, err
@@ -206,7 +224,7 @@ func (s *Snapshotter) Checkpoint(ctx context.Context, req CheckpointRequest) (Ma
 	if (s.Mode == GPUModeRunsc) != facts.runsc() {
 		return Manifest{}, fmt.Errorf("snapshot: GPU mode %s does not match host facts runtime %q", s.Mode, facts.Runtime)
 	}
-	key, err := Key(req.Identity, facts)
+	key, err := Key(req.Identity, facts, s.Mode)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -230,22 +248,32 @@ func (s *Snapshotter) Checkpoint(ctx context.Context, req CheckpointRequest) (Ma
 	}
 	clock := s.clock()
 	hook := s.hook()
+	// Until the dump succeeds, any return resumes the engine and gives back its GPU state.
+	var gpuPids []int
+	dumped := false
+	defer func() {
+		if dumped {
+			return
+		}
+		cctx, cancel := cleanupContext(ctx)
+		defer cancel()
+		if len(gpuPids) > 0 {
+			_ = s.gpuRestore(cctx, gpuPids)
+		}
+		_ = hook.Resume(cctx)
+	}()
 	if err := hook.Pause(ctx); err != nil {
-		_ = hook.Resume(ctx)
 		return Manifest{}, fmt.Errorf("snapshot: pause engine: %w", err)
 	}
 	clock.mark("engine_pause")
-	var gpuPids, nsPids []int
+	var nsPids []int
 	if s.Mode == GPUModeManual {
 		if gpuPids, err = s.gpuCheckpoint(ctx, pids); err != nil {
-			_ = hook.Resume(ctx)
 			return Manifest{}, err
 		}
 		for _, p := range gpuPids {
 			ns, err := s.NsPid(p)
 			if err != nil {
-				s.gpuRestore(ctx, gpuPids)
-				_ = hook.Resume(ctx)
 				return Manifest{}, err
 			}
 			nsPids = append(nsPids, ns)
@@ -257,13 +285,21 @@ func (s *Snapshotter) Checkpoint(ctx context.Context, req CheckpointRequest) (Ma
 		return Manifest{}, fmt.Errorf("snapshot: create image directory: %w", err)
 	}
 	if err := s.Runtime.Checkpoint(ctx, req.ContainerID, CheckpointOpts{ImageDir: imageDir, WorkDir: work}); err != nil {
-		if s.Mode == GPUModeManual {
-			s.gpuRestore(ctx, gpuPids)
-		}
-		_ = hook.Resume(ctx)
 		return Manifest{}, fmt.Errorf("snapshot: %s: %w", s.dumpPhase(), err)
 	}
+	dumped = true
 	clock.mark(s.dumpPhase())
+	// The dump stopped the container: from here a failure removes it and its work directory.
+	captured := false
+	defer func() {
+		if captured {
+			return
+		}
+		cctx, cancel := cleanupContext(ctx)
+		defer cancel()
+		_ = s.Runtime.Delete(cctx, req.ContainerID)
+		_ = os.RemoveAll(work)
+	}()
 	if err := s.Layer.Capture(ctx, req.ContainerID, filepath.Join(staging, diffFile)); err != nil {
 		return Manifest{}, fmt.Errorf("snapshot: capture writable layer: %w", err)
 	}
@@ -276,7 +312,7 @@ func (s *Snapshotter) Checkpoint(ctx context.Context, req CheckpointRequest) (Ma
 	if err != nil {
 		return Manifest{}, err
 	}
-	committed = true
+	committed, captured = true, true
 	m.Phases["commit"] = s.now().Sub(clock.last).Seconds()
 	return m, nil
 }
@@ -292,10 +328,12 @@ func (s *Snapshotter) gpuCheckpoint(ctx context.Context, pids []int) ([]int, err
 	}
 	var locked, done []int
 	undo := func() {
-		s.gpuRestore(ctx, done)
+		cctx, cancel := cleanupContext(ctx)
+		defer cancel()
+		_ = s.gpuRestore(cctx, done)
 		for _, p := range locked {
 			if !containsInt(done, p) {
-				_ = s.GPU.Unlock(ctx, p)
+				_ = s.GPU.Unlock(cctx, p)
 			}
 		}
 	}
@@ -359,7 +397,10 @@ func (s *Snapshotter) Restore(ctx context.Context, req RestoreRequest) (Result, 
 	if err != nil {
 		return Result{}, fallback(ReasonHostFacts, err)
 	}
-	key, err := Key(req.Identity, facts)
+	if (s.Mode == GPUModeRunsc) != facts.runsc() {
+		return Result{}, fallback(ReasonGPUMode, fmt.Errorf("GPU mode %s does not match host facts runtime %q", s.Mode, facts.Runtime))
+	}
+	key, err := Key(req.Identity, facts, s.Mode)
 	if err != nil {
 		return Result{}, fallback(ReasonIdentity, err)
 	}
@@ -370,7 +411,7 @@ func (s *Snapshotter) Restore(ctx context.Context, req RestoreRequest) (Result, 
 	if err != nil {
 		return Result{}, fallback(ReasonCorrupt, err)
 	}
-	if reason := m.Compatible(req.Identity, facts); reason != "" {
+	if reason := m.Compatible(req.Identity, facts, s.Mode); reason != "" {
 		return Result{}, fallback(reason, nil)
 	}
 	if err := s.Store.Check(m, req.Hash); err != nil {
@@ -380,19 +421,32 @@ func (s *Snapshotter) Restore(ctx context.Context, req RestoreRequest) (Result, 
 	dir, _ := s.Store.Dir(key)
 	bundle, err := s.Layer.Prepare(ctx, req.NewID, filepath.Join(dir, diffFile))
 	if err != nil {
+		s.discardLayer(ctx, req.NewID)
 		return Result{}, fallback(ReasonPrepare, err)
 	}
 	clock.mark("bundle_prepare")
 	work, err := s.workDir(req.NewID)
 	if err != nil {
+		s.discardLayer(ctx, req.NewID)
 		return Result{}, fallback(ReasonPrepare, err)
 	}
+	// Any failure from here deletes the half-restored container, its layer and work directory.
+	restored := false
+	defer func() {
+		if restored {
+			return
+		}
+		cctx, cancel := cleanupContext(ctx)
+		defer cancel()
+		_ = s.Runtime.Delete(cctx, req.NewID)
+		s.discardLayer(cctx, req.NewID)
+		_ = os.RemoveAll(work)
+	}()
 	opts := RestoreOpts{
 		ImageDir: filepath.Join(dir, criuDir), WorkDir: work, Bundle: bundle,
 		LogPath: filepath.Join(work, "container.log"), PidFile: filepath.Join(work, "init.pid"),
 	}
 	if err := s.Runtime.Restore(ctx, req.NewID, opts); err != nil {
-		_ = s.Runtime.Delete(ctx, req.NewID)
 		return Result{}, fallback(ReasonRestore, err)
 	}
 	clock.mark(s.restorePhase())
@@ -402,17 +456,23 @@ func (s *Snapshotter) Restore(ctx context.Context, req RestoreRequest) (Result, 
 			err = s.gpuRestore(ctx, pids)
 		}
 		if err != nil {
-			_ = s.Runtime.Delete(ctx, req.NewID)
 			return Result{}, fallback(ReasonGPURestore, err)
 		}
 		clock.mark("gpu_restore")
 	}
 	if err := s.hook().Resume(ctx); err != nil {
-		_ = s.Runtime.Delete(ctx, req.NewID)
 		return Result{}, fallback(ReasonResume, err)
 	}
+	restored = true
 	clock.mark("engine_resume")
 	return Result{Mode: ModeRestore, Key: key, Bytes: m.TotalBytes, Phases: clock.phases}, nil
+}
+
+// discardLayer removes a prepared bundle and its overlay when the layer supports it.
+func (s *Snapshotter) discardLayer(ctx context.Context, id string) {
+	if r, ok := s.Layer.(LayerRemover); ok {
+		_ = r.Remove(ctx, id)
+	}
 }
 
 // restoredCUDAPids maps the checkpoint's CUDA namespace PIDs to the restored container's host

@@ -38,13 +38,13 @@ func TestIdentityValidate(t *testing.T) {
 }
 
 func TestKeyIgnoresUUIDButPinsEverythingElse(t *testing.T) {
-	base, err := Key(testIdentity(), h100Facts())
+	base, err := Key(testIdentity(), h100Facts(), GPUModePlugin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := h100Facts()
 	other.GPUs[0].UUID = "GPU-99999999-2222-3333-4444-555555555555"
-	if k, _ := Key(testIdentity(), other); k != base {
+	if k, _ := Key(testIdentity(), other, GPUModePlugin); k != base {
 		t.Error("a different device of the same model changed the key")
 	}
 	changes := map[string]func(*Identity, *HostFacts){
@@ -61,7 +61,7 @@ func TestKeyIgnoresUUIDButPinsEverythingElse(t *testing.T) {
 	for name, mutate := range changes {
 		id, h := testIdentity(), h100Facts()
 		mutate(&id, &h)
-		k, err := Key(id, h)
+		k, err := Key(id, h, GPUModePlugin)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -69,17 +69,24 @@ func TestKeyIgnoresUUIDButPinsEverythingElse(t *testing.T) {
 			t.Errorf("changing %s kept the key", name)
 		}
 	}
-	if _, err := Key(testIdentity(), HostFacts{Driver: "x", CUDA: "y"}); err == nil {
+	if _, err := Key(testIdentity(), HostFacts{Driver: "x", CUDA: "y"}, GPUModePlugin); err == nil {
 		t.Error("key without GPUs accepted")
 	}
-	if _, err := Key(testIdentity(), HostFacts{GPUs: h100Facts().GPUs}); err == nil {
+	if _, err := Key(testIdentity(), h100Facts(), "fast"); err == nil {
+		t.Error("key with an unknown GPU mode accepted")
+	}
+	plugin, _ := Key(testIdentity(), h100Facts(), GPUModePlugin)
+	if manual, _ := Key(testIdentity(), h100Facts(), GPUModeManual); manual == plugin {
+		t.Error("plugin and manual snapshots share a key")
+	}
+	if _, err := Key(testIdentity(), HostFacts{GPUs: h100Facts().GPUs}, GPUModePlugin); err == nil {
 		t.Error("key without driver accepted")
 	}
 }
 
 func TestCompatible(t *testing.T) {
-	m := Manifest{Schema: ManifestSchema, Identity: testIdentity(), Host: h100Facts()}
-	if r := m.Compatible(testIdentity(), h100Facts()); r != "" {
+	m := Manifest{Schema: ManifestSchema, Identity: testIdentity(), Host: h100Facts(), GPUMode: GPUModePlugin}
+	if r := m.Compatible(testIdentity(), h100Facts(), GPUModePlugin); r != "" {
 		t.Fatalf("matching host refused: %s", r)
 	}
 	cases := []struct {
@@ -98,12 +105,13 @@ func TestCompatible(t *testing.T) {
 		{"driver", func(_ *Manifest, _ *Identity, h *HostFacts) { h.Driver = "575.57.08" }, ReasonDriver},
 		{"cuda", func(_ *Manifest, _ *Identity, h *HostFacts) { h.CUDA = "12.9" }, ReasonCUDA},
 		{"criu", func(_ *Manifest, _ *Identity, h *HostFacts) { h.CRIU = "4.2" }, ReasonTool},
+		{"gpu mode", func(m *Manifest, _ *Identity, _ *HostFacts) { m.GPUMode = GPUModeManual }, ReasonGPUMode},
 	}
 	for _, c := range cases {
-		mm := Manifest{Schema: ManifestSchema, Identity: testIdentity(), Host: h100Facts()}
+		mm := Manifest{Schema: ManifestSchema, Identity: testIdentity(), Host: h100Facts(), GPUMode: GPUModePlugin}
 		id, h := testIdentity(), h100Facts()
 		c.mutate(&mm, &id, &h)
-		if got := mm.Compatible(id, h); got != c.want {
+		if got := mm.Compatible(id, h, GPUModePlugin); got != c.want {
 			t.Errorf("%s: reason %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -124,7 +132,7 @@ func TestStoreCommitGetCheck(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(staging, diffFile), []byte("diff!"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	key, _ := Key(testIdentity(), h100Facts())
+	key, _ := Key(testIdentity(), h100Facts(), GPUModePlugin)
 	m, err := s.Commit(staging, Manifest{Key: key, Identity: testIdentity(), Host: h100Facts()})
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +179,7 @@ func TestStoreRefusesUnsafeInput(t *testing.T) {
 	if _, err := s.Dir("../etc"); err == nil {
 		t.Error("bad key accepted")
 	}
-	key, _ := Key(testIdentity(), h100Facts())
+	key, _ := Key(testIdentity(), h100Facts(), GPUModePlugin)
 	if _, err := s.Commit(t.TempDir(), Manifest{Key: key}); err == nil {
 		t.Error("commit from outside the store accepted")
 	}
