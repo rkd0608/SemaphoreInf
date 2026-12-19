@@ -114,3 +114,23 @@ WebRTC bandwidth estimate.
   receives the world stream as a VP8 RTP track, every frame decodes, 30 frames span 0.7–1.5 s,
   and each of three PLIs produced a keyframe on the very next frame (about 33 ms, one frame
   interval; 0 inter frames before the keyframe in every round).
+- Chrome through the gateway (`pkg/gateway/app_webrtc_glass_test.go`,
+  `TestGlassToGlassVP8ThroughGatewayWebRTC`): headless Chrome runs the ADR-076 browser load probe
+  (`apps/clients/webrtc/load.mjs` via `loadtest.ExecuteBrowser`). It is admitted and signalled
+  through the real gateway app proxy, with ICE going straight to the runtime's ICE-lite UDP port
+  on loopback. It decodes the VP8 track from the `glass_world` example (1280×720 at 30 fps,
+  libvpx speed 8, one thread) and reads the clock burned into each frame against the same
+  machine's clock, using the `requestVideoFrameCallback` expected display time. Two runs of
+  10 s each:
+
+  | Run | Frames decoded | Glass-to-glass p50 | p95 | max | Counter gaps | Mean frame interval |
+  |---|---|---|---|---|---|---|
+  | 1 | 297 | 44 ms | 61 ms | 62 ms | 3 | 33.4 ms |
+  | 2 | 295 | 55 ms | 57 ms | 57 ms | 3 | 33.7 ms |
+
+  The latency covers frame generation, RGB→I420 conversion, encoding, pacing, RTP over loopback,
+  Chrome's jitter buffer, decoding and compositing. The network part is close to zero here.
+  Counter gaps are frames that were never displayed, about 1%. They come from startup and from
+  the encoder slot replacing frames. Run it with
+  `SEMAFORE_GLASS_WORLD=sdk/target/release/examples/glass_world go test ./pkg/gateway -run TestGlassToGlassVP8 -v`;
+  the test skips when that variable is unset.
