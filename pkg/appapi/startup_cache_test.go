@@ -180,7 +180,7 @@ func (d *cacheDirectory) RecordStartupCacheOutcome(_ context.Context, m appdir.M
 }
 
 // cacheAPI serves the agent API's startup cache operations and the object URLs they sign.
-func cacheAPI(t *testing.T, objects *cacheObjects, dir *cacheDirectory, available bool) *PreparedWorkerClient {
+func cacheAPI(t *testing.T, objects *cacheObjects, dir startupCacheStore, available bool) *PreparedWorkerClient {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

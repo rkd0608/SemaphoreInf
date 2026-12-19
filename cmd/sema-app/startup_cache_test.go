@@ -41,23 +41,23 @@ func (f *fakeCacheTransport) RecordStartupCacheOutcome(_ context.Context, _ appd
 func TestPreparedStartupCacheSourceBindsTheEpochAndReplica(t *testing.T) {
 	rec := appdir.StartupCacheRecord{Key: strings.Repeat("a", 64), ArchiveSHA256: strings.Repeat("b", 64), ArchiveBytes: 10, ManifestSHA256: strings.Repeat("c", 64)}
 	transport := &fakeCacheTransport{record: rec}
-	src := &preparedStartupCacheSource{transport: transport, member: appdir.Member{ID: "w1", Epoch: 1}}
-	got, found, err := src.Lookup(t.Context(), "r1", rec.Key)
+	src := &preparedStartupCacheSource{transport: transport, member: appdir.Member{ID: "w1", Epoch: 1}, replica: "r1"}
+	got, found, err := src.Lookup(t.Context(), rec.Key)
 	if err != nil || !found || got != agent.StartupCacheRecord(rec) {
 		t.Fatalf("lookup %+v %t %v", got, found, err)
 	}
 	// Fetch uses the grant from that lookup (the fake grant's host refuses, so it fails)
 	// without a second lookup.
-	if err := src.Fetch(t.Context(), "r1", got, filepath.Join(t.TempDir(), "a")); err == nil || transport.lookups != 1 {
+	if err := src.Fetch(t.Context(), got, filepath.Join(t.TempDir(), "a")); err == nil || transport.lookups != 1 {
 		t.Fatalf("fetch: %v, lookups %d", err, transport.lookups)
 	}
 	// A record no lookup returned is looked up again and refused when it differs.
 	changed := got
 	changed.ArchiveBytes = 11
-	if err := src.Fetch(t.Context(), "r1", changed, filepath.Join(t.TempDir(), "a")); err == nil || transport.lookups != 2 {
+	if err := src.Fetch(t.Context(), changed, filepath.Join(t.TempDir(), "a")); err == nil || transport.lookups != 2 {
 		t.Fatalf("changed record: %v, lookups %d", err, transport.lookups)
 	}
-	if err := src.Store(t.Context(), "r1", got, "unused"); err != nil || transport.stored[0] != "w1/r1/"+rec.Key {
+	if err := src.Store(t.Context(), got, "unused"); err != nil || transport.stored[0] != "w1/r1/"+rec.Key {
 		t.Fatalf("store: %v %v", err, transport.stored)
 	}
 }
@@ -78,6 +78,10 @@ func TestWithStartupCacheNeedsTheTransportAndReplica(t *testing.T) {
 	opts := withStartupCache(ctx, transport, root, agent.AppReplicaOptions{HostPort: 9})
 	if opts.StartupCaches == nil || opts.StartupCaches.Root != root || opts.GPUFacts == nil || opts.ReportStartupCache == nil || opts.HostPort != 9 {
 		t.Fatalf("options %+v", opts)
+	}
+	// The source speaks for the directory replica, whatever the local container is called.
+	if bound := opts.StartupCaches.Source.(*preparedStartupCacheSource); bound.replica != "r1" || bound.member.ID != "w1" {
+		t.Fatalf("source bound to %q/%q", bound.member.ID, bound.replica)
 	}
 	opts.ReportStartupCache(t.Context(), "hit")
 	if strings.Join(transport.outcomes, ",") != "r1=hit" {

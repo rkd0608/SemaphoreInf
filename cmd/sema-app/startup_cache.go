@@ -39,17 +39,19 @@ func startupCacheRoot(artifactRoot string) (string, error) {
 	return root, nil
 }
 
-// preparedStartupCacheSource implements agent.StartupCacheSource for one agent epoch. It keeps
-// the grant from the latest lookup, so Fetch downloads exactly the archive Lookup returned.
+// preparedStartupCacheSource implements agent.StartupCacheSource for one replica: its
+// directory replica ID (never the local container name) and agent epoch. It keeps the grant
+// from the latest lookup, so Fetch downloads exactly the archive Lookup returned.
 type preparedStartupCacheSource struct {
 	transport startupCacheTransport
 	member    appdir.Member
+	replica   string
 	mu        sync.Mutex
 	found     map[string]appapi.StartupCacheLookup // by archive SHA-256
 }
 
-func (s *preparedStartupCacheSource) Lookup(ctx context.Context, replica, key string) (agent.StartupCacheRecord, bool, error) {
-	res, err := s.transport.LookupStartupCache(ctx, s.member, replica, key)
+func (s *preparedStartupCacheSource) Lookup(ctx context.Context, key string) (agent.StartupCacheRecord, bool, error) {
+	res, err := s.transport.LookupStartupCache(ctx, s.member, s.replica, key)
 	if err != nil || !res.Found {
 		return agent.StartupCacheRecord{}, false, err
 	}
@@ -62,7 +64,7 @@ func (s *preparedStartupCacheSource) Lookup(ctx context.Context, replica, key st
 	return agent.StartupCacheRecord(res.Record), true, nil
 }
 
-func (s *preparedStartupCacheSource) Fetch(ctx context.Context, replica string, rec agent.StartupCacheRecord, path string) error {
+func (s *preparedStartupCacheSource) Fetch(ctx context.Context, rec agent.StartupCacheRecord, path string) error {
 	s.mu.Lock()
 	res, ok := s.found[rec.ArchiveSHA256]
 	delete(s.found, rec.ArchiveSHA256)
@@ -70,7 +72,7 @@ func (s *preparedStartupCacheSource) Fetch(ctx context.Context, replica string, 
 	if !ok || appdir.StartupCacheRecord(rec) != res.Record {
 		// No grant from a lookup of this exact record: look it up again.
 		var err error
-		if res, err = s.transport.LookupStartupCache(ctx, s.member, replica, rec.Key); err != nil {
+		if res, err = s.transport.LookupStartupCache(ctx, s.member, s.replica, rec.Key); err != nil {
 			return err
 		}
 		if !res.Found || appdir.StartupCacheRecord(rec) != res.Record {
@@ -80,8 +82,8 @@ func (s *preparedStartupCacheSource) Fetch(ctx context.Context, replica string, 
 	return appapi.FetchStartupCache(ctx, res, path)
 }
 
-func (s *preparedStartupCacheSource) Store(ctx context.Context, replica string, rec agent.StartupCacheRecord, path string) error {
-	return s.transport.StoreStartupCache(ctx, s.member, replica, appdir.StartupCacheRecord(rec), path)
+func (s *preparedStartupCacheSource) Store(ctx context.Context, rec agent.StartupCacheRecord, path string) error {
+	return s.transport.StoreStartupCache(ctx, s.member, s.replica, appdir.StartupCacheRecord(rec), path)
 }
 
 // withStartupCache adds the startup cache to a prepared replica's options when the directory
@@ -92,7 +94,7 @@ func withStartupCache(ctx context.Context, dir appdir.AgentDirectory, root strin
 	if !ok || !known || root == "" {
 		return opts
 	}
-	opts.StartupCaches = &agent.StartupCaches{Root: root, Source: &preparedStartupCacheSource{transport: transport, member: member}}
+	opts.StartupCaches = &agent.StartupCaches{Root: root, Source: &preparedStartupCacheSource{transport: transport, member: member, replica: replica}}
 	opts.GPUFacts = agent.NvidiaSMIGPUFacts
 	opts.ReportStartupCache = func(ctx context.Context, outcome string) {
 		if err := transport.RecordStartupCacheOutcome(ctx, member, replica, outcome); err != nil {
