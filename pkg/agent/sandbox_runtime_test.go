@@ -74,3 +74,45 @@ func TestVerifySandboxRuntime(t *testing.T) {
 		}
 	}
 }
+
+func TestSandboxRuntimeCheckHost(t *testing.T) {
+	t.Setenv(SandboxRuntimeEnv, "runsc")
+	t.Setenv(NvproxyDriverOverrideEnv, "")
+	t.Setenv(NvproxyDriverVersionEnv, "")
+	s, err := SandboxRuntimeFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	forced := []byte(`{"userns-remap":"default","runtimes":{"runsc":{"path":"/usr/local/bin/runsc","runtimeArgs":["--nvproxy=true","--platform=systrap","--nvproxy-driver-version=595.112.07"]}}}`)
+	native := []byte(`{"runtimes":{"runsc":{"path":"/usr/local/bin/runsc","runtimeArgs":["--nvproxy=true"]}}}`)
+	if c, err := s.CheckHost("595.112.13", forced); err != nil || !c.Forced || c.ABI != "595.112.07" {
+		t.Errorf("pinned driver: %+v %v", c, err)
+	}
+	if _, err := s.CheckHost("595.112.13", native); err == nil {
+		t.Error("pinned driver without the ABI flag accepted")
+	}
+	if _, err := s.CheckHost("595.112.07", native); err != nil {
+		t.Errorf("native 07: %v", err)
+	}
+	if _, err := s.CheckHost("595.112.07", forced); err == nil {
+		t.Error("native driver with a forced ABI accepted")
+	}
+	if _, err := s.CheckHost("580.196.11", native); err == nil {
+		t.Error("unapproved driver accepted")
+	}
+	for _, bad := range []string{"{", `{"runtimes":{}}`} {
+		if _, err := s.CheckHost("595.112.13", []byte(bad)); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	t.Setenv(NvproxyDriverOverrideEnv, "1")
+	t.Setenv(NvproxyDriverVersionEnv, "580.196.11")
+	s, _ = SandboxRuntimeFromEnv()
+	over := []byte(`{"runtimes":{"runsc":{"runtimeArgs":["--nvproxy-driver-version=580.196.11"]}}}`)
+	if c, err := s.CheckHost("580.196.13", over); err != nil || !c.Overridden {
+		t.Errorf("override: %+v %v", c, err)
+	}
+	if c, err := (SandboxRuntime{}).CheckHost("580.196.11", nil); err != nil || c.ABI != "" {
+		t.Errorf("sandbox off: %+v %v", c, err)
+	}
+}

@@ -108,7 +108,7 @@ func TestRunscHostSetupAndDriver(t *testing.T) {
 	}
 	calls := strings.Join(r.calls, "\n")
 	for _, want := range []string{
-		"runsc --root " + filepath.Join(h.cfg.WorkRoot, "runsc") + " --platform systrap --nvproxy=true --overlay2=none --oci-seccomp",
+		"runsc --root " + filepath.Join(h.cfg.WorkRoot, "runsc") + " --platform systrap --nvproxy=true --overlay2=none --nvproxy-driver-version=595.112.07 --oci-seccomp",
 		"run --detach --bundle",
 		"apparmor_parser -r -W " + filepath.Join(h.cfg.WorkRoot, "apparmor", "semafore-hardened"),
 		"delete --force fresh-ref",
@@ -191,5 +191,24 @@ func TestRuncHostChecksEveryProcess(t *testing.T) {
 	unhardened, _ := newTestHost(t, fakeVLLM(t))
 	if problems, err := unhardened.CheckProfile(ctx, inst); problems != nil || err != nil {
 		t.Errorf("unhardened host checked a profile: %v %v", problems, err)
+	}
+}
+
+func TestRunscHostNvproxyDriverPolicy(t *testing.T) {
+	ctx := context.Background()
+	h, r := newHardenedHost(t, RuntimeRunsc, nil)
+	r.driver = "580.196.11"
+	if err := h.Setup(ctx); err == nil || !strings.Contains(err.Error(), snapshot.ReasonNvproxyDriver) {
+		t.Fatalf("unapproved driver: %v", err)
+	}
+	h, r = newHardenedHost(t, RuntimeRunsc, func(c *HostConfig) { c.NvproxyOverride = true })
+	r.driver = "580.196.11"
+	if err := h.Setup(ctx); err != nil || h.runsc.NvproxyDriverVersion != "" || !h.nvproxy.Overridden {
+		t.Fatalf("override: %v %+v", err, h.nvproxy)
+	}
+	h, r = newHardenedHost(t, RuntimeRunsc, nil)
+	r.driver = "595.112.07"
+	if err := h.Setup(ctx); err != nil || h.runsc.NvproxyDriverVersion != "" || h.nvproxy.ABI != "595.112.07" {
+		t.Fatalf("native 07: %v %+v", err, h.nvproxy)
 	}
 }

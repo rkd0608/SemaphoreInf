@@ -46,9 +46,12 @@ type HostConfig struct {
 	SMCount int
 	// Runtime is RuntimeRunc (CRIU; catalog engines) or RuntimeRunsc (gVisor with nvproxy;
 	// customer containers). The ADR-127 protocol is the same for both.
-	Runtime              string
-	RunscBin             string // default "runsc"
-	NvproxyDriverVersion string // forced nvproxy ABI, e.g. 595.112.07; empty uses the host driver
+	Runtime  string
+	RunscBin string // default "runsc"
+	// NvproxyOverride admits a host driver outside the fleet policy (595.112.13 forced to the
+	// 595.112.07 ABI, or 595.112.07 natively); NvproxyOverrideABI is the ABI forced on it.
+	NvproxyOverride    bool
+	NvproxyOverrideABI string
 	// CudaCheckpointHost is the host's cuda-checkpoint, bind-mounted read-only into a runsc
 	// container, where gVisor runs it (default /usr/local/bin/cuda-checkpoint).
 	CudaCheckpointHost string
@@ -92,6 +95,8 @@ type Host struct {
 	cfg      HostConfig
 	runner   snapshot.Runner
 	rt       containerRuntime
+	runsc    *snapshot.Runsc // runtime runsc only; configured from the host driver in Setup
+	nvproxy  snapshot.NvproxyChoice
 	profile  *hardening.Profile
 	hostFS   fs.FS // the host root, for checking runc containers
 	layer    snapshot.OverlayLayer
@@ -151,13 +156,14 @@ func NewHost(cfg HostConfig, runner snapshot.Runner) (*Host, error) {
 		if cfg.CudaCheckpointHost == "" {
 			cfg.CudaCheckpointHost = "/usr/local/bin/cuda-checkpoint"
 		}
-		rs := snapshot.Runsc{
+		h.runsc = &snapshot.Runsc{
 			Bin: cfg.RunscBin, Root: filepath.Join(cfg.WorkRoot, "runsc"), Runner: runner,
-			NvproxyDriverVersion: cfg.NvproxyDriverVersion, CUDACheckpointPath: cudaCheckpointInContainer,
-			OCISeccomp: cfg.Harden, DebugLogDir: filepath.Join(cfg.WorkRoot, "logs", "runsc"),
+			Policy:             snapshot.NvproxyPolicy{Override: cfg.NvproxyOverride, OverrideABI: cfg.NvproxyOverrideABI},
+			CUDACheckpointPath: cudaCheckpointInContainer,
+			OCISeccomp:         cfg.Harden, DebugLogDir: filepath.Join(cfg.WorkRoot, "logs", "runsc"),
 		}
-		h.rt = rs
-		h.facts.Runsc = &rs
+		h.rt = h.runsc
+		h.facts.Runsc = h.runsc
 	default:
 		return nil, fmt.Errorf("spike: runtime %q is not runc or runsc", cfg.Runtime)
 	}
@@ -182,6 +188,15 @@ func NewHost(cfg HostConfig, runner snapshot.Runner) (*Host, error) {
 // Setup unpacks the image once, builds the one bundle spec every container shares, writes
 // the CRIU configuration and wires the snapshotter.
 func (h *Host) Setup(ctx context.Context) error {
+	if h.runsc != nil {
+		// The nvproxy ABI follows the host driver (595.112.13 runs on the 595.112.07 ABI); an
+		// unapproved driver stops the run here unless the operator overrode the policy.
+		c, err := h.runsc.Configure(ctx, "")
+		if err != nil {
+			return fmt.Errorf("spike: nvproxy driver policy: %w", err)
+		}
+		h.nvproxy = c
+	}
 	for _, d := range []string{h.cfg.WorkRoot, h.logs, filepath.Join(h.cfg.WorkRoot, "containers")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("spike: create %s: %w", d, err)

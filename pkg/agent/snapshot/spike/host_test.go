@@ -29,6 +29,8 @@ type hostRunner struct {
 	smiPids string
 	// status is what `cat /proc/1/status` prints inside a runsc sandbox.
 	status string
+	// driver is the host driver nvidia-smi reports; default 595.112.13.
+	driver string
 }
 
 func (r *hostRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -70,8 +72,16 @@ func (r *hostRunner) Run(_ context.Context, name string, args ...string) ([]byte
 		return []byte("[100, 200, 300]"), nil
 	case (name == "runc" || name == "runsc") && slices.Contains(args, "delete"):
 		return nil, errors.New("runc delete: container does not exist")
-	case name == "nvidia-smi" && args[0] == "--query-compute-apps=pid":
+	case name == "nvidia-smi" && len(args) > 0 && args[0] == "--query-compute-apps=pid":
 		return []byte(r.smiPids), nil
+	case name == "nvidia-smi" && len(args) == 0:
+		return []byte("| NVIDIA-SMI 595.112.13   Driver Version: 595.112.13   CUDA Version: 13.2 |"), nil
+	case name == "nvidia-smi" && args[0] == "--query-gpu=name,compute_cap,uuid,driver_version":
+		driver := r.driver
+		if driver == "" {
+			driver = "595.112.13"
+		}
+		return []byte("NVIDIA H100 80GB HBM3, 9.0, GPU-1, " + driver + "\n"), nil
 	case name == "nvidia-smi" && args[0] == "--query-gpu=memory.used":
 		return []byte("512\n"), nil
 	}
