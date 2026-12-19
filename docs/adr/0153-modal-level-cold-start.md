@@ -6,6 +6,13 @@ Status — **direction accepted (user, 2026-12-18)**. The user asked for cold st
 - **Amends** [ADR-131](0131-shared-worker-hosts-and-isolation.md): the warm host pool is required for the targets below, not a fallback.
 - **Extends** [ADR-150](0150-cold-start-minutes.md) (disk, image beside the weights, start timeline) and [ADR-148](0148-r595-worker-image-and-cuda-routing.md) (worker image and driver).
 
+**Amended (user, 2026-12-18: "I like the gVisor option. So lets build it"). Snapshot runtime and isolation.**
+- **Customer snapshots run in gVisor.** Snapshots are offered to customer containers too, through gVisor `runsc` with `--nvproxy`: the engine pause hook and the CUDA checkpoint API, then `runsc checkpoint`, and `runsc restore` on the target host. This is the same runtime ADR-131 already requires for customer containers on shared hosts, so one runtime serves both.
+- **Catalog engines may use runc + CRIU until gVisor is proven.** Semafore's own catalog engines may snapshot and restore with runc, CRIU and `cuda-checkpoint` in a hardened container without a user namespace (option E: non-root UID, no capabilities, seccomp blocking io_uring and the other listed calls, AppArmor, read-only root, only the CDI-granted GPU devices). This is allowed only because the code inside is ours.
+- **Restore into a user-namespace-remapped container (option A) is dropped.** It has no upstream support, and NVIDIA Snapshot refuses it.
+- The ADR-127 safety rules and go/no-go criteria apply to both runtimes unchanged. The gVisor path has its own paid evaluation (track C1, runsc mode) before customers can use it.
+- Options, trade-offs and the driver pin: [`coldstart-c1-userns-restore-options.md`](../verification/coldstart-c1-userns-restore-options.md); customer opt-in: [`coldstart-c1-customer-snapshot-contract.md`](../verification/coldstart-c1-customer-snapshot-contract.md).
+
 Research, measurements and sources: [`reports/GPU cold start architecture.md`](../../reports/GPU%20cold%20start%20architecture.md) and its notes 01–10.
 
 ## Context

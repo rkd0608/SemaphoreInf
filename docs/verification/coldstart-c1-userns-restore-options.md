@@ -1,6 +1,14 @@
 # Track C1 — restoring snapshots without losing user-namespace isolation: options
 
-Status: **analysis for a user decision (2026-12-18). Nothing here is built or measured.**
+Status: **decided (user, 2026-12-18: "I like the gVisor option. So lets build it").** Nothing here is measured yet.
+
+**Decision, recorded in ADR-153 and ADR-127 (Amended blocks):**
+- **C (gVisor `runsc --nvproxy`) is the target** for customer snapshots, and for customer GPU containers on shared hosts (ADR-131).
+- **E (hardened container, no user namespace) is allowed for Semafore catalog engines** with runc + CRIU until C passes its evaluation. F (catalog-only) therefore applies only to the runc path, not to snapshots in general.
+- **A (restore into a userns-remapped container) is dropped.**
+- What is being built: the option E profile and its checker (`pkg/agent/hardening`), the runsc runtime and checkpoint driver (`pkg/agent/snapshot`, runsc mode of the spike), the opt-in runsc install in `provision-snapshot.sh`, and the customer contract ([`coldstart-c1-customer-snapshot-contract.md`](coldstart-c1-customer-snapshot-contract.md)). The driver pin is in §"Driver pin for nvproxy" below.
+
+The analysis that led to the decision follows unchanged.
 
 It follows the [C1 desk study](coldstart-c1-snapshot-desk-study.md), §7. Every claim about upstream behaviour cites what was read; anything else is marked **unverified**.
 
@@ -115,7 +123,9 @@ Notes:
    - It needs a driver that nvproxy lists, or a supported-driver registration.
 3. **Drop A for now.** High effort, no prior art, and NVIDIA declined it. Revisit only if C fails and customers need snapshots on dedicated hosts; there, B already gives VM-level isolation between orgs.
 
-## Decisions for the user
+## Decisions for the user (answered 2026-12-18)
+
+Answered: the user chose C as the target for customer snapshots, with E kept for catalog engines on runc until C is proven. The questions as they were put:
 
 1. **Accept F + E for C2?** Snapshots only for Semafore catalog engines, in hardened containers without a user namespace. The trade-off: a restored catalog container's isolation from the host rests on a non-root UID, no capabilities, seccomp and AppArmor, not on userns-remap.
 2. **Fund a gVisor nvproxy evaluation?** It is the path to snapshots for customer containers and to cross-org shared hosts (ADR-131). It is a paid check with its own approval, and it may require moving the fleet driver pin to an nvproxy-listed R595 build.
