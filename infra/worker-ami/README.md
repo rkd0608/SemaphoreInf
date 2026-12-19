@@ -65,3 +65,9 @@ SEMA_API_URL=... SEMA_APP_ADMIN_TOKEN=... SEMA_SSM_ACCESS_KEY=... SEMA_SSM_SECRE
 
 Both relay payloads, the worker public key and the challenge, are non-secret by design.
 Systems Manager may therefore retain them in command history.
+
+## Runtime-only CPU image
+
+For CPU placements with a separately downloaded release agent, use `runtime-only.sh` on a disposable AL2023 builder. Set `PROVISION_SCRIPT` to the absolute path of this directory's `provision.sh`. Supply a temporary binary and digest as above. Run after cloud-init completes, with no instance profile, customer images, data, keys or registry credentials. The script runs the CPU recipe and preflight, removes the temporary agent, records a runtime marker and clears machine-specific state. Capture the successful exit before stopping and imaging the builder. Keep the image private and encrypted.
+
+A release can pin the verified AMI by environment in `CPU_RUNTIME_IMAGES`. The deployment updates only the EC2 aws-cpu placement. The controller requires an exact private account-owned image, checks the marker on boot, and downloads and verifies the release agent. Docker checks for the platform helper by digest and pulls it if missing. The agent always repeats runtime verification. Update the image for OS, runtime and helper changes. Remove the pin and release to return to stock bootstrap. Rolling back to a binary without prepared_runtime restores the stock CPU image and removes the optional field.

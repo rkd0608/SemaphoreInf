@@ -125,6 +125,14 @@ def test_a_gpu_fleet_can_add_stock_image_cpu_workers():
     cpu, gpu = catalog["profiles"]
     assert cpu["provider"] == "ec2" and cpu["config"]["gpu"] == {"type": "", "count": 0}
     assert cpu["config"]["agent_url"] == aws["agent_url"]
+    assert "prepared_runtime" not in cpu["config"]
+    prepared = sn.fleet_catalog(
+        aws={**aws, "prepared_runtime": True}, nebius=nebius, control_url="https://api.example.test",
+        agent_sha256=AGENT_SHA256, app_port=18080, ingress_port=18443, ice_udp_port=40000,
+        cpu_beside_gpu=True,
+    )
+    assert prepared["profiles"][0]["config"] == {**cpu["config"], "prepared_runtime": True}
+    assert prepared["profiles"][1] == gpu
     assert cpu["max_allocations"] == 4
     assert gpu == base["profiles"][0]
     # Without the flag a GPU fleet stays GPU-only, as before.

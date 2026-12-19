@@ -102,17 +102,19 @@ func (s *ObjectStore) publishPublicFile(ctx context.Context, org, payload string
 	defer input.Close()
 	reader := contextReader{ctx, input}
 	sum := sha256.New()
-	versions := make([]string, 0, objectPartCount(file.Size))
-	for part := range objectPartCount(file.Size) {
+	// Read scratch sequentially and overlap independent object writes. copyParts
+	// preserves hash and version order even when the last part finishes first.
+	fetch := func(ctx context.Context, part int) ([]byte, error) {
 		data := make([]byte, objectPartSize(file.Size, part))
-		if _, err := io.ReadFull(reader, data); err != nil {
-			return nil, err
-		}
-		version, err := s.putPart(ctx, blobPartKey(org, file.SHA256, part), data, sum)
-		if err != nil {
-			return nil, err
-		}
-		versions = append(versions, version)
+		_, err := io.ReadFull(contextReader{ctx, input}, data)
+		return data, err
+	}
+	upload := func(ctx context.Context, part int, data []byte) (string, error) {
+		return s.uploadPart(ctx, blobPartKey(org, file.SHA256, part), data)
+	}
+	versions, err := copyParts(ctx, objectPartCount(file.Size), copyParallelism, true, fetch, upload, sum)
+	if err != nil {
+		return nil, err
 	}
 	if err := expectEOF(reader); err != nil {
 		return nil, err

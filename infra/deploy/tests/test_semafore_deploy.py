@@ -101,6 +101,7 @@ class FakeBucketEnv:
     """An environment whose bootstrap bucket and runtime parameters live in memory."""
 
     def __init__(self, files, parameters):
+        self.run_id = "test"
         self.outputs = {"artifact_bucket": "bucket"}
         self.files, self.parameters = files, parameters
 
@@ -285,4 +286,36 @@ def test_rollback_records_the_previous_release_features(monkeypatch):
     deploy.record(env, release, catalog_features=[])
     assert written["catalog_features"] == []
     deploy.record(env, release)
-    assert written["catalog_features"] == ["disk_type", "cuda"]
+    assert written["catalog_features"] == ["disk_type", "cuda", "prepared_runtime"]
+
+
+def test_cpu_runtime_image_and_agent_are_independent():
+    config = {"image": "stock", "agent_url": "https://example.test/agent", "agent_sha256": "a" * 64}
+    catalog = fleet()
+    other = _json.dumps(catalog["profiles"])
+    catalog["profiles"].append({"name": "aws-cpu", "provider": "ec2", "config": config})
+    deploy.pin_cpu_runtime(catalog, "private", "stock", deploy.CATALOG_FEATURES)
+    assert config["prepared_runtime"] and config["image"] == "private"
+    assert config["agent_sha256"] == "a" * 64
+    deploy.pin_cpu_runtime(catalog, "private", "stock", ("cuda",))
+    assert "prepared_runtime" not in config and config["image"] == "stock"
+    assert _json.dumps(catalog["profiles"][:-1]) == other
+
+
+def test_cpu_release_aligns_enrollment_image_on_upgrade_and_rollback():
+    catalog = {"profiles": [{"name": "aws-cpu", "provider": "ec2",
+                             "config": {"agent_sha256": "a" * 64, "image": "stock"}}]}
+    settings = {"fleet": {}, "environment": {"SEMA_WORKER_EC2_AMI": "stock"}}
+    env = FakeBucketEnv(
+        {"providers.json": _json.dumps(catalog), "nebius-profile.json": _json.dumps(h100())},
+        {key: _json.dumps(settings) for key in ["api-runtime", "controller-runtime"]})
+    env.run_id, env.worker_image = "stage", "stock"
+
+    class Release:
+        agent_sha256, agent_url = "b" * 64, "https://get.example.test/agent"
+
+    for features, expected in [(deploy.CATALOG_FEATURES, deploy.CPU_RUNTIME_IMAGES["stage"]), ((), "stock")]:
+        deploy.update_fleet_catalog(env, Release(), features=features)
+        assert _json.loads(env.files["providers.json"])["profiles"][0]["config"]["image"] == expected
+        for raw in env.parameters.values():
+            assert _json.loads(raw)["environment"]["SEMA_WORKER_EC2_AMI"] == expected

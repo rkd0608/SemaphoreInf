@@ -4,6 +4,9 @@
   "status": "2026-12-16 ET (Claude): prod runs release 5ed3684996c0 (main=5ed3684). CLI v0.1.3 published to get.semafore.app (latest). Releases today fixed: Nebius copy store failed the artifact quota probe because Nebius refuses If-None-Match with HTTP 412 code KeyAlreadyExists (probe now accepts any 412, 5ed3684; Expect: 100-continue on all store writes, b4827dc); migrations 0099/0100 were not rerunnable and broke every release after boot (fixed with IF NOT EXISTS plus a rerun lint test, 69bf8e3). Operator reconciled artifact storage for the user's org org_9fefc74a… on prod (inventory_ready=true, 17,545,924,794 bytes counted of 100 GiB, mostly the old Nebius vision copy). Next: the user reruns `sema-app deploy --no-build --timeout 2h` in ~/rq for reality-quest-vision; an operator may need to run artifact preparation via SSM with the user's approval. Earlier today: ADR-140 public workload egress, stock-image AWS CPU workers beside Nebius H100 (cap 8), DB restored from prod-db-final.",
   "blocker": "Egress rules (ADR-140) and AWS CPU workers are not yet verified on a hosted worker. Branch claude/debuggable-failures-1a61cd (import failure codes, request IDs, log lookup, alarms) awaits the user's word to merge; its Postgres-backed tests are unverified. Any other org that existed before migration 0098 stays write-fenced until an operator runs artifact-storage reconcile for it. R06 and Q01-Q08 remain open.",
   "next_steps": [
+    "2026-12-18 stage 474037999566. Import 73.225s to 50.133s, n=1 per build. User requests teardown of Semafore stack after Nebius suspension. Tests stopped. Active teardown of stage/prod, test AMI and snapshot. Preserve recovery data. Verify cloud inventory before settling. See docs/verification/coldstart-generic-20261218.md",
+    "2026-12-18 user reaffirmed general platform scope. No app-specific launch paths. Catalog-based optional GPU preload validated offline only. See docs/verification/coldstart-goals-20261218.md. No new paid execution. Existing stage and H100 retained at last readback.",
+    "2026-12-18 real stage H100 baseline COMPLETE: 557.353s intent to admittable vs historical1162s; weights52.535s, image292.444s concurrent, boot147.059s, model97.371s. Corrected vision probe after a harness-induced recycle answered Red (606ms first bytes,728ms stream). Clean initial-process useful-output timing NOT measured. Stage and H100 retained, no teardown. See docs/verification/coldstart-baseline-20261218.md. Next measured priority image layers/cache, then retained host boot and initialization. API bootstrap scratch correction and regression are uncommitted on codex/cold-start-diagnosis.",
     "2026-12-17 Plan 39 R6 BUILT (Claude side session, branch claude/plan39-r6-intake-3bd18b, pushed, integration merged in, not merged back): Hub intake watcher `sema-app catalog-intake` (off by default), migration 0116 (intake readings, hourly popularity, cursors), intake operator routes, licence evidence proposed as R4 0115 licence records (intake only proposes), draft wrappers. Dry run on live metadata against scratch Postgres: Qwen3-Omni commercial, MiniCPM-o commercial, Haru-4B needs_review (research wording), PersonaPlex commercial_conditions (nvidia-open-model-license family; R4 also flags the CC-BY-4.0 base and gating). PersonaPlex needs the family approved by the user; MiniCPM-o and Haru need R2 adapter bindings. Runbook docs/operations/catalog-intake.md.",
     "2026-12-17 Plan 39 R1 DONE (Claude side session, docs only, committed): ADR-151 realtime speech API and ADR-152 catalog/revisions/licences/prices are ACCEPTED (user, 2026-12-17) with all 11 review answers applied (ADR-151 §14, ADR-152 §11). Key contract points: api.semafore.app with LB routing /v1/realtime*; models:invoke keys connect and mint, new mint-only realtime:mint scope; TURN credentials in client_secrets x_semafore.ice_servers; claims in Semafore-Session-Claims header; control POST /_semafore/v1/control (advisory); apps opt in with session.realtime_adapter; billing from the first upstream frame (adapter sends session.created first); routine drains never cut calls (urgent force-drain only, 120 s); NO credit holds for paying orgs (first paid top-up): 60 s accrual per session is the balance view, -$25 floor, credits.low at ~5 min of burn; strict holds for free-credit-only orgs; 20 sessions per paying org, 1 per playground user, $5 per verified account; preview loss cap $300/model and $2,000 total per month (start-on-request past it, 30-day review); sema_admit_v2 needed. Open for R4: reconcile B8 holds/15-min grace with this (proposal in ADR-151 §11.7; B8 owned by another session). Next: R2 (semafore-engines adapter), R3 (gateway), R4 (catalog and billing), R6 (intake) start from the accepted text.",
     "2026-12-17 Plan 39 R0 (Claude side session, local only, uncommitted until reviewed): B1 metering FIXED locally - the http_stream route started usage at the first response byte, so a non-streaming app's compute was unbilled (630 ms request metered ~10 ms); usage now starts at dispatch to the replica, committed at first byte (gateway.AppDispatchAuthority, appcontrol/appdir ConnectedSince, started_at=GREATEST(admitted_at, now()-backdate)); reproducing tests in pkg/gateway/app_stream_metering_test.go and pkg/directory/appdir/stream_metering_test.go. Prod check needs approval. B3 MERGED in 3e36305 on the user's word: CATALOG_FEATURES (disk_type, cuda); pin_fleet applies the boot disk and derives a missing Nebius GPU CUDA fact from the pinned driver (fallback NEBIUS_DRIVER_CUDA_MAX); Python 424 passed, Go suites pass; not released. B4 FIXED locally: API host verifies weights by streaming hash (appartifact.VerifyObjects, no disk), appspec.MaxArtifactBytes 32->128 GiB, bootstrap cap 48->128 GiB, ADR-141 amended (proposed); open risk: 10-minute grant TTL and 20-minute unrenewed lease. B8 design in docs/plan/39-b8-dedicated-billing.md with 5 user questions. B7 Stripe test-mode checklist in docs/verification/2026-12-17-plan39-r0.md; user supplies sk_test/whsec in the process env. Pre-existing failures on HEAD, not from R0: cmd/sema-app TestGatewayStreamsHTTPAppOnCPU (round 2 gets 503).",
@@ -194,9 +197,40 @@
       "owner": "user (approved rebuild 2026-12-16)",
       "cleanup": "keep until the user says; tear down only on the user's word via semafore_deploy.py down --env prod",
       "notes": "RDS from snapshot prod-db-final; Nebius H100 cap 8; AWS t3.small CPU worker cap 4"
+    },
+    {
+      "kind": "aws environment rebuild",
+      "id": "coldstart-stage-20261218",
+      "name": "stage",
+      "owner": "01a289b8-c8c7-7e60-a040-54ecb859fbaa",
+      "status": "Stage release 474037999566 after baseline. Retain per user.",
+      "cleanup": "Keep running until explicit user teardown instruction",
+      "notes": "User approved stage rebuild and one H100 baseline. Agent 3ee648f3c4673a84b5d62af7b0fdce565b2a253561cc8d14f8bd08cbd77739ae. Boot log /tmp/sema-coldstart-stage-boot.log. Keep running."
+    },
+    {
+      "kind": "Nebius GPU baseline",
+      "id": "coldstart-h100-20261218",
+      "owner": "01a289b8-c8c7-7e60-a040-54ecb859fbaa",
+      "environment": "stage",
+      "organization": "org_d7f79bf1bd5c6300bca60ce70a6dcc36eaa993573deefb0963873ecbfe6fc867",
+      "app": "reality-quest-vision",
+      "gpu": "one H100",
+      "status": "baseline complete; retained running at user instruction; no active test process",
+      "cleanup": "Keep until explicit user teardown instruction",
+      "notes": "User approved real baseline and stage rebuild. Image digest 893ad97e9a16d0eacf0846746879a98bab2d0d72df2f0d90062522373b3583ea, artifact 18455e2446e5d674db768d672335de525cf3a5fa379f3dea87673716114c6c34. Existing binary and new fast-disk/prefetch code validated; only bootstrap TMPDIR correction since candidate build.",
+      "allocation": "stage-nebius-h100-d902afc1147b64ae",
+      "instance": "computeinstance-e00q7c32cvwn3ax0k6"
+    },
+    {
+      "kind": "stage experiment",
+      "id": "generic-start-1218",
+      "owner": "01a289b8-c8c7-7e60-a040-54ecb859fbaa",
+      "cleanup": "Keep stage under existing user instruction. Isolated public import measurements and custom CPU test.",
+      "status": "User requests teardown of Semafore stack after Nebius suspension. Tests stopped. Active teardown of stage/prod, test AMI and snapshot. Preserve recovery data. Verify cloud inventory before settling.",
+      "name": "fresh-stream-1218 (Python min=1), fresh-node-1218 (Node min=0), two isolated stage tenants with one imported file each"
     }
   ],
-  "safe_to_handoff": true,
+  "safe_to_handoff": false,
   "project_id": "30f2fa0c-bb37-4a17-9361-73874c3e93f8",
   "automatic_codex_handoff": true,
   "evidence": [
@@ -709,6 +743,56 @@
       "path": "docs/results/2026-12-17-r6-intake-dryrun/README.md",
       "claim": "Plan 39 R6 intake dry run on live Hub metadata: release records, proposed licence classes, draft wrappers, idempotency",
       "sha256": "9bf718227f078ed89e3aa84b202f12c36b6fe7d74e17683df7f04b826449905f"
+    },
+    {
+      "path": "docs/verification/coldstart-baseline-preflight-20261218.md",
+      "claim": "Stage rebuild approved and applying; candidate release hashes validated; focused tests pass; no GPU baseline yet",
+      "sha256": "6ef9fa6b9267fe7e827685861f4b640bdd611de9a216fbc1a6567e0b3c5efc4d"
+    },
+    {
+      "path": "docs/verification/coldstart-baseline-20261218.md",
+      "claim": "One real stage H100 startup and corrected vision response, with initial probe limitation disclosed",
+      "sha256": "233633739fc1357833f8c00dde8d01b5f152024b83622e6c933edeb75bd927c5"
+    },
+    {
+      "path": "docs/verification/coldstart-baseline-20261218/deployment.json",
+      "claim": "Credential-free raw real baseline record",
+      "sha256": "dde75f4ac7bae426c0013e8aa912d89249cb870a93f9cd840d7282b752bcca89"
+    },
+    {
+      "path": "docs/verification/coldstart-baseline-20261218/invalid-probe.json",
+      "claim": "Credential-free raw real baseline record",
+      "sha256": "145dec5b19677b4dbfa0f6e05a4726275b2caf01e08c098589fa5d9fb29e6a46"
+    },
+    {
+      "path": "docs/verification/coldstart-baseline-20261218/vision-response.json",
+      "claim": "Credential-free raw real baseline record",
+      "sha256": "7b6a1478079de0fc16215b04c5f613e906327aee61b478ddcab39fe51f919859"
+    },
+    {
+      "path": "docs/verification/coldstart-baseline-20261218/import.json",
+      "claim": "Credential-free raw real baseline record",
+      "sha256": "c74f02e8a3b6107017442de3a3b17ac929a4146e31c9cc4c0a7f46a117543481"
+    },
+    {
+      "path": "docs/verification/coldstart-baseline-20261218/final-status.json",
+      "claim": "Credential-free raw real baseline record",
+      "sha256": "cfaac4b7d6f6d26ce5484c5a3659b1ea76d8f313bad49380f63ee5cc3b598605"
+    },
+    {
+      "path": "docs/verification/coldstart-goals-20261218.md",
+      "claim": "Proposed workload-independent startup goals and offline preload evidence",
+      "sha256": "ea983b1de794200bdfae23ed9260a0c0db4708e3ce8720067e4c9900668c31df"
+    },
+    {
+      "path": "docs/verification/coldstart-layer-match-20261218.json",
+      "claim": "Proposed workload-independent startup goals and offline preload evidence",
+      "sha256": "6fde0b2de18c6b7abf4c3bd5bf9d64393b9df717963ed8800154442ff7e8f26f"
+    },
+    {
+      "path": "docs/verification/coldstart-generic-20261218.md",
+      "claim": "Stage custom CPU deployment and public artifact import timing",
+      "sha256": "1bf10731ece324837d33cbaf9e97723510c9f8cecc5566a7188b04f87209f3d1"
     }
   ]
 }

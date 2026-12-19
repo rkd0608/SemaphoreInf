@@ -332,7 +332,11 @@ unit.extend((f"ExecStart=/opt/semaphore/sema-app {command}{clickhouse}"
               " --metrics-listen 127.0.0.1:9100",
              "Restart=on-failure"))
 if role == "api":
-    unit.extend(("StateDirectory=sema-artifact-preparation", "StateDirectoryMode=0700"))
+    # Public imports stage one complete file. AL2023 mounts /tmp as tmpfs,
+    # which can be smaller than a model shard even with ample root disk space.
+    unit.extend(("StateDirectory=sema-artifact-preparation sema-artifact-import",
+                 "StateDirectoryMode=0700",
+                 "Environment=TMPDIR=/var/lib/sema-artifact-import"))
 if role == "gateway":
     # Readiness wait 10 s + drain 30 s + closing sessions and leaving the directory.
     unit.append("TimeoutStopSec=75")
