@@ -10,6 +10,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
+	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 )
 
@@ -28,10 +29,12 @@ func TestStockImageWorkerPreparesDockerAndDownloadsThePinnedAgent(t *testing.T) 
 		t.Fatal(err)
 	}
 	order := []string{
-		"dnf -y -q install docker pigz",
+		"'https://get.example.test/agent/sema-app'",
+		"dnf -y -q --setopt=tsflags=nodocs --disableplugin=generate_completion_cache install docker pigz",
 		`{"userns-remap":"default","no-new-privileges":true,"max-concurrent-downloads":6}`,
 		"systemctl enable --now docker",
-		"'https://get.example.test/agent/sema-app'",
+		"docker pull --platform linux/amd64 '" + agent.WorkerHelperImage + "'",
+		`wait "$download"`,
 		"echo '" + p.AgentSHA256 + `  '"$agent.download" | sha256sum -c -`,
 		`mv -f "$agent.download" "$agent"`,
 		"echo '" + p.AgentSHA256 + `  '"$agent" | sha256sum -c -`,
@@ -89,5 +92,34 @@ func TestAgentURLMustBePlainHTTPSAndCPUOnly(t *testing.T) {
 	p.GPUProfilePath, p.GPUProfileSHA256 = "/etc/semaphore/gpu-profile.json", strings.Repeat("b", 64)
 	if p.Validate() == nil {
 		t.Error("a GPU profile with agent_url was accepted")
+	}
+}
+
+func TestPreparedRuntimeCPU(t *testing.T) {
+	p := launchProfile()
+	p.PreparedRuntime = true
+	if p.Validate() == nil {
+		t.Fatal("missing agent download accepted")
+	}
+	p.AgentURL = "https://get.example.test/agent"
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !p.acceptsPublisher(p.Account, "runtime", false) || p.acceptsPublisher("137112412989", "al2023-ami-foo", true) || p.acceptsPublisher("foreign", "runtime", false) {
+		t.Fatal("prepared runtime must be private and owned")
+	}
+	script := agentSetup(p)
+	if strings.Contains(script, "dnf ") || strings.Contains(script, "daemon.json") {
+		t.Fatal("reinstalled Docker")
+	}
+	for _, v := range []string{"test -f /opt/semaphore/runtime-v1", "docker image inspect '" + agent.WorkerHelperImage + "'", p.AgentURL, p.AgentSHA256, "sha256sum -c -"} {
+		if !strings.Contains(script, v) {
+			t.Fatalf("missing %q", v)
+		}
+	}
+	cmd := exec.Command("sh", "-n")
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("invalid prepared bootstrap: %s", out)
 	}
 }

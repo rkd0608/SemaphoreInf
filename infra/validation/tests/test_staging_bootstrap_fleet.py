@@ -368,6 +368,15 @@ def api_settings(**extra):
     }
 
 
+def test_api_imports_stage_model_shards_on_disk(tmp_path):
+    root, result = run_step(tmp_path, "api", api_settings(), node="api")
+    assert result.returncode == 0, result.stderr
+    unit = (root / "sema-stage.service").read_text()
+    assert "StateDirectory=sema-artifact-preparation sema-artifact-import\n" in unit
+    assert "StateDirectoryMode=0700\n" in unit
+    assert "Environment=TMPDIR=/var/lib/sema-artifact-import\n" in unit
+
+
 def test_the_api_takes_auth0_sign_in_connections(tmp_path):
     connections = json.dumps({"google": "google-oauth2", "github": "github", "email": "email"})
     root, result = run_step(

@@ -253,6 +253,9 @@ func runConnect(args []string, out io.Writer) error {
 	}
 	if opts.protocol == "" {
 		opts.protocol = "websocket"
+		if *body != "" || *path != "" {
+			opts.protocol = "http_stream"
+		}
 	}
 	if *body != "" {
 		if file, ok := strings.CutPrefix(*body, "@"); ok {

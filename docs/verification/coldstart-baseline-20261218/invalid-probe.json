@@ -1,0 +1,7 @@
+{
+  "request_started_at": "2026-12-18T16:09:25.372298+00:00",
+  "elapsed_seconds": 120.60090800002217,
+  "returncode": 1,
+  "stdout": "",
+  "stderr": "sema-app: connect to reality-quest-vision: WebSocket upgrade returned HTTP 503\n"
+}

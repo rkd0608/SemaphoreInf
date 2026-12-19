@@ -1,0 +1,37 @@
+{
+  "console_url": "https://console.stage.semafore.app/org_d7f79bf1bd5c6300bca60ce70a6dcc36eaa993573deefb0963873ecbfe6fc867/apps/reality-quest-vision/deployments",
+  "data": {
+    "app": "reality-quest-vision",
+    "version": 1,
+    "spec_sha256": "e104dd088d950e4a64efb1dc6b47ee85dc55d997daaf9a117350043fa9411e0d",
+    "state": "active",
+    "active_revision_id": "rev_efef98c4233e844a9330f2e28a734d9bfe033d551fe883f98228b13722b0d7ac",
+    "desired_revision_id": "rev_efef98c4233e844a9330f2e28a734d9bfe033d551fe883f98228b13722b0d7ac",
+    "admission_mode": "open",
+    "traffic_phase": "warming",
+    "open_sessions": 0,
+    "ready_replicas": 0,
+    "starting_replicas": 0,
+    "available_slots": 0,
+    "session_path": "/v1/apps/reality-quest-vision/stream/v1/chat/completions",
+    "app_id": "app_86cd076817c20ba3a87656799ae277e1",
+    "spec_summary": {
+      "protocol": "http_stream",
+      "recycle": "reuse",
+      "sessions_per_replica": 1,
+      "min_warm": 1,
+      "max_replicas": 1,
+      "gpu": {
+        "type": "H100",
+        "count": 1
+      }
+    },
+    "secret_versions": [],
+    "resolved_image": {
+      "reference": "014498623375.dkr.ecr.eu-north-1.amazonaws.com/prod-sema/org_9fefc74a0f0bc9bb2c51049f4516d210037b602909609d8fe885b756b6b522be/reality-quest-vision@sha256:893ad97e9a16d0eacf0846746879a98bab2d0d72df2f0d90062522373b3583ea",
+      "config_digest": "sha256:39ad73a50bb918d730984b141b425e99f177ac32a7c4b8abe0334d74911de0e9",
+      "platform": "linux/amd64"
+    }
+  },
+  "ok": true
+}

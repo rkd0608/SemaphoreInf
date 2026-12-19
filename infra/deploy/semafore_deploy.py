@@ -57,6 +57,7 @@ NEBIUS_GPU_IMAGE = "computeimage-e00q00k3ynmtj8rs8k"
 NEBIUS_SERVICE_ACCOUNT = Path.home() / ".config/semaphore/nebius/controller-sa.json"
 AWS_CPU_PRICE_MICROS = 20800  # t3.small, eu-north-1 on-demand
 AWS_CPU_CAP = 4
+CPU_RUNTIME_IMAGES: dict[str, str] = {"stage": "ami-08c47c596d5b5187d"}
 CA_DAYS = 3650
 GATEWAY_CERT_DAYS = 30
 ROLL_ORDER = ("relay", "relay-b", "analytics", "api", "api-b", "controller", "controller-b",
@@ -337,10 +338,12 @@ def inputs_for(env: Environment, release: Release) -> dict:
         "terraform": {"central_service_logs": True},
         "admission_mode": "go",
         "nebius": {**NEBIUS, "cap": env.config.nebius_cap, "agent_url": release.agent_url},
-        # CPU apps run on AWS t3.small workers that boot stock Amazon Linux 2023 and download
-        # the release (no prepared image). The AMI is pinned at boot; price is eu-north-1 list.
-        "aws_cpu_worker": {"image": env.worker_image, "price_micros": AWS_CPU_PRICE_MICROS,
-                           "agent_url": release.agent_url, "cap": AWS_CPU_CAP},
+        # A fresh bootstrap and a rolling release select the same CPU image.
+        "aws_cpu_worker": {
+            "image": CPU_RUNTIME_IMAGES.get(env.run_id) or env.worker_image,
+            "prepared_runtime": bool(CPU_RUNTIME_IMAGES.get(env.run_id)),
+            "price_micros": AWS_CPU_PRICE_MICROS, "agent_url": release.agent_url, "cap": AWS_CPU_CAP,
+        },
     }
 
 
@@ -438,7 +441,7 @@ def cmd_boot(args) -> None:
         cli=release.cli,
         rds_ca=INFRA_ASSETS / "rds-ca.pem",
         clickhouse=INFRA_ASSETS / "clickhouse.tar",
-        worker_ami=env.worker_image,
+        worker_ami=CPU_RUNTIME_IMAGES.get(env.run_id) or env.worker_image,
         oidc_secret=secret,
         fleet=fleet,
     )
@@ -478,8 +481,8 @@ def wait_targets(env: Environment) -> None:
 
 # Optional provider catalog fields this checkout's binary reads. Older binaries refuse unknown
 # catalog fields, so the release record names them and a rollback to a release that does not
-# list one sets that field aside: `disk_type` (ADR-150) and `cuda` (ADR-148).
-CATALOG_FEATURES = ("disk_type", "cuda")
+# list one sets it aside and restores stock CPU boot for older agents.
+CATALOG_FEATURES = ("disk_type", "cuda", "prepared_runtime")
 CUDA_FACTS = "cuda-facts.json"
 
 
@@ -544,6 +547,20 @@ def pin_fleet(catalog: dict, nebius: dict, agent_sha256: str, agent_url: str, *,
     return catalog, nebius, saved
 
 
+def pin_cpu_runtime(catalog: dict, runtime: str | None, stock: str, features) -> None:
+    """Switch only the managed CPU placement. Older releases need its stock AMI back."""
+    for profile in catalog["profiles"]:
+        if profile["provider"] != "ec2" or profile["name"] != "aws-cpu":
+            continue
+        config = profile["config"]
+        if not config.get("agent_url") or config.get("gpu", {}).get("count", 0):
+            raise ValueError("expected a CPU placement with a pinned agent download")
+        if runtime and "prepared_runtime" in features:
+            config.update(image=runtime, prepared_runtime=True)
+        elif config.pop("prepared_runtime", False):
+            config["image"] = stock
+
+
 def update_fleet_catalog(env: Environment, release: Release, *, features=CATALOG_FEATURES) -> None:
     """Point the GPU fleet at the new agent and re-pin the catalog digests the roles verify.
     `features` are the optional catalog fields the target release's binary reads."""
@@ -557,6 +574,9 @@ def update_fleet_catalog(env: Environment, release: Release, *, features=CATALOG
             json.loads((local / "nebius-profile.json").read_text()),
             release.agent_sha256, release.agent_url,
             features=features, saved_cuda=read_cuda_facts(env))
+        if env.run_id in CPU_RUNTIME_IMAGES or any(
+                p["config"].get("prepared_runtime") for p in catalog["profiles"]):
+            pin_cpu_runtime(catalog, CPU_RUNTIME_IMAGES.get(env.run_id), env.worker_image, features)
         write_fleet(env, local, catalog, nebius, saved)
 
 
@@ -581,6 +601,12 @@ def write_fleet(env: Environment, local: Path, catalog: dict, nebius: dict, save
         settings = json.loads(env.parameter(f"{role}-runtime") or "{}")
         if "fleet" not in settings:
             continue
+        # The EC2 claim verifier reads the environment separately from the
+        # launch catalog. Move the exact AMI with the profile on rollback too.
+        for profile in catalog["profiles"]:
+            if profile["provider"] == "ec2" and profile["name"] == "aws-cpu":
+                if "SEMA_WORKER_EC2_AMI" in settings.get("environment", {}):
+                    settings["environment"]["SEMA_WORKER_EC2_AMI"] = profile["config"]["image"]
         settings["fleet"]["catalog_sha256"] = catalog_sha
         if role == "api":
             settings["fleet"]["nebius_profile_sha256"] = profile_sha

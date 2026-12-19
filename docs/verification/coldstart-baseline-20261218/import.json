@@ -1,0 +1,12 @@
+{
+  "id": "imp_08ef7712bb7b6a77fd5489a6f9feca11fa99083a4fb5613b836b3b244db4ab15",
+  "organization": "org_d7f79bf1bd5c6300bca60ce70a6dcc36eaa993573deefb0963873ecbfe6fc867",
+  "app": "reality-quest-vision",
+  "state": "succeeded",
+  "artifact_id": "18455e2446e5d674db768d672335de525cf3a5fa379f3dea87673716114c6c34",
+  "attempt": 1,
+  "downloaded_bytes": 17545914364,
+  "reused_bytes": 0,
+  "created_at": "2026-12-18T15:49:04.311622Z",
+  "updated_at": "2026-12-18T15:57:01.18609Z"
+}

@@ -1,0 +1,339 @@
+{
+  "stock": {
+    "node-cold": {
+      "state": "cold",
+      "revision": "rev_1e1597c3232a671470e9421b99ff08215d4525c3f95621fa40c56bf413b6bac6",
+      "valid": true,
+      "exit_code": 0,
+      "first_byte_s": 90.37131766602397,
+      "response_s": 90.37139229103923,
+      "allocations": [
+        {
+          "allocation_id": "stage-aws-cpu-9ed26d4ac0694d47",
+          "revision_id": "rev_1e1597c3232a671470e9421b99ff08215d4525c3f95621fa40c56bf413b6bac6",
+          "phase": "running",
+          "start": {
+            "started_at": "2026-12-18T19:15:08.867742Z",
+            "phases": [
+              {
+                "name": "machine_boot",
+                "start_seconds": 0,
+                "seconds": 81.90164
+              },
+              {
+                "name": "weights",
+                "start_seconds": 81.939629,
+                "seconds": 0.023454
+              },
+              {
+                "name": "spec_validation",
+                "start_seconds": 82.093046,
+                "seconds": 0.01077
+              },
+              {
+                "name": "image_pull",
+                "start_seconds": 82.103816,
+                "seconds": 0.009895
+              },
+              {
+                "name": "worker_configuration",
+                "start_seconds": 82.113711,
+                "seconds": 0.326275
+              },
+              {
+                "name": "container_creation",
+                "start_seconds": 82.439986,
+                "seconds": 4.034082
+              },
+              {
+                "name": "image_verification",
+                "start_seconds": 86.474067999,
+                "seconds": 0.61673
+              },
+              {
+                "name": "application_startup",
+                "start_seconds": 87.090797999,
+                "seconds": 0.572312
+              },
+              {
+                "name": "gateway_path_probe",
+                "start_seconds": 87.663109999,
+                "seconds": 0.231167
+              }
+            ],
+            "ready_seconds": 87.663645,
+            "admittable_seconds": 87.894812
+          }
+        }
+      ]
+    },
+    "node-serving": {
+      "state": "serving",
+      "revision": "rev_1e1597c3232a671470e9421b99ff08215d4525c3f95621fa40c56bf413b6bac6",
+      "valid": true,
+      "exit_code": 0,
+      "first_byte_s": 1.1700470000505447,
+      "response_s": 1.170059374999255,
+      "allocations": [
+        {
+          "allocation_id": "stage-aws-cpu-9ed26d4ac0694d47",
+          "revision_id": "rev_1e1597c3232a671470e9421b99ff08215d4525c3f95621fa40c56bf413b6bac6",
+          "phase": "running",
+          "start": {
+            "started_at": "2026-12-18T19:15:08.867742Z",
+            "phases": [
+              {
+                "name": "machine_boot",
+                "start_seconds": 0,
+                "seconds": 81.90164
+              },
+              {
+                "name": "weights",
+                "start_seconds": 81.939629,
+                "seconds": 0.023454
+              },
+              {
+                "name": "spec_validation",
+                "start_seconds": 82.093046,
+                "seconds": 0.01077
+              },
+              {
+                "name": "image_pull",
+                "start_seconds": 82.103816,
+                "seconds": 0.009895
+              },
+              {
+                "name": "worker_configuration",
+                "start_seconds": 82.113711,
+                "seconds": 0.326275
+              },
+              {
+                "name": "container_creation",
+                "start_seconds": 82.439986,
+                "seconds": 4.034082
+              },
+              {
+                "name": "image_verification",
+                "start_seconds": 86.474067999,
+                "seconds": 0.61673
+              },
+              {
+                "name": "application_startup",
+                "start_seconds": 87.090797999,
+                "seconds": 0.572312
+              },
+              {
+                "name": "gateway_path_probe",
+                "start_seconds": 87.663109999,
+                "seconds": 0.231167
+              }
+            ],
+            "ready_seconds": 87.663645,
+            "admittable_seconds": 87.894812
+          }
+        }
+      ]
+    },
+    "php-cold": {
+      "state": "cold",
+      "revision": "rev_df904b24ea8b9f8a6defb7cdf66bbcb6d678c02ee26ef534f85261fd81f563f0",
+      "valid": true,
+      "exit_code": 0,
+      "first_byte_s": 90.2549219171051,
+      "response_s": 90.25551720801741,
+      "allocations": [
+        {
+          "allocation_id": "stage-aws-cpu-eed651ad8adf0847",
+          "revision_id": "rev_df904b24ea8b9f8a6defb7cdf66bbcb6d678c02ee26ef534f85261fd81f563f0",
+          "phase": "running",
+          "start": {
+            "started_at": "2026-12-18T19:15:07.642943Z",
+            "phases": [
+              {
+                "name": "machine_boot",
+                "start_seconds": 0,
+                "seconds": 82.282519
+              },
+              {
+                "name": "weights",
+                "start_seconds": 82.331632,
+                "seconds": 0.023603
+              },
+              {
+                "name": "spec_validation",
+                "start_seconds": 82.553067,
+                "seconds": 0.01359
+              },
+              {
+                "name": "image_pull",
+                "start_seconds": 82.566657,
+                "seconds": 0.010584
+              },
+              {
+                "name": "worker_configuration",
+                "start_seconds": 82.577241,
+                "seconds": 0.330752
+              },
+              {
+                "name": "container_creation",
+                "start_seconds": 82.907993,
+                "seconds": 3.390357
+              },
+              {
+                "name": "image_verification",
+                "start_seconds": 86.29835,
+                "seconds": 0.618435
+              },
+              {
+                "name": "application_startup",
+                "start_seconds": 86.916785,
+                "seconds": 0.564162
+              },
+              {
+                "name": "gateway_path_probe",
+                "start_seconds": 87.480947,
+                "seconds": 0.141134
+              }
+            ],
+            "ready_seconds": 87.481927,
+            "admittable_seconds": 87.623061
+          }
+        }
+      ]
+    },
+    "php-serving": {
+      "state": "serving",
+      "revision": "rev_df904b24ea8b9f8a6defb7cdf66bbcb6d678c02ee26ef534f85261fd81f563f0",
+      "valid": true,
+      "exit_code": 0,
+      "first_byte_s": 1.2434207920450717,
+      "response_s": 1.2434365840163082,
+      "allocations": [
+        {
+          "allocation_id": "stage-aws-cpu-eed651ad8adf0847",
+          "revision_id": "rev_df904b24ea8b9f8a6defb7cdf66bbcb6d678c02ee26ef534f85261fd81f563f0",
+          "phase": "running",
+          "start": {
+            "started_at": "2026-12-18T19:15:07.642943Z",
+            "phases": [
+              {
+                "name": "machine_boot",
+                "start_seconds": 0,
+                "seconds": 82.282519
+              },
+              {
+                "name": "weights",
+                "start_seconds": 82.331632,
+                "seconds": 0.023603
+              },
+              {
+                "name": "spec_validation",
+                "start_seconds": 82.553067,
+                "seconds": 0.01359
+              },
+              {
+                "name": "image_pull",
+                "start_seconds": 82.566657,
+                "seconds": 0.010584
+              },
+              {
+                "name": "worker_configuration",
+                "start_seconds": 82.577241,
+                "seconds": 0.330752
+              },
+              {
+                "name": "container_creation",
+                "start_seconds": 82.907993,
+                "seconds": 3.390357
+              },
+              {
+                "name": "image_verification",
+                "start_seconds": 86.29835,
+                "seconds": 0.618435
+              },
+              {
+                "name": "application_startup",
+                "start_seconds": 86.916785,
+                "seconds": 0.564162
+              },
+              {
+                "name": "gateway_path_probe",
+                "start_seconds": 87.480947,
+                "seconds": 0.141134
+              }
+            ],
+            "ready_seconds": 87.481927,
+            "admittable_seconds": 87.623061
+          }
+        }
+      ]
+    },
+    "stream-serving": {
+      "state": "serving",
+      "revision": "rev_8db40926f41672fe2aa69dc0b2878a88d48f48742e2060f962935e5d6e65b446",
+      "valid": true,
+      "exit_code": 0,
+      "first_byte_s": 1.4194668750278652,
+      "response_s": 1.4194972082041204,
+      "allocations": [
+        {
+          "allocation_id": "stage-aws-cpu-275cbfd505f47db5",
+          "revision_id": "rev_8db40926f41672fe2aa69dc0b2878a88d48f48742e2060f962935e5d6e65b446",
+          "phase": "running",
+          "start": {
+            "started_at": "2026-12-18T19:02:38.756734Z",
+            "phases": [
+              {
+                "name": "machine_boot",
+                "start_seconds": 0,
+                "seconds": 139.176714
+              },
+              {
+                "name": "weights",
+                "start_seconds": 139.235714,
+                "seconds": 0.032751
+              },
+              {
+                "name": "spec_validation",
+                "start_seconds": 139.440153,
+                "seconds": 0.016
+              },
+              {
+                "name": "image_pull",
+                "start_seconds": 139.456153,
+                "seconds": 0.015219
+              },
+              {
+                "name": "worker_configuration",
+                "start_seconds": 139.471372,
+                "seconds": 0.367447
+              },
+              {
+                "name": "container_creation",
+                "start_seconds": 139.838819,
+                "seconds": 0.058155
+              },
+              {
+                "name": "image_verification",
+                "start_seconds": 139.896974,
+                "seconds": 0.593849
+              },
+              {
+                "name": "application_startup",
+                "start_seconds": 140.490823,
+                "seconds": 0.785208
+              },
+              {
+                "name": "gateway_path_probe",
+                "start_seconds": 141.276031,
+                "seconds": 0.256625
+              }
+            ],
+            "ready_seconds": 141.277212,
+            "admittable_seconds": 141.533837
+          }
+        }
+      ]
+    }
+  }
+}

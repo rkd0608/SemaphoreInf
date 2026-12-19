@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 
+	"github.com/semaphoreinf/platform/pkg/agent"
 	"github.com/semaphoreinf/platform/pkg/appspec"
 	"github.com/semaphoreinf/platform/pkg/directory/appdir"
 	"github.com/semaphoreinf/platform/pkg/provider/scratch"
@@ -63,9 +64,9 @@ type LaunchProfile struct {
 	// AgentPath and AgentSHA256 pin the trusted agent binary baked into the AMI.
 	AgentPath   string `json:"agent_path"`
 	AgentSHA256 string `json:"agent_sha256"`
-	// AgentURL, when set, makes the image a stock Amazon Linux 2023: the worker installs and
-	// configures Docker at boot, then downloads the agent from this plain HTTPS URL and runs it
-	// only if it matches AgentSHA256. Nothing is baked, so a release needs no new image.
+	// AgentURL selects a digest-verified agent download on CPU workers.
+	// PreparedRuntime pins a private runtime-only AMI with Docker and the helper.
+	PreparedRuntime  bool   `json:"prepared_runtime,omitempty"`
 	AgentURL         string `json:"agent_url,omitempty"`
 	GPUProfilePath   string `json:"gpu_profile_path,omitempty"`
 	GPUProfileSHA256 string `json:"gpu_profile_sha256,omitempty"`
@@ -111,6 +112,9 @@ func (p LaunchProfile) Validate() error {
 	}
 	if !agentPath.MatchString(p.AgentPath) || strings.Contains(p.AgentPath, "..") || !sha256Hex.MatchString(p.AgentSHA256) {
 		return errors.New("EC2 launcher requires a pinned trusted agent path and SHA-256")
+	}
+	if p.PreparedRuntime && p.AgentURL == "" {
+		return errors.New("prepared CPU runtime requires a pinned agent download")
 	}
 	if p.AgentURL != "" && !plainHTTPS(p.AgentURL) {
 		return errors.New("EC2 launcher agent_url must be a plain https URL")
@@ -216,26 +220,43 @@ SEMA_API_URL='%s' exec "$agent" prepared-worker --enroll-self --identity ec2 --r
 }
 
 // agentSetup selects the agent. With no AgentURL it is the binary baked into the prepared
-// image. With one, the stock image is prepared first, exactly as infra/worker-ami/provision.sh
-// prepares a CPU image (Docker with user namespace remapping and no-new-privileges, set before
-// the daemon first starts, with pigz and six parallel layer downloads), and the release is
-// downloaded and checked before it runs.
+// image. With one, the release is downloaded in the background while the stock image is
+// prepared, exactly as infra/worker-ami/provision.sh prepares a CPU image (Docker with user
+// namespace remapping and no-new-privileges, set before the daemon first starts, with pigz and
+// six parallel layer downloads), unless the optional CPU runtime image already carries it. The
+// release digest stays independent of that choice.
 func agentSetup(p LaunchProfile) string {
 	if p.AgentURL == "" {
 		return fmt.Sprintf("agent='%s'", p.AgentPath)
 	}
-	return fmt.Sprintf(`umask 022
-dnf -y -q install docker pigz
+	installRuntime := `dnf -y -q --setopt=tsflags=nodocs --disableplugin=generate_completion_cache install docker pigz
 install -d -m 0755 /etc/docker
-printf '%%s\n' '{"userns-remap":"default","no-new-privileges":true,"max-concurrent-downloads":6}' > /etc/docker/daemon.json
-systemctl enable --now docker
-umask 077
-agent=/var/lib/semaphore/sema-agent
+printf '%s\n' '{"userns-remap":"default","no-new-privileges":true,"max-concurrent-downloads":6}' > /etc/docker/daemon.json`
+	if p.PreparedRuntime {
+		installRuntime = `test -f /opt/semaphore/runtime-v1`
+	}
+	return fmt.Sprintf(`agent=/var/lib/semaphore/sema-agent
 install -d -m 0700 /var/lib/semaphore
-curl -fsS --retry 8 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$agent.download" '%s'
+curl -fsS --retry 8 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$agent.download" '%s' &
+download=$!
+trap 'kill "$download" 2>/dev/null || true' EXIT
+umask 022
+%s
+systemctl enable --now docker
+# The runtime isolation probe deliberately uses --pull=never.
+if ! docker image inspect '%s' >/dev/null 2>&1; then
+for delay in 1 2 4 8; do
+  docker pull --platform %s '%s' && break
+  [ "$delay" -lt 8 ] || exit 1
+  sleep "$delay"
+done
+fi
+umask 077
+wait "$download"
+trap - EXIT
 echo '%s  '"$agent.download" | sha256sum -c - >/dev/null
 chmod 0755 "$agent.download"
-mv -f "$agent.download" "$agent"`, p.AgentURL, p.AgentSHA256)
+mv -f "$agent.download" "$agent"`, p.AgentURL, installRuntime, agent.WorkerHelperImage, appspec.ExactImagePlatform, agent.WorkerHelperImage, p.AgentSHA256)
 }
 
 // plainHTTPS accepts an https URL with a host and nothing a shell could interpret.

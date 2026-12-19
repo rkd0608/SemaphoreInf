@@ -38,12 +38,30 @@ PINNED_IMAGE = ep.PINNED_IMAGE
 GPU_TYPES = {"nebius-r7-l40s-image": "L40S", "nebius-r7-h100-image": "H100"}
 
 
+CATALOG_PATH = ep.ENGINE_CATALOG_PATH
+BAKE_GPUS = GPU_TYPES
+
+
+def catalog_bases(plan):
+    """Only a frozen catalog can extend the public fixture allowlist."""
+    path = ROOT / CATALOG_PATH
+    if plan.get("files", {}).get(CATALOG_PATH) != digest(path):
+        raise ValueError("prepull requires the pinned public engine catalog")
+    gpu = BAKE_GPUS.get(plan.get("kind"))
+    return {
+        entry["upstream"]["image"]
+        for entry in json.loads(path.read_text())["engines"]
+        if gpu in entry["gpu_types"]
+    }
+
+
 def prepull_images(plan, models, engines=()):
-    """Return the plan's pre-pull refs: unique, digest-pinned fixture or engine images.
+    """Return the plan's pre-pull refs: unique, digest-pinned approved runtime images.
 
     Without a ``prepull_images`` key the plan takes ``engines``, the catalog engine images for
     its GPU type and driver (ADR-150 item 3), so an app built on a catalog engine finds its base
-    layers already in the image. An explicit list (``[]`` included) is used as given.
+    layers already in the image. An explicit list (``[]`` included) is used as given; besides
+    fixture and catalog engine images it may name the frozen catalog's public upstream bases.
     """
     images = plan.get("prepull_images")
     if images is None:
@@ -52,12 +70,12 @@ def prepull_images(plan, models, engines=()):
     if (
         not isinstance(images, list)
         or len(images) > MAX_PREPULL_IMAGES
-        or len(set(images)) != len(images)
         or not all(isinstance(i, str) and PINNED_IMAGE.fullmatch(i) for i in images)
-        or not set(images) <= allowed
+        or len(set(images)) != len(images)
+        or (not set(images) <= allowed and not set(images) <= allowed | catalog_bases(plan))
     ):
         raise ValueError(
-            "prepull images must be unique digest-pinned fixture runtime or catalog engine images"
+            "prepull images must be unique digest-pinned approved runtime or catalog engine images"
         )
     return list(images)
 
@@ -342,14 +360,12 @@ class Bake:
         return reply
 
     def register(self):
-        """Register before the first cloud create under the checkout writer lock."""
-        with harness.locked(ROOT) as coordinator:
-            if coordinator["owner"] != self.owner:
-                raise RuntimeError("bake does not own the checkout")
+        """Register before the first cloud create under the bookkeeping lock."""
+        with harness.locked(ROOT):
             state = json.loads((ROOT / harness.STATE).read_text())
             if blocking_resources(state):
                 raise RuntimeError("resolve active jobs before the bake")
-            state["active_resources"] = [
+            state["active_resources"].append(
                 {
                     "id": self.plan["run_id"],
                     "kind": "nebius-image-build",
@@ -361,7 +377,7 @@ class Bake:
                         "only a successful qualified image; verify all-page listings."
                     ),
                 }
-            ]
+            )
             state["safe_to_handoff"] = False
             harness.atomic(ROOT / harness.STATE, json.dumps(state, indent=2) + "\n")
 
@@ -701,12 +717,10 @@ class Bake:
                     self.work / "preflight.json",
                     json.dumps(self.result["preflight"], indent=2) + "\n",
                 )
-            with harness.locked(ROOT) as coordinator:
-                if coordinator["owner"] != self.owner:
-                    raise RuntimeError("bake lost writer ownership")
+            with harness.locked(ROOT):
                 state = json.loads((ROOT / harness.STATE).read_text())
                 state["active_resources"] = [
-                    r for r in state["active_resources"] if r["id"] != p["run_id"]
+                    r for r in state["active_resources"] if r.get("id") != p["run_id"] or r.get("owner") != self.owner
                 ]
                 state["safe_to_handoff"] = not state["active_resources"]
                 harness.atomic(ROOT / harness.STATE, json.dumps(state, indent=2) + "\n")
