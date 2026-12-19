@@ -16,7 +16,7 @@ import (
 
 // Categories and statuses the console understands.
 var (
-	categories = []string{"speech", "speech_to_speech", "speech_recognition", "world_model"}
+	categories = []string{"speech", "speech_to_speech", "speech_recognition", CategoryWorldModel, CategoryAvatar}
 	statuses   = []string{"live", "preview", "coming_soon"}
 	idPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
 )
@@ -53,7 +53,9 @@ type Model struct {
 	MaxInputCharacters int      `json:"max_input_characters,omitempty"`
 	Voices             []Voice  `json:"voices"`
 	Languages          []string `json:"languages"`
-	Upstream           string   `json:"upstream,omitempty"`
+	// Video is the resolution tier of a world_model or avatar entry (ADR-155 §6); required there.
+	Video    *Video `json:"video,omitempty"`
+	Upstream string `json:"upstream,omitempty"`
 }
 
 // Public is the entry as customers see it.
@@ -107,6 +109,9 @@ func (m Model) validateStatuses(allowed []string) error {
 		return fmt.Errorf("model %s: a live model must be priced per %s", m.ID, PerMillionCharacters)
 	case m.Status == "live" && (m.SampleRateHz <= 0 || m.MaxInputCharacters <= 0 || m.MaxInputCharacters > 100_000):
 		return fmt.Errorf("model %s: a live model needs sample_rate_hz and max_input_characters (at most 100000)", m.ID)
+	}
+	if err := m.validateVideo(); err != nil {
+		return err
 	}
 	if m.Status == "live" || m.Upstream != "" {
 		u, err := url.Parse(m.Upstream)

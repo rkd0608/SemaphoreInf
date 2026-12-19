@@ -1,0 +1,41 @@
+{
+  "profiles": [
+    {
+      "name": "nebius-h100",
+      "provider": "nebius",
+      "pricing": {
+        "instance_micros_per_hour": 4500000,
+        "gpu_micros_per_hour": 0
+      },
+      "max_allocations": 1,
+      "cuda": {
+        "driver_max": "12.9"
+      },
+      "config": {
+        "project": "project-e00replacewithproject",
+        "region": "eu-north1",
+        "subnet": "vpcsubnet-e00replacewithsubnet",
+        "security_group": "vpcsecuritygroup-e00replacewithgroup",
+        "platform": "gpu-h100-sxm",
+        "preset": "1gpu-16vcpu-200gb",
+        "image_id": "computeimage-e00q00k3ynmtj8rs8k",
+        "disk_gib": 200,
+        "gpu": {
+          "type": "H100",
+          "count": 1
+        },
+        "gpu_profile_path": "/etc/semaphore/gpu-profile.json",
+        "gpu_profile_sha256": "fb85f3d4b8757346d7168440c9aebb49b77711368ee1c3324bc89d769ae0de8b",
+        "billing": {
+          "increment_seconds": 1,
+          "minimum_seconds": 60
+        },
+        "control_url": "https://api.semafore.app",
+        "agent_path": "/opt/semaphore/sema-app",
+        "agent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "app_port": 18080,
+        "ingress_port": 18443
+      }
+    }
+  ]
+}
