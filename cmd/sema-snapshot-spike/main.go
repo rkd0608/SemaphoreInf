@@ -1,9 +1,15 @@
 // Command sema-snapshot-spike runs ADR-127's GPU snapshot go/no-go protocol on one host
 // (ADR-153 track C1): a fresh vLLM reference start, one checkpoint of a second fresh start,
-// then N restores into fresh runc containers, and writes a JSON report with the verdict.
+// then N restores into fresh containers, and writes a JSON report with the verdict.
 //
-// It runs only as root on a Linux GPU host with runc, CRIU (CUDA plugin) and cuda-checkpoint
-// installed, and only with SEMAFORE_SNAPSHOT_SPIKE=1. It is not part of sema-app, starts no
+// --runtime runc (default) restores with runc, CRIU (CUDA plugin) and cuda-checkpoint: the
+// catalog-engine path. --runtime runsc restores with gVisor (runsc with nvproxy), which runs
+// cuda-checkpoint inside the sandbox: the customer-container path (ADR-153 and ADR-127
+// Amended, 2026-12-18). Both run the same protocol, and by default every container runs under
+// the option E hardened profile (--harden), which each instance is checked against.
+//
+// It runs only as root on a Linux GPU host with the chosen runtime installed, and only with
+// SEMAFORE_SNAPSHOT_SPIKE=1. It is not part of sema-app, starts no
 // cloud resource and must only be run on a host whose spend was approved.
 package main
 
@@ -50,7 +56,16 @@ func parse(args []string) (spike.HostConfig, spike.Config, string, error) {
 	fs.IntVar(&cfg.Port, "port", 8000, "engine port on the host network")
 	fs.StringVar(&cfg.WorkRoot, "work-root", "/var/lib/semafore-snapshot", "work directory on the fastest local disk")
 	fs.IntVar(&cfg.SMCount, "sm-count", 0, "GPU SM count (default: probe with torch in the image)")
-	mode := fs.String("mode", string(snapshot.GPUModePlugin), "who drives cuda-checkpoint: plugin (CRIU CUDA plugin) or manual")
+	mode := fs.String("mode", string(snapshot.GPUModePlugin), "runc only: who drives cuda-checkpoint: plugin (CRIU CUDA plugin) or manual")
+	fs.StringVar(&cfg.Runtime, "runtime", spike.RuntimeRunc, "runc (CRIU) or runsc (gVisor with nvproxy)")
+	fs.StringVar(&cfg.RunscBin, "runsc", "runsc", "runsc binary (runtime runsc)")
+	fs.StringVar(&cfg.NvproxyDriverVersion, "nvproxy-driver-version", "", "force nvproxy's driver ABI, e.g. 595.112.07 (runtime runsc; not officially supported by gVisor on an unlisted driver)")
+	fs.StringVar(&cfg.CudaCheckpointHost, "cuda-checkpoint", "/usr/local/bin/cuda-checkpoint", "host cuda-checkpoint bind-mounted into the sandbox (runtime runsc)")
+	fs.BoolVar(&cfg.Harden, "harden", true, "run every container under the option E hardened profile and check it")
+	fs.BoolVar(&cfg.RequiresRoot, "requires-root", false, "the engine needs root; with --harden the run is refused")
+	memGiB := fs.Int64("memory-gib", 160, "container memory limit under --harden")
+	fs.Int64Var(&cfg.PIDs, "pids", 32768, "container pids limit under --harden")
+	fs.IntVar(&cfg.TmpfsMB, "tmpfs-mib", 16<<10, "/tmp size under --harden")
 	fs.Var(&argv, "arg", "engine argv element, repeated (default: the image's entrypoint and command)")
 	fs.Var(&env, "env", "extra KEY=VALUE, repeated")
 	fs.Var(&mounts, "mount", "host:container[:ro] bind mount, repeated")
@@ -66,6 +81,10 @@ func parse(args []string) (spike.HostConfig, spike.Config, string, error) {
 		return cfg, pcfg, "", err
 	}
 	cfg.Mode = snapshot.GPUMode(*mode)
+	if *memGiB <= 0 {
+		return cfg, pcfg, "", fmt.Errorf("memory-gib %d must be positive", *memGiB)
+	}
+	cfg.MemoryBytes = *memGiB << 30
 	cfg.Args, cfg.Env, cfg.ReadyTimeout = argv, env, *readyTimeout
 	pcfg.DropCaches = !*noDrop
 	for _, m := range mounts {

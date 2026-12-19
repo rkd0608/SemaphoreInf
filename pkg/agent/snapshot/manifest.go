@@ -57,7 +57,19 @@ type HostFacts struct {
 	CRIU           string `json:"criu,omitempty"`
 	CudaCheckpoint string `json:"cuda_checkpoint,omitempty"`
 	Kernel         string `json:"kernel,omitempty"`
+	// Runtime is "runsc" for a gVisor snapshot; empty means runc with CRIU.
+	Runtime string `json:"runtime,omitempty"`
+	// Runsc is the gVisor release (runsc only).
+	Runsc string `json:"runsc,omitempty"`
+	// NvproxyABI is the driver ABI nvproxy ran with: the forced --nvproxy-driver-version, or
+	// the host driver (runsc only). A restore reuses the ABI saved in the image.
+	NvproxyABI string `json:"nvproxy_abi,omitempty"`
 }
+
+// RuntimeRunsc names gVisor in HostFacts.Runtime.
+const RuntimeRunsc = "runsc"
+
+func (h HostFacts) runsc() bool { return h.Runtime == RuntimeRunsc }
 
 // Identity is what the snapshot was taken of. Every field must match for a restore.
 type Identity struct {
@@ -112,6 +124,13 @@ func Key(id Identity, host HostFacts) (string, error) {
 	for i, g := range host.GPUs {
 		fmt.Fprintf(&b, "gpu%d=%s|%s|%d\n", i, g.Name, g.ComputeCap, g.SMCount)
 	}
+	if host.runsc() {
+		// runc keys are unchanged; a gVisor snapshot never shares a key with a CRIU one.
+		if host.Runsc == "" || host.NvproxyABI == "" {
+			return "", errors.New("snapshot: runsc host facts lack the gVisor release or nvproxy ABI")
+		}
+		fmt.Fprintf(&b, "runtime=%s\nnvproxy_abi=%s\n", host.Runtime, host.NvproxyABI)
+	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:]), nil
 }
@@ -126,6 +145,9 @@ const (
 	// GPUModeManual has the agent lock and checkpoint each CUDA process before CRIU runs, and
 	// restore and unlock each after; CRIU then runs with the CUDA plugin disabled.
 	GPUModeManual GPUMode = "manual"
+	// GPUModeRunsc lets gVisor run cuda-checkpoint on every CUDA process inside the sandbox
+	// before `runsc checkpoint` saves it, and toggle them back on `runsc restore`.
+	GPUModeRunsc GPUMode = "runsc"
 )
 
 // FileEntry is one file of a stored snapshot, relative to the snapshot directory.
@@ -173,6 +195,8 @@ const (
 	ReasonResume           = "engine_resume_failed"
 	ReasonHostFacts        = "host_facts_unavailable"
 	ReasonUnknownGPUFields = "gpu_facts_incomplete"
+	ReasonRuntime          = "runtime_mismatch"
+	ReasonNvproxyABI       = "nvproxy_abi_mismatch"
 )
 
 // Compatible returns "" when the snapshot may be restored for this identity on this host, or
@@ -206,6 +230,18 @@ func (m Manifest) Compatible(id Identity, host HostFacts) string {
 	}
 	if m.Host.CUDA != host.CUDA {
 		return ReasonCUDA
+	}
+	if m.Host.Runtime != host.Runtime {
+		return ReasonRuntime
+	}
+	if host.runsc() {
+		if m.Host.NvproxyABI != host.NvproxyABI {
+			return ReasonNvproxyABI
+		}
+		if m.Host.Runsc != host.Runsc {
+			return ReasonTool
+		}
+		return ""
 	}
 	if m.Host.CRIU != host.CRIU || m.Host.CudaCheckpoint != host.CudaCheckpoint {
 		return ReasonTool

@@ -27,6 +27,8 @@ type hostRunner struct {
 	calls   []string
 	markers map[string]bool
 	smiPids string
+	// status is what `cat /proc/1/status` prints inside a runsc sandbox.
+	status string
 }
 
 func (r *hostRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -41,7 +43,15 @@ func (r *hostRunner) Run(_ context.Context, name string, args ...string) ([]byte
 		return []byte(`{"Entrypoint":["vllm","serve"],"Cmd":["/weights"],"Env":["PATH=/usr/bin"],"WorkingDir":"/app"}`), nil
 	case name == "runc" && args[0] == "spec":
 		return nil, os.WriteFile(filepath.Join(args[2], "config.json"), []byte(`{"ociVersion":"1.2.1","process":{},"linux":{"namespaces":[{"type":"network"}]}}`), 0o600)
-	case name == "runc" && slices.Contains(args, "exec"):
+	case name == "runsc" && slices.Contains(args, "--version"):
+		return []byte("runsc version release-20261214.0\n"), nil
+	case name == "runsc" && slices.Contains(args, "ps"):
+		return []byte(`[{"PID":1},{"PID":7}]`), nil
+	case name == "runsc" && slices.Contains(args, "exec") && slices.Contains(args, "nvidia-smi"):
+		return []byte("1\n7\n"), nil
+	case name == "runsc" && slices.Contains(args, "exec") && slices.Contains(args, "/proc/1/status"):
+		return []byte(r.status), nil
+	case (name == "runc" || name == "runsc") && slices.Contains(args, "exec"):
 		cmd := args[len(args)-1]
 		switch {
 		case strings.Contains(cmd, "torch"):
@@ -58,7 +68,7 @@ func (r *hostRunner) Run(_ context.Context, name string, args ...string) ([]byte
 		}
 	case name == "runc" && slices.Contains(args, "ps"):
 		return []byte("[100, 200, 300]"), nil
-	case name == "runc" && slices.Contains(args, "delete"):
+	case (name == "runc" || name == "runsc") && slices.Contains(args, "delete"):
 		return nil, errors.New("runc delete: container does not exist")
 	case name == "nvidia-smi" && args[0] == "--query-compute-apps=pid":
 		return []byte(r.smiPids), nil

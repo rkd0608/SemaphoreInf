@@ -307,3 +307,53 @@ func TestPercentile(t *testing.T) {
 		t.Error("percentile sorted its input in place")
 	}
 }
+
+// checkingDriver adds the option E profile check to the fake driver.
+type checkingDriver struct {
+	*fakeDriver
+	violateAt map[string][]string
+	errAt     map[string]error
+	checked   []string
+}
+
+func (c *checkingDriver) CheckProfile(_ context.Context, inst Instance) ([]string, error) {
+	c.checked = append(c.checked, inst.ID)
+	return c.violateAt[inst.ID], c.errAt[inst.ID]
+}
+
+func TestRunChecksHardenedProfile(t *testing.T) {
+	clock := newClock()
+	d := &checkingDriver{fakeDriver: newFakeDriver(clock)}
+	rep := Run(context.Background(), d, DefaultConfig(), clock.now)
+	if rep.Verdict != VerdictGo || !rep.Hardened || rep.Runtime != "runc" || len(d.checked) != 31 {
+		t.Fatalf("verdict %s hardened %v runtime %q checked %d failed %v", rep.Verdict, rep.Hardened, rep.Runtime, len(d.checked), rep.Failed)
+	}
+
+	clock = newClock()
+	d = &checkingDriver{fakeDriver: newFakeDriver(clock), violateAt: map[string][]string{"restore-07": {"pid 4: uid 0"}}}
+	rep = Run(context.Background(), d, DefaultConfig(), clock.now)
+	if rep.Verdict != VerdictNoGo || !slices.Contains(rep.Failed, "hardened_profile") || len(rep.Attempts[6].ProfileViolations) != 1 {
+		t.Errorf("restore violation: %s %v %+v", rep.Verdict, rep.Failed, rep.Attempts[6])
+	}
+
+	clock = newClock()
+	d = &checkingDriver{fakeDriver: newFakeDriver(clock), violateAt: map[string][]string{"fresh-ref": {"root is writable"}}}
+	rep = Run(context.Background(), d, DefaultConfig(), clock.now)
+	if !slices.Contains(rep.Failed, "hardened_profile") || len(rep.ReferenceProfile) != 1 {
+		t.Errorf("reference violation: %v %v", rep.Failed, rep.ReferenceProfile)
+	}
+
+	clock = newClock()
+	d = &checkingDriver{fakeDriver: newFakeDriver(clock), errAt: map[string]error{"restore-02": errors.New("ps failed")}}
+	rep = Run(context.Background(), d, DefaultConfig(), clock.now)
+	if rep.Attempts[1].OK || !strings.Contains(rep.Attempts[1].Error, "profile check") || !slices.Contains(rep.Failed, "restore_success") {
+		t.Errorf("check error: %+v %v", rep.Attempts[1], rep.Failed)
+	}
+
+	clock = newClock()
+	d = &checkingDriver{fakeDriver: newFakeDriver(clock), errAt: map[string]error{"fresh-ref": errors.New("no proc")}}
+	rep = Run(context.Background(), d, DefaultConfig(), clock.now)
+	if rep.Verdict != VerdictNoGo || !strings.Contains(rep.Error, "reference profile check") {
+		t.Errorf("reference check error: %s %q", rep.Verdict, rep.Error)
+	}
+}

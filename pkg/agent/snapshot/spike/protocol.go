@@ -57,6 +57,13 @@ type Driver interface {
 	ReadRate(ctx context.Context, m snapshot.Manifest) (float64, error)
 }
 
+// ProfileChecker is implemented by a driver whose containers run under the option E hardened
+// profile (package hardening). The protocol checks every fresh and restored instance against
+// it; a violation fails the hardened_profile criterion.
+type ProfileChecker interface {
+	CheckProfile(ctx context.Context, inst Instance) ([]string, error)
+}
+
 // Config sets the protocol. Defaults are ADR-127's and ADR-153's numbers.
 type Config struct {
 	Restores    int           `json:"restores"`     // N; ADR-127 asks for 30
@@ -107,29 +114,38 @@ type Attempt struct {
 	MarkerLeak     bool               `json:"marker_leak"`
 	GPUAfterStopMB int64              `json:"gpu_after_stop_mib"`
 	Phases         map[string]float64 `json:"phases_s,omitempty"`
+	// GenerateSeconds is the time the fixed prompts took, for per-runtime overhead.
+	GenerateSeconds   float64  `json:"generate_s"`
+	ProfileViolations []string `json:"profile_violations,omitempty"`
 }
 
 // Report is the spike's result and verdict.
 type Report struct {
-	Config            Config             `json:"config"`
-	Started           time.Time          `json:"started"`
-	Finished          time.Time          `json:"finished"`
-	ColdStartSeconds  float64            `json:"cold_start_s"`
-	ReferenceOutputs  []string           `json:"reference_outputs"`
-	Processes         int                `json:"processes"`
-	CheckpointSeconds float64            `json:"checkpoint_s"`
-	Manifest          *snapshot.Manifest `json:"manifest,omitempty"`
-	SnapshotBytes     int64              `json:"snapshot_bytes"`
-	ReadBytesPerSec   float64            `json:"read_bytes_per_s"`
-	Attempts          []Attempt          `json:"attempts"`
-	Succeeded         int                `json:"succeeded"`
-	P50Seconds        float64            `json:"restore_p50_s"`
-	P95Seconds        float64            `json:"restore_p95_s"`
-	MaxSeconds        float64            `json:"restore_max_s"`
-	Verdict           string             `json:"verdict"` // GO, NO-GO or INCOMPLETE
-	Failed            []string           `json:"failed_criteria,omitempty"`
-	Notes             []string           `json:"notes,omitempty"`
-	Error             string             `json:"error,omitempty"`
+	Config           Config    `json:"config"`
+	Runtime          string    `json:"runtime"` // runc or runsc, from the manifest
+	Started          time.Time `json:"started"`
+	Finished         time.Time `json:"finished"`
+	ColdStartSeconds float64   `json:"cold_start_s"`
+	ReferenceOutputs []string  `json:"reference_outputs"`
+	// ReferenceGenerateSeconds is the fresh start's prompt time; with GenerateSeconds it gives
+	// the serving overhead of the runtime (runc vs runsc) per engine.
+	ReferenceGenerateSeconds float64            `json:"reference_generate_s"`
+	ReferenceProfile         []string           `json:"reference_profile_violations,omitempty"`
+	Hardened                 bool               `json:"hardened"`
+	Processes                int                `json:"processes"`
+	CheckpointSeconds        float64            `json:"checkpoint_s"`
+	Manifest                 *snapshot.Manifest `json:"manifest,omitempty"`
+	SnapshotBytes            int64              `json:"snapshot_bytes"`
+	ReadBytesPerSec          float64            `json:"read_bytes_per_s"`
+	Attempts                 []Attempt          `json:"attempts"`
+	Succeeded                int                `json:"succeeded"`
+	P50Seconds               float64            `json:"restore_p50_s"`
+	P95Seconds               float64            `json:"restore_p95_s"`
+	MaxSeconds               float64            `json:"restore_max_s"`
+	Verdict                  string             `json:"verdict"` // GO, NO-GO or INCOMPLETE
+	Failed                   []string           `json:"failed_criteria,omitempty"`
+	Notes                    []string           `json:"notes,omitempty"`
+	Error                    string             `json:"error,omitempty"`
 }
 
 // Verdicts.
@@ -194,6 +210,14 @@ func reference(ctx context.Context, d Driver, cfg Config, now func() time.Time, 
 	if rep.Processes, err = d.Processes(ctx, ref); err != nil {
 		return fmt.Errorf("reference processes: %w", err)
 	}
+	if pc, ok := d.(ProfileChecker); ok {
+		rep.Hardened = true
+		if rep.ReferenceProfile, err = pc.CheckProfile(ctx, ref); err != nil {
+			return fmt.Errorf("reference profile check: %w", err)
+		}
+	}
+	g0 := now()
+	defer func() { rep.ReferenceGenerateSeconds = now().Sub(g0).Seconds() }()
 	for i, p := range cfg.Prompts {
 		out, err := d.Generate(ctx, ref, p)
 		if err != nil {
@@ -225,6 +249,10 @@ func checkpoint(ctx context.Context, d Driver, now func() time.Time, rep *Report
 	rep.CheckpointSeconds = now().Sub(t0).Seconds()
 	rep.Manifest = &m
 	rep.SnapshotBytes = m.TotalBytes
+	rep.Runtime = "runc"
+	if m.Host.Runtime != "" {
+		rep.Runtime = m.Host.Runtime
+	}
 	return nil
 }
 
@@ -270,7 +298,14 @@ func restoreOnce(ctx context.Context, d Driver, cfg Config, now func() time.Time
 		a.Error = "processes: " + err.Error()
 		return a
 	}
+	if pc, ok := d.(ProfileChecker); ok {
+		if a.ProfileViolations, err = pc.CheckProfile(ctx, inst); err != nil {
+			a.Error = "profile check: " + err.Error()
+			return a
+		}
+	}
 	a.OutputsMatch = true
+	g0 := now()
 	for i, p := range cfg.Prompts {
 		out, err := d.Generate(ctx, inst, p)
 		if err != nil {
@@ -283,6 +318,7 @@ func restoreOnce(ctx context.Context, d Driver, cfg Config, now func() time.Time
 			a.Mismatches = append(a.Mismatches, i)
 		}
 	}
+	a.GenerateSeconds = now().Sub(g0).Seconds()
 	if err := d.WriteMarker(ctx, inst, id); err != nil {
 		a.Error = "write marker: " + err.Error()
 		return a
@@ -321,6 +357,12 @@ func judge(rep *Report, cfg Config) {
 		if a.GPUAfterStopMB > cfg.GPUIdleMiB {
 			failed["gpu_released"] = true
 		}
+		if len(a.ProfileViolations) > 0 {
+			failed["hardened_profile"] = true
+		}
+	}
+	if len(rep.ReferenceProfile) > 0 {
+		failed["hardened_profile"] = true
 	}
 	if len(rep.Attempts) < cfg.Restores {
 		failed["restore_success"] = true
@@ -339,7 +381,7 @@ func judge(rep *Report, cfg Config) {
 	if rep.Processes < 2 {
 		rep.Notes = append(rep.Notes, "the workload ran a single CUDA process; the multi-process criterion is not exercised")
 	}
-	for _, k := range []string{"restore_success", "output_equality", "clean_isolation", "multi_process", "gpu_released", "p95_restore_time"} {
+	for _, k := range []string{"restore_success", "output_equality", "clean_isolation", "multi_process", "gpu_released", "hardened_profile", "p95_restore_time"} {
 		if failed[k] {
 			rep.Failed = append(rep.Failed, k)
 		}

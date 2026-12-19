@@ -17,8 +17,8 @@ var baseDevices = []string{"/dev/null", "/dev/zero", "/dev/full", "/dev/random",
 // namespace) matches the profile. host is the host's root filesystem, os.DirFS("/") in
 // production. It reads /proc/<pid>/status, the AppArmor label, mountinfo, the device nodes
 // under the container's root and the cgroup v2 limits. An empty result means the container
-// matches; a runsc container must be checked with CheckSpec instead, because its processes
-// live inside the gVisor sandbox.
+// matches. A runsc container is checked with CheckSpec on its bundle and CheckStatus on a
+// status read inside the sandbox, because its processes live inside gVisor.
 func Check(host fs.FS, pid int, p Profile) []string {
 	if pid <= 1 {
 		return []string{fmt.Sprintf("pid %d is not a container process", pid)}
@@ -31,32 +31,7 @@ func Check(host fs.FS, pid int, p Profile) []string {
 	if err != nil {
 		return []string{"read status: " + err.Error()}
 	}
-	fields := statusFields(string(status))
-	want := strconv.FormatUint(uint64(p.UID), 10)
-	for _, id := range strings.Fields(fields["Uid"]) {
-		if id != want {
-			add("uid %s, want %s", fields["Uid"], want)
-			break
-		}
-	}
-	wantGID := strconv.FormatUint(uint64(p.GID), 10)
-	for _, id := range strings.Fields(fields["Gid"]) {
-		if id != wantGID {
-			add("gid %s, want %s", fields["Gid"], wantGID)
-			break
-		}
-	}
-	for _, set := range []string{"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"} {
-		if v, ok := fields[set]; !ok || strings.Trim(v, "0") != "" {
-			add("%s %q, want none", set, v)
-		}
-	}
-	if fields["NoNewPrivs"] != "1" {
-		add("no-new-privileges %q", fields["NoNewPrivs"])
-	}
-	if fields["Seccomp"] != "2" {
-		add("seccomp mode %q, want 2 (filter)", fields["Seccomp"])
-	}
+	problems = append(problems, CheckStatus(status, p)...)
 
 	label := readFirst(host, proc+"/attr/apparmor/current", proc+"/attr/current")
 	if label != p.apparmor()+" (enforce)" {
@@ -75,6 +50,44 @@ func Check(host fs.FS, pid int, p Profile) []string {
 		add("read cgroup: %v", err)
 	} else {
 		problems = append(problems, checkCgroup(host, string(cgroup), p)...)
+	}
+	return problems
+}
+
+// CheckStatus checks one process's /proc/<pid>/status: uid and gid, no capabilities,
+// no-new-privileges and a seccomp filter. It is the part of Check that also works on a gVisor
+// sandbox, where the status is read from inside the sandbox (runsc exec).
+func CheckStatus(status []byte, p Profile) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	fields := statusFields(string(status))
+	want := strconv.FormatUint(uint64(p.UID), 10)
+	for _, id := range strings.Fields(fields["Uid"]) {
+		if id != want {
+			add("uid %s, want %s", fields["Uid"], want)
+			break
+		}
+	}
+	if fields["Uid"] == "" {
+		add("no Uid line in status")
+	}
+	wantGID := strconv.FormatUint(uint64(p.GID), 10)
+	for _, id := range strings.Fields(fields["Gid"]) {
+		if id != wantGID {
+			add("gid %s, want %s", fields["Gid"], wantGID)
+			break
+		}
+	}
+	for _, set := range []string{"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"} {
+		if v, ok := fields[set]; !ok || strings.Trim(v, "0") != "" {
+			add("%s %q, want none", set, v)
+		}
+	}
+	if fields["NoNewPrivs"] != "1" {
+		add("no-new-privileges %q", fields["NoNewPrivs"])
+	}
+	if fields["Seccomp"] != "2" {
+		add("seccomp mode %q, want 2 (filter)", fields["Seccomp"])
 	}
 	return problems
 }
