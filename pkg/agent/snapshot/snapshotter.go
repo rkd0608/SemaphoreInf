@@ -79,6 +79,9 @@ type CheckpointRequest struct {
 	ContainerID string
 	Identity    Identity
 	GPUUUIDs    []string
+	// ControlToken is the replica's engine control token, when the agent issued one: the hook
+	// presents it, and it is kept beside the snapshot (not in the manifest) for the restore.
+	ControlToken ControlToken
 }
 
 // RestoreRequest names the fresh container a snapshot is restored into.
@@ -88,6 +91,12 @@ type RestoreRequest struct {
 	GPUUUIDs []string
 	// Hash re-hashes the whole snapshot before restoring; the spike measures it separately.
 	Hash bool
+	// ControlToken is the new replica's control token. A snapshot whose engine holds a token is
+	// restored only with a different one: it is written to ControlDir/refresh-environment, the
+	// resume is authorised with the old token, and the engine switches before it wakes.
+	ControlToken ControlToken
+	// ControlDir is the host side of the new container's SNAPSHOT_CONTROL_DIR.
+	ControlDir string
 }
 
 // Start modes recorded on the start timeline (ADR-153 readiness item).
@@ -217,6 +226,11 @@ func (s *Snapshotter) Checkpoint(ctx context.Context, req CheckpointRequest) (Ma
 	if err := validID(req.ContainerID); err != nil {
 		return Manifest{}, err
 	}
+	if req.ControlToken != "" {
+		if err := req.ControlToken.Validate(); err != nil {
+			return Manifest{}, err
+		}
+	}
 	facts, err := s.Facts.Read(ctx, req.GPUUUIDs)
 	if err != nil {
 		return Manifest{}, err
@@ -247,7 +261,7 @@ func (s *Snapshotter) Checkpoint(ctx context.Context, req CheckpointRequest) (Ma
 		return Manifest{}, err
 	}
 	clock := s.clock()
-	hook := s.hook()
+	hook := s.hookFor(req.ControlToken)
 	// Until the dump succeeds, any return resumes the engine and gives back its GPU state.
 	var gpuPids []int
 	dumped := false
@@ -307,6 +321,12 @@ func (s *Snapshotter) Checkpoint(ctx context.Context, req CheckpointRequest) (Ma
 	m := Manifest{
 		Key: key, CreatedAt: s.now().UTC(), Identity: req.Identity, Host: facts,
 		GPUMode: s.Mode, Engine: hook.Name(), Processes: len(pids), CUDANsPids: nsPids, Phases: clock.phases,
+		ControlAuth: req.ControlToken != "",
+	}
+	if m.ControlAuth {
+		if err := writeControlToken(staging, req.ControlToken); err != nil {
+			return Manifest{}, err
+		}
 	}
 	m, err = s.Store.Commit(staging, m)
 	if err != nil {
@@ -417,8 +437,12 @@ func (s *Snapshotter) Restore(ctx context.Context, req RestoreRequest) (Result, 
 	if err := s.Store.Check(m, req.Hash); err != nil {
 		return Result{}, fallback(ReasonCorrupt, err)
 	}
-	clock.mark("check")
 	dir, _ := s.Store.Dir(key)
+	oldToken, err := s.rotation(m, dir, req)
+	if err != nil {
+		return Result{}, fallback(ReasonControlToken, err)
+	}
+	clock.mark("check")
 	bundle, err := s.Layer.Prepare(ctx, req.NewID, filepath.Join(dir, diffFile))
 	if err != nil {
 		s.discardLayer(ctx, req.NewID)
@@ -441,6 +465,7 @@ func (s *Snapshotter) Restore(ctx context.Context, req RestoreRequest) (Result, 
 		_ = s.Runtime.Delete(cctx, req.NewID)
 		s.discardLayer(cctx, req.NewID)
 		_ = os.RemoveAll(work)
+		removeRefreshEnvironment(req.ControlDir)
 	}()
 	opts := RestoreOpts{
 		ImageDir: filepath.Join(dir, criuDir), WorkDir: work, Bundle: bundle,
@@ -460,12 +485,55 @@ func (s *Snapshotter) Restore(ctx context.Context, req RestoreRequest) (Result, 
 		}
 		clock.mark("gpu_restore")
 	}
-	if err := s.hook().Resume(ctx); err != nil {
+	if req.ControlToken != "" {
+		if err := writeRefreshEnvironment(req.ControlDir, req.ControlToken); err != nil {
+			return Result{}, fallback(ReasonControlToken, err)
+		}
+	}
+	// The restored process still holds the snapshot's token: it authorises this call, and the
+	// engine applies refresh-environment (the new token) before it wakes.
+	if err := s.hookFor(oldToken).Resume(ctx); err != nil {
 		return Result{}, fallback(ReasonResume, err)
+	}
+	removeRefreshEnvironment(req.ControlDir) // read by now; it holds the live token
+	if req.ControlToken != "" {
+		if v, ok := s.hookFor(req.ControlToken).(ControlTokenVerifier); ok {
+			if err := v.VerifyControlToken(ctx); err != nil {
+				return Result{}, fallback(ReasonControlToken, fmt.Errorf("engine did not take the new control token: %w", err))
+			}
+		}
 	}
 	restored = true
 	clock.mark("engine_resume")
 	return Result{Mode: ModeRestore, Key: key, Bytes: m.TotalBytes, Phases: clock.phases}, nil
+}
+
+// rotation checks a restore can rotate the engine's control token and returns the snapshotted
+// process's token. A snapshot without one needs no rotation; a new token, when given, still
+// reaches the engine through refresh-environment.
+func (s *Snapshotter) rotation(m Manifest, dir string, req RestoreRequest) (ControlToken, error) {
+	if req.ControlToken != "" {
+		if err := req.ControlToken.Validate(); err != nil {
+			return "", err
+		}
+		if req.ControlDir == "" || !filepath.IsAbs(req.ControlDir) {
+			return "", errors.New("a new control token needs the container's absolute control directory")
+		}
+	}
+	if !m.ControlAuth {
+		return "", nil
+	}
+	if req.ControlToken == "" {
+		return "", errors.New("the snapshot's engine holds a control token and the restore brings no new one")
+	}
+	old, err := readControlToken(dir)
+	if err != nil {
+		return "", err
+	}
+	if old == req.ControlToken {
+		return "", errors.New("the new control token equals the snapshot's")
+	}
+	return old, nil
 }
 
 // discardLayer removes a prepared bundle and its overlay when the layer supports it.

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/semaphoreinf/platform/pkg/agent/hardening"
@@ -62,7 +63,25 @@ type HostConfig struct {
 	MemoryBytes  int64 // container memory limit under Harden; default 160 GiB
 	PIDs         int64 // container pids limit under Harden; default 32768
 	TmpfsMB      int   // /tmp size under Harden; default 16 GiB (engine compile caches live there)
+	// Hook is the engine's pause contract: HookVLLM (vLLM sleep mode, the default) or
+	// HookSemafore (track A's /snapshot/prepare and /snapshot/resume behind the control token).
+	Hook string
+	// LivePath is the liveness probe (default /live; an engine without it answers 404 and is
+	// treated as alive) and HealthPath the readiness probe (default /health).
+	LivePath   string
+	HealthPath string
 }
+
+// Pause contracts.
+const (
+	HookVLLM     = "vllm"
+	HookSemafore = "semafore"
+)
+
+// controlDirInContainer is where every container sees the shared snapshot control directory
+// (NVIDIA Snapshot's SNAPSHOT_CONTROL_DIR): a restore writes refresh-environment there. The
+// spike runs one container at a time, so one host directory serves them all.
+const controlDirInContainer = "/run/semafore/snapshot-control"
 
 // Runtimes.
 const (
@@ -105,6 +124,11 @@ type Host struct {
 	identity snapshot.Identity
 	client   *http.Client
 	logs     string
+	// control is the host side of SNAPSHOT_CONTROL_DIR; tokens are each container's engine
+	// control token (never logged or written into a report or manifest).
+	control string
+	mu      sync.Mutex
+	tokens  map[string]snapshot.ControlToken
 }
 
 // NewHost validates the configuration. Setup prepares the host.
@@ -133,10 +157,29 @@ func NewHost(cfg HostConfig, runner snapshot.Runner) (*Host, error) {
 	if cfg.Runtime == "" {
 		cfg.Runtime = RuntimeRunc
 	}
+	if cfg.Hook == "" {
+		cfg.Hook = HookVLLM
+	}
+	if cfg.Hook != HookVLLM && cfg.Hook != HookSemafore {
+		return nil, fmt.Errorf("spike: hook %q is not %s or %s", cfg.Hook, HookVLLM, HookSemafore)
+	}
+	if cfg.LivePath == "" {
+		cfg.LivePath = "/live"
+	}
+	if cfg.HealthPath == "" {
+		cfg.HealthPath = "/health"
+	}
+	for _, path := range []string{cfg.LivePath, cfg.HealthPath} {
+		if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?# ") {
+			return nil, fmt.Errorf("spike: probe path %q is not an absolute path", path)
+		}
+	}
 	h := &Host{
 		cfg: cfg, runner: runner, hostFS: os.DirFS("/"),
-		client: &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil}},
-		logs:   filepath.Join(cfg.WorkRoot, "logs"),
+		client:  &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil}},
+		logs:    filepath.Join(cfg.WorkRoot, "logs"),
+		control: filepath.Join(cfg.WorkRoot, "control"),
+		tokens:  map[string]snapshot.ControlToken{},
 	}
 	h.facts = &snapshot.FactsReader{Runner: runner, SMCounts: map[string]int{}}
 	switch cfg.Runtime {
@@ -197,7 +240,7 @@ func (h *Host) Setup(ctx context.Context) error {
 		}
 		h.nvproxy = c
 	}
-	for _, d := range []string{h.cfg.WorkRoot, h.logs, filepath.Join(h.cfg.WorkRoot, "containers")} {
+	for _, d := range []string{h.cfg.WorkRoot, h.logs, filepath.Join(h.cfg.WorkRoot, "containers"), h.control} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("spike: create %s: %w", d, err)
 		}
@@ -233,12 +276,15 @@ func (h *Host) Setup(ctx context.Context) error {
 	if len(args) == 0 {
 		args = append(append([]string{}, img.Entrypoint...), img.Cmd...)
 	}
-	env := append(append([]string{}, img.Env...), "VLLM_SERVER_DEV_MODE=1", "VLLM_WORKER_MULTIPROC_METHOD=spawn", "HF_HUB_OFFLINE=1")
+	env := append(append([]string{}, img.Env...), "VLLM_SERVER_DEV_MODE=1", "VLLM_WORKER_MULTIPROC_METHOD=spawn", "HF_HUB_OFFLINE=1",
+		// The control directory carries the rotated token on restore; the spike parks the
+		// engine itself, so the engine must not park on its own once ready.
+		"SNAPSHOT_CONTROL_DIR="+controlDirInContainer, "SEMAPHORE_SNAPSHOT_AUTOPARK=0")
 	if h.cfg.Harden {
 		// A read-only root: home and caches go to the tmpfs /tmp.
 		env = append(env, "HOME=/tmp", "XDG_CACHE_HOME=/tmp/.cache")
 	}
-	mounts := slices.Clone(h.cfg.Mounts)
+	mounts := append(slices.Clone(h.cfg.Mounts), snapshot.Mount{Source: h.control, Dest: controlDirInContainer})
 	if h.cfg.Runtime == RuntimeRunsc {
 		mounts = append(mounts, snapshot.Mount{Source: h.cfg.CudaCheckpointHost, Dest: cudaCheckpointInContainer, ReadOnly: true})
 	}
@@ -251,8 +297,12 @@ func (h *Host) Setup(ctx context.Context) error {
 		return err
 	}
 	if h.cfg.Harden {
-		if spec, err = h.harden(ctx, spec, img, lower, cdi); err != nil {
+		if spec, err = h.harden(ctx, spec, img, lower, cdi, mounts); err != nil {
 			return err
+		}
+		// The engine's user must read refresh-environment (written with the directory's owner).
+		if err := os.Chown(h.control, int(h.profile.UID), int(h.profile.GID)); err != nil && os.Geteuid() == 0 {
+			return fmt.Errorf("spike: control directory owner: %w", err)
 		}
 	}
 	sum := sha256.Sum256(spec)
@@ -269,10 +319,38 @@ func (h *Host) Setup(ctx context.Context) error {
 		Runtime: h.rt, Mode: h.cfg.Mode,
 		GPU:       snapshot.CudaCheckpoint{Runner: h.runner, LockTimeoutMs: 30000},
 		CUDAProcs: h.cudaProcs(), NsPid: snapshot.ProcNsPid,
-		Hook:  snapshot.VLLMSleep{BaseURL: h.baseURL()},
+		Hook:  h.hook(),
 		Facts: h.facts, Layer: h.layer, WorkRoot: filepath.Join(h.cfg.WorkRoot, "criu-work"),
 	}
 	return nil
+}
+
+// hook is the snapshotter's pause contract; the snapshotter binds each container's token.
+func (h *Host) hook() snapshot.EngineHook {
+	if h.cfg.Hook == HookSemafore {
+		base := h.baseURL()
+		return snapshot.HTTPHook{
+			HookName: "semafore", PauseURL: base + "/snapshot/prepare", ResumeURL: base + "/snapshot/resume",
+			CheckURL: base + "/snapshot",
+		}
+	}
+	return snapshot.VLLMSleep{BaseURL: h.baseURL()}
+}
+
+func (h *Host) token(id string) snapshot.ControlToken {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.tokens[id]
+}
+
+func (h *Host) setToken(id string, t snapshot.ControlToken) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if t == "" {
+		delete(h.tokens, id)
+		return
+	}
+	h.tokens[id] = t
 }
 
 func (h *Host) writeCRIUConfig() (string, error) {
@@ -293,7 +371,7 @@ func (h *Host) writeCRIUConfig() (string, error) {
 
 // harden resolves the image's user, builds the option E profile, writes it into the bundle
 // spec and loads the AppArmor profile. An engine that needs root is refused here.
-func (h *Host) harden(ctx context.Context, spec []byte, img imageConfig, lower string, cdi snapshot.CDIEdits) ([]byte, error) {
+func (h *Host) harden(ctx context.Context, spec []byte, img imageConfig, lower string, cdi snapshot.CDIEdits, mounts []snapshot.Mount) ([]byte, error) {
 	passwd, group, err := hardening.ReadUserDB(lower)
 	if err != nil {
 		return nil, err
@@ -311,7 +389,7 @@ func (h *Host) harden(ctx context.Context, spec []byte, img imageConfig, lower s
 	for _, hk := range cdi.Hooks {
 		p.HookPaths = append(p.HookPaths, hk.Path)
 	}
-	for _, m := range h.cfg.Mounts {
+	for _, m := range mounts {
 		if !m.ReadOnly {
 			p.WritableMounts = append(p.WritableMounts, m.Dest)
 		}
@@ -428,10 +506,15 @@ func (h *Host) specTemplate(ctx context.Context) ([]byte, error) {
 
 // FreshStart implements Driver.
 func (h *Host) FreshStart(ctx context.Context, id string) (Instance, error) {
-	bundle, err := h.layer.Create(ctx, id)
+	token, err := snapshot.NewControlToken()
 	if err != nil {
 		return Instance{}, err
 	}
+	bundle, err := h.layer.CreateWithEnv(ctx, id, token.EnvEntry())
+	if err != nil {
+		return Instance{}, err
+	}
+	h.setToken(id, token)
 	log := filepath.Join(h.logs, id+".log")
 	if err := h.rt.Start(ctx, id, bundle, log, filepath.Join(h.logs, id+".pid")); err != nil {
 		_ = h.layer.Remove(ctx, id)
@@ -470,17 +553,37 @@ func lastLine(out []byte) string {
 	return strings.TrimSpace(lines[len(lines)-1])
 }
 
+// waitReady waits for liveness on LivePath, then readiness on HealthPath (track A: /live is
+// 200 from the moment the port binds, 500 once the engine failed; /health is 200 only when
+// serving and 500 once failed). A failed engine ends the wait at once instead of at the
+// timeout. An engine without a liveness route (404) is taken as alive.
 func (h *Host) waitReady(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, h.cfg.ReadyTimeout)
 	defer cancel()
+	if err := h.poll(ctx, h.cfg.LivePath, true); err != nil {
+		return fmt.Errorf("liveness %s: %w", h.cfg.LivePath, err)
+	}
+	if err := h.poll(ctx, h.cfg.HealthPath, false); err != nil {
+		return fmt.Errorf("readiness %s: %w", h.cfg.HealthPath, err)
+	}
+	return nil
+}
+
+// errEngineFailed is a probe that answered 500: the engine reports it has failed.
+var errEngineFailed = errors.New("engine reports it failed (500)")
+
+func (h *Host) poll(ctx context.Context, path string, notFoundOK bool) error {
 	for {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.baseURL()+"/health", nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.baseURL()+path, nil)
 		resp, err := h.client.Do(req)
 		if err == nil {
-			_, _ = io.Copy(io.Discard, resp.Body)
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
+			switch {
+			case resp.StatusCode == http.StatusOK, notFoundOK && resp.StatusCode == http.StatusNotFound:
 				return nil
+			case resp.StatusCode == http.StatusInternalServerError:
+				return errEngineFailed
 			}
 		}
 		select {
@@ -493,16 +596,26 @@ func (h *Host) waitReady(ctx context.Context) error {
 
 // Checkpoint implements Driver.
 func (h *Host) Checkpoint(ctx context.Context, inst Instance) (snapshot.Manifest, error) {
-	return h.snap.Checkpoint(ctx, snapshot.CheckpointRequest{ContainerID: inst.ID, Identity: h.identity, GPUUUIDs: []string{h.cfg.GPUUUID}})
+	return h.snap.Checkpoint(ctx, snapshot.CheckpointRequest{
+		ContainerID: inst.ID, Identity: h.identity, GPUUUIDs: []string{h.cfg.GPUUUID}, ControlToken: h.token(inst.ID),
+	})
 }
 
 // Restore implements Driver: the restore is timed through the same ready probe.
 func (h *Host) Restore(ctx context.Context, id string) (Instance, snapshot.Result, error) {
-	res, err := h.snap.Restore(ctx, snapshot.RestoreRequest{NewID: id, Identity: h.identity, GPUUUIDs: []string{h.cfg.GPUUUID}})
+	// Every restore gets a fresh token: the engine switches to it from the snapshot's.
+	token, err := snapshot.NewControlToken()
+	if err != nil {
+		return Instance{}, snapshot.Result{}, err
+	}
+	res, err := h.snap.Restore(ctx, snapshot.RestoreRequest{
+		NewID: id, Identity: h.identity, GPUUUIDs: []string{h.cfg.GPUUUID}, ControlToken: token, ControlDir: h.control,
+	})
 	if err != nil {
 		_ = h.layer.Remove(ctx, id)
 		return Instance{}, res, err
 	}
+	h.setToken(id, token)
 	inst := Instance{ID: id, BaseURL: h.baseURL()}
 	t0 := time.Now()
 	if err := h.waitReady(ctx); err != nil {
@@ -606,6 +719,7 @@ func (h *Host) HasMarker(ctx context.Context, inst Instance, m string) (bool, er
 
 // Stop implements Driver: delete the container and its rootfs. An absent container is fine.
 func (h *Host) Stop(ctx context.Context, inst Instance) error {
+	h.setToken(inst.ID, "")
 	if err := h.rt.Delete(ctx, inst.ID); err != nil && !strings.Contains(err.Error(), "does not exist") && !strings.Contains(err.Error(), "not exist") {
 		return err
 	}

@@ -180,10 +180,13 @@ type Manifest struct {
 	// Processes is how many processes the checkpointed tree had (vLLM V1 has an engine core).
 	Processes int `json:"processes"`
 	// CUDANsPids are the CUDA processes' PIDs inside the container (manual GPU mode).
-	CUDANsPids []int              `json:"cuda_ns_pids,omitempty"`
-	Files      []FileEntry        `json:"files"`
-	TotalBytes int64              `json:"total_bytes"`
-	Phases     map[string]float64 `json:"phases_s"`
+	CUDANsPids []int `json:"cuda_ns_pids,omitempty"`
+	// ControlAuth records that the snapshotted engine holds a control token (kept beside the
+	// snapshot, never here): a restore must rotate it.
+	ControlAuth bool               `json:"control_auth,omitempty"`
+	Files       []FileEntry        `json:"files"`
+	TotalBytes  int64              `json:"total_bytes"`
+	Phases      map[string]float64 `json:"phases_s"`
 }
 
 // Reason codes recorded when a restore falls back to a normal start.

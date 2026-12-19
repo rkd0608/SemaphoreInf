@@ -62,6 +62,15 @@ func noRedirectClient(c *http.Client) *http.Client {
 type VLLMSleep struct {
 	BaseURL string // http://127.0.0.1:8000
 	Client  *http.Client
+	// Token is sent as a bearer token on every call when set (vLLM ignores it; an engine that
+	// fronts vLLM with the track A gate needs it).
+	Token ControlToken
+}
+
+// WithControlToken implements ControlTokenHook.
+func (v VLLMSleep) WithControlToken(t ControlToken) EngineHook {
+	v.Token = t
+	return v
 }
 
 // Name implements EngineHook.
@@ -108,6 +117,7 @@ func (v VLLMSleep) post(ctx context.Context, path string, q url.Values) error {
 	if err != nil {
 		return err
 	}
+	setBearer(req, v.Token)
 	resp, err := v.client().Do(req)
 	if err != nil {
 		return err
@@ -129,6 +139,7 @@ func (v VLLMSleep) expectSleeping(ctx context.Context, want bool) error {
 	if err != nil {
 		return err
 	}
+	setBearer(req, v.Token)
 	resp, err := v.client().Do(req)
 	if err != nil {
 		return fmt.Errorf("snapshot: vLLM is_sleeping: %w", err)
@@ -148,12 +159,38 @@ func (v VLLMSleep) expectSleeping(ctx context.Context, want bool) error {
 
 // HTTPHook is the generic pause/resume handshake for engines that publish one (track A's
 // semafore-engines contract, compatible with NVIDIA Snapshot's workload contract). Each URL
-// is POSTed and must answer 2xx once the engine is paused or resumed.
+// is POSTed and must answer 2xx once the engine is paused or resumed. Track A's engines take
+// pause at /snapshot/prepare and resume at /snapshot/resume, both behind the control token.
 type HTTPHook struct {
 	HookName  string
 	PauseURL  string
 	ResumeURL string
 	Client    *http.Client
+	// Token is sent as `Authorization: Bearer` on every call when set.
+	Token ControlToken
+	// CheckURL, when set, is a control route answered 2xx to the right token (track A: GET
+	// /snapshot). After a restore rotates the token it confirms the engine took the new one.
+	CheckURL string
+}
+
+// VerifyControlToken implements ControlTokenVerifier; without a CheckURL it checks nothing.
+func (h HTTPHook) VerifyControlToken(ctx context.Context) error {
+	if h.CheckURL == "" {
+		return nil
+	}
+	return h.do(ctx, http.MethodGet, h.CheckURL)
+}
+
+// WithControlToken implements ControlTokenHook.
+func (h HTTPHook) WithControlToken(t ControlToken) EngineHook {
+	h.Token = t
+	return h
+}
+
+func setBearer(req *http.Request, t ControlToken) {
+	if t != "" {
+		req.Header.Set("Authorization", "Bearer "+t.Reveal())
+	}
 }
 
 // Name implements EngineHook.
@@ -171,14 +208,19 @@ func (h HTTPHook) Pause(ctx context.Context) error { return h.call(ctx, h.PauseU
 func (h HTTPHook) Resume(ctx context.Context) error { return h.call(ctx, h.ResumeURL) }
 
 func (h HTTPHook) call(ctx context.Context, raw string) error {
+	return h.do(ctx, http.MethodPost, raw)
+}
+
+func (h HTTPHook) do(ctx context.Context, method, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("snapshot: hook URL %q is not an http URL", raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
 		return err
 	}
+	setBearer(req, h.Token)
 	client := newClient(120 * time.Second)
 	if h.Client != nil {
 		client = noRedirectClient(h.Client)

@@ -189,8 +189,8 @@ func hashTree(root string) ([]FileEntry, int64, error) {
 		if err != nil {
 			return err
 		}
-		if rel == manifestFile {
-			return nil
+		if rel == manifestFile || rel == controlTokenFile {
+			return nil // the control token is kept out of the manifest
 		}
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("snapshot: %s is not a regular file", rel)

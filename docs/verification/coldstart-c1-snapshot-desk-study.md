@@ -142,6 +142,10 @@ Every entry point refuses unless `SEMAFORE_SNAPSHOT_SPIKE=1` is set (or `Options
   - `cuda-checkpoint` per-PID actions;
   - CRIU config: `tcp-close`, `ghost-limit`, and in manual mode `libdir` pointed at an empty directory so the plugin stays out.
 - `hooks.go`: `VLLMSleep` (level 1 only, confirmed through `/is_sleeping`, no keep-alive because CRIU refuses established TCP), `HTTPHook` and `NoHook`.
+- `control.go` (2026-12-18, track A §3a): each replica gets its own engine control token (`NewControlToken`: 32 bytes from crypto/rand, base64url). It reaches the container only as `SEMAPHORE_CONTROL_TOKEN` in a fresh start's environment, and both hooks send it as `Authorization: Bearer`. `ControlToken` prints and marshals as `[redacted]`.
+  - The snapshotted process's token is kept beside the snapshot in `control-token` (mode 0600). It is left out of the manifest, which records only `control_auth`. The CRIU image already holds the token in memory.
+  - A restore needs a different new token and the container's control directory, or it falls back with `control_token_unavailable`.
+  - On restore, the snapshotter writes `refresh-environment` (owned by the directory's owner, mode 0600) and authorises `/snapshot/resume` with the old token. The engine switches tokens before it wakes. The snapshotter then removes the file and, when the hook has a `CheckURL` (track A: `GET /snapshot`), confirms that the new token works.
 - `bundle.go`: `BuildSpec` fills `runc spec`, applies CDI device nodes, mounts and hooks, and passes the CRIU config through the `org.criu.config` annotation. `OverlayLayer` mounts a per-container overlay over the unpacked image; the upper directory's tar is the writable-layer diff a restore starts from.
 - `snapshotter.go`
   - `Checkpoint` runs: pause, then (manual mode) lock and checkpoint every CUDA process, then CRIU dump, then rootfs diff, then commit. It undoes everything on failure.

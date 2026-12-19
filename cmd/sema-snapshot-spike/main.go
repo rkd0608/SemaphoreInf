@@ -67,6 +67,9 @@ func parse(args []string) (spike.HostConfig, spike.Config, string, error) {
 	memGiB := fs.Int64("memory-gib", 160, "container memory limit under --harden")
 	fs.Int64Var(&cfg.PIDs, "pids", 32768, "container pids limit under --harden")
 	fs.IntVar(&cfg.TmpfsMB, "tmpfs-mib", 16<<10, "/tmp size under --harden")
+	fs.StringVar(&cfg.Hook, "hook", spike.HookVLLM, "engine pause contract: vllm (sleep mode) or semafore (track A /snapshot/prepare and /snapshot/resume, behind the control token)")
+	fs.StringVar(&cfg.LivePath, "live-path", "/live", "liveness probe (404 means the engine has none)")
+	fs.StringVar(&cfg.HealthPath, "health-path", "/health", "readiness probe")
 	fs.Var(&argv, "arg", "engine argv element, repeated (default: the image's entrypoint and command)")
 	fs.Var(&env, "env", "extra KEY=VALUE, repeated")
 	fs.Var(&mounts, "mount", "host:container[:ro] bind mount, repeated")
@@ -76,7 +79,7 @@ func parse(args []string) (spike.HostConfig, spike.Config, string, error) {
 	fs.DurationVar(&pcfg.P95Limit, "p95", pcfg.P95Limit, "p95 restore-to-ready limit")
 	fs.DurationVar(&pcfg.P50Target, "p50", pcfg.P50Target, "p50 restore-to-ready target (recorded, not gating)")
 	noDrop := fs.Bool("no-drop-caches", false, "keep the page cache between restores (measures a warm host)")
-	readyTimeout := fs.Duration("ready-timeout", 20*time.Minute, "longest wait for /health")
+	readyTimeout := fs.Duration("ready-timeout", 20*time.Minute, "longest wait for liveness and then readiness")
 	out := fs.String("out", "", "report path (default: stdout)")
 	if err := fs.Parse(args); err != nil {
 		return cfg, pcfg, "", err

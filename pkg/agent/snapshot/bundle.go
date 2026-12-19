@@ -293,15 +293,51 @@ func (o OverlayLayer) MountArgs(id string) ([]string, error) {
 
 // Create builds an empty-upper bundle for a normal start.
 func (o OverlayLayer) Create(ctx context.Context, id string) (string, error) {
-	return o.build(ctx, id, "")
+	return o.build(ctx, id, "", o.Spec)
+}
+
+// CreateWithEnv builds a normal start's bundle with extra environment entries for this
+// container only (its control token). A restore's bundle never gets them: the restored
+// process keeps the environment it was checkpointed with.
+func (o OverlayLayer) CreateWithEnv(ctx context.Context, id string, env ...string) (string, error) {
+	spec, err := AppendEnv(o.Spec, env...)
+	if err != nil {
+		return "", err
+	}
+	return o.build(ctx, id, "", spec)
 }
 
 // Prepare implements RootfsLayer.
 func (o OverlayLayer) Prepare(ctx context.Context, newID, diff string) (string, error) {
-	return o.build(ctx, newID, diff)
+	return o.build(ctx, newID, diff, o.Spec)
 }
 
-func (o OverlayLayer) build(ctx context.Context, id, diff string) (string, error) {
+// AppendEnv adds KEY=VALUE entries to an OCI spec's process environment.
+func AppendEnv(spec []byte, env ...string) ([]byte, error) {
+	if len(env) == 0 {
+		return spec, nil
+	}
+	var s map[string]any
+	if err := json.Unmarshal(spec, &s); err != nil {
+		return nil, fmt.Errorf("snapshot: decode spec: %w", err)
+	}
+	process := object(s, "process")
+	list, _ := process["env"].([]any)
+	for _, e := range env {
+		if k, _, ok := strings.Cut(e, "="); !ok || k == "" {
+			return nil, errors.New("snapshot: environment entry is not KEY=VALUE")
+		}
+		list = append(list, e)
+	}
+	process["env"] = list
+	out, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("snapshot: encode spec: %w", err)
+	}
+	return out, nil
+}
+
+func (o OverlayLayer) build(ctx context.Context, id, diff string, spec []byte) (string, error) {
 	if o.Root == "" || o.Lower == "" || len(o.Spec) == 0 {
 		return "", errors.New("snapshot: overlay layer needs a root, a lower directory and a spec")
 	}
@@ -329,7 +365,7 @@ func (o OverlayLayer) build(ctx context.Context, id, diff string) (string, error
 	if _, err := o.Runner.Run(ctx, "mount", args...); err != nil {
 		return "", fmt.Errorf("snapshot: mount overlay: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(bundle, "config.json"), o.Spec, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(bundle, "config.json"), spec, 0o600); err != nil {
 		return "", fmt.Errorf("snapshot: write bundle spec: %w", err)
 	}
 	return bundle, nil
