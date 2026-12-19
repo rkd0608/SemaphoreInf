@@ -12,9 +12,13 @@ set -euo pipefail
 umask 022
 [ "${WORKER_SNAPSHOT:-0}" = 1 ] || { echo 'WORKER_SNAPSHOT=1 is not set; nothing to do'; exit 0; }
 runsc_wanted=${WORKER_SNAPSHOT_RUNSC:-0}
-# nvproxy refuses a driver it does not list. RUNSC_NVPROXY_DRIVER_VERSION forces a listed ABI on
-# an unlisted driver, which gVisor does not officially support; prefer baking a listed driver.
-runsc_abi=${RUNSC_NVPROXY_DRIVER_VERSION:-}
+# nvproxy driver policy (user 2026-12-18, "Keep .13"; ADR-148 pin unchanged): the fleet's
+# 595.112.13 fixes CVE-2026-65152 (NVIDIA bulletin 5950) but nvproxy lists only 595.112.07, so
+# runsc is registered with --nvproxy-driver-version=595.112.07 on it (the driver ABI headers do
+# not differ between the two). 595.112.07 runs natively. Any other driver is refused unless
+# RUNSC_NVPROXY_DRIVER_OVERRIDE=1, with RUNSC_NVPROXY_DRIVER_VERSION as the ABI to force.
+runsc_override=${RUNSC_NVPROXY_DRIVER_OVERRIDE:-0}
+runsc_override_abi=${RUNSC_NVPROXY_DRIVER_VERSION:-}
 work=${R7_BUILD_ROOT:-/tmp/r7-build}
 store=${SNAPSHOT_STORE:-/var/lib/semafore-snapshot}
 export DEBIAN_FRONTEND=noninteractive
@@ -93,16 +97,23 @@ if [ "$runsc_wanted" = 1 ]; then
   tar --zstd -xf gvisor.tar.zstd -C /usr/local/bin runsc containerd-shim-runsc-v1 gvisor-bin
   chmod 0755 /usr/local/bin/runsc /usr/local/bin/containerd-shim-runsc-v1
   runsc --version | grep -q 'release-20261214.0' || { echo 'runsc release-20261214.0 did not install' >&2; exit 1; }
-  # nvproxy lists the drivers it supports; restore reuses the ABI saved in the image.
-  if runsc nvproxy list-supported-drivers | grep -qx "$driver"; then
-    abi_args=()
-  elif [ -n "$runsc_abi" ] && runsc nvproxy list-supported-drivers | grep -qx "$runsc_abi"; then
-    echo "WARNING: driver $driver is not listed by nvproxy; forcing ABI $runsc_abi (not officially supported by gVisor)" >&2
-    abi_args=("--nvproxy-driver-version=$runsc_abi")
-  else
-    echo "driver $driver is not supported by nvproxy at release-20261214.0; bake a listed driver (595.112.07 for R595) or set RUNSC_NVPROXY_DRIVER_VERSION" >&2
-    exit 1
-  fi
+  # The nvproxy ABI follows the driver policy above; restore reuses the ABI saved in the image.
+  case "$driver" in
+    595.112.13) abi_args=(--nvproxy-driver-version=595.112.07) ;;
+    595.112.07) abi_args=() ;;
+    *)
+      if [ "$runsc_override" != 1 ]; then
+        echo "driver $driver is not approved for nvproxy (595.112.13 on the 595.112.07 ABI, or 595.112.07); set RUNSC_NVPROXY_DRIVER_OVERRIDE=1 to admit it" >&2
+        exit 1
+      fi
+      echo "WARNING: operator override admits driver $driver for nvproxy (ABI ${runsc_override_abi:-native})" >&2
+      abi_args=(${runsc_override_abi:+"--nvproxy-driver-version=$runsc_override_abi"})
+      ;;
+  esac
+  abi=${abi_args[0]:-}
+  abi=${abi#--nvproxy-driver-version=}
+  runsc nvproxy list-supported-drivers | grep -qx "${abi:-$driver}" || {
+    echo "nvproxy at this gVisor release does not list ABI ${abi:-$driver}" >&2; exit 1; }
   # Registers runtime "runsc" in /etc/docker/daemon.json beside the existing settings.
   runsc install --runtime=runsc -- --nvproxy=true --platform=systrap "${abi_args[@]}"
   systemctl restart docker
@@ -116,4 +127,4 @@ rm -rf criu-src criu-4.3.1.tar.gz cuda-checkpoint gvisor.tar.zstd
 apt-get purge -y protobuf-compiler protobuf-c-compiler
 apt-get autoremove -y
 apt-get clean
-echo "snapshot additions installed: criu $(criu --version | head -1), driver $driver, store $store, runsc $([ "$runsc_wanted" = 1 ] && runsc --version | head -1 || echo none)"
+echo "snapshot additions installed: criu $(criu --version | head -1), driver $driver, store $store, runsc $([ "$runsc_wanted" = 1 ] && echo "$(runsc --version | head -1), nvproxy ABI ${abi:-$driver}" || echo none)"

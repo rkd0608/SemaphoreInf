@@ -132,7 +132,7 @@ All of these are in track B's files, which C1 does not edit:
 ## 7. Open questions for the paid evaluation
 
 1. **Docker userns-remap with runsc.** Our daemon remaps users for every container. Whether runsc accepts a remapped spec is unverified, and gVisor refuses rootless restore. The likely answer is `--userns=host` for runsc containers, since gVisor sandboxes itself. This has to be proved, not assumed.
-2. **Driver pin.** Our 595.112.13 is not listed by nvproxy. See ADR-148's proposed amendment: bake 595.112.07, or force that ABI as an unsupported fallback.
+2. **Driver ABI.** The fleet keeps 595.112.13 (user, 2026-12-18: "Keep .13"; 595.112.07 is affected by CVE-2026-65152). runsc runs with the forced 595.112.07 ABI, and the evaluation must pass the protocol that way. See ADR-148.
 3. **Per-engine overhead under gVisor:**
    - cold start;
    - prompt latency (the spike now records `generate_s` and `reference_generate_s` per runtime);

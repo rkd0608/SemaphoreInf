@@ -101,5 +101,6 @@ With `WORKER_SNAPSHOT_RUNSC=1` the same script also installs gVisor `release-202
 with nvproxy, from the `gvisor` entry in `artifacts-snapshot.json`, unpinned until an approved
 download) and registers it with Docker as runtime `runsc`, for customer GPU containers on shared
 hosts and their snapshots (ADR-153 and ADR-127 Amended, 2026-12-18). It requires
-`cuda-checkpoint`, and it refuses a driver nvproxy does not list: at that release the only R595
-build is 595.112.07, not ADR-148's 595.112.13 (see ADR-148's proposed amendment).
+`cuda-checkpoint`. It registers runsc with `--nvproxy-driver-version=595.112.07` on the fleet's
+595.112.13, which nvproxy does not list yet. It runs 595.112.07 natively, and refuses any other
+driver unless `RUNSC_NVPROXY_DRIVER_OVERRIDE=1` is set (ADR-148, user 2026-12-18: "Keep .13").

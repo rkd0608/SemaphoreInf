@@ -64,6 +64,11 @@ type HostFacts struct {
 	// NvproxyABI is the driver ABI nvproxy ran with: the forced --nvproxy-driver-version, or
 	// the host driver (runsc only). A restore reuses the ABI saved in the image.
 	NvproxyABI string `json:"nvproxy_abi,omitempty"`
+	// NvproxyForced records that --nvproxy-driver-version forced NvproxyABI on a host driver
+	// nvproxy does not list (595.112.13 on the 595.112.07 ABI); NvproxyOverride that an
+	// operator admitted a driver outside the policy (runsc only).
+	NvproxyForced   bool `json:"nvproxy_forced,omitempty"`
+	NvproxyOverride bool `json:"nvproxy_override,omitempty"`
 }
 
 // RuntimeRunsc names gVisor in HostFacts.Runtime.

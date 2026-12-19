@@ -73,8 +73,16 @@ func (f FactsReader) Read(ctx context.Context, uuids []string) (HostFacts, error
 		if err != nil {
 			return HostFacts{}, fmt.Errorf("snapshot: read runsc version: %w", err)
 		}
+		c, err := f.Runsc.Policy.Resolve(driver)
+		if err != nil {
+			return HostFacts{}, err
+		}
+		if c.Flag != f.Runsc.NvproxyDriverVersion {
+			return HostFacts{}, &FallbackError{Reason: ReasonNvproxyDriver, Err: fmt.Errorf(
+				"runsc runs with nvproxy ABI flag %q but the policy wants %q for host driver %s", f.Runsc.NvproxyDriverVersion, c.Flag, driver)}
+		}
 		facts.Runtime, facts.Runsc = RuntimeRunsc, v
-		facts.NvproxyABI = orDefault(f.Runsc.NvproxyDriverVersion, driver)
+		facts.NvproxyABI, facts.NvproxyForced, facts.NvproxyOverride = c.ABI, c.Forced, c.Overridden
 		return facts, nil
 	}
 	facts.CRIU = f.toolVersion(ctx, orDefault(f.CRIU, "criu"), "--version")

@@ -29,9 +29,11 @@ type Runsc struct {
 	// cudaMallocManaged is flaky on the KVM platform).
 	Platform string
 	// NvproxyDriverVersion forces nvproxy's driver ABI (--nvproxy-driver-version). Empty uses
-	// the host driver's ABI, which must be in nvproxy's supported list. Forcing an ABI on a
-	// host whose driver is not listed is not officially supported by gVisor.
+	// the host driver's ABI, which must be in nvproxy's supported list. Configure sets it from
+	// Policy: on the fleet's 595.112.13 it is 595.112.07 (see nvproxy.go).
 	NvproxyDriverVersion string
+	// Policy decides NvproxyDriverVersion from the host driver and refuses unapproved drivers.
+	Policy NvproxyPolicy
 	// CUDACheckpointPath is cuda-checkpoint's path inside the container (bind-mounted
 	// read-only by the bundle); a checkpoint without it is refused.
 	CUDACheckpointPath string

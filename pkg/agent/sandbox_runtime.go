@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/semaphoreinf/platform/pkg/agent/snapshot"
 )
 
 // SandboxRuntimeEnv names the Docker runtime that customer GPU containers on shared hosts run
@@ -15,12 +18,22 @@ import (
 // keeps every container on Docker's default runtime, as today.
 const SandboxRuntimeEnv = "SEMAFORE_GPU_SANDBOX_RUNTIME"
 
+// NvproxyDriverOverrideEnv=1 admits a host driver outside the nvproxy policy (the fleet's
+// 595.112.13 runs on the 595.112.07 ABI; 595.112.07 runs natively); NvproxyDriverVersionEnv
+// is the ABI forced on such a driver. Both are operator decisions, never defaults.
+const (
+	NvproxyDriverOverrideEnv = "SEMAFORE_NVPROXY_DRIVER_OVERRIDE"
+	NvproxyDriverVersionEnv  = "SEMAFORE_NVPROXY_DRIVER_VERSION"
+)
+
 var dockerRuntimeNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // SandboxRuntime is the worker's choice of sandbox runtime. The zero value is off.
 type SandboxRuntime struct {
 	// Docker is the runtime name registered with dockerd, e.g. "runsc".
 	Docker string
+	// Nvproxy decides the --nvproxy-driver-version the runtime must be registered with.
+	Nvproxy snapshot.NvproxyPolicy
 }
 
 // SandboxRuntimeFromEnv reads SandboxRuntimeEnv.
@@ -32,7 +45,49 @@ func SandboxRuntimeFromEnv() (SandboxRuntime, error) {
 	if !dockerRuntimeNameRE.MatchString(v) || v == "runc" {
 		return SandboxRuntime{}, fmt.Errorf("agent: %s=%q is not a sandbox runtime name", SandboxRuntimeEnv, v)
 	}
-	return SandboxRuntime{Docker: v}, nil
+	override := strings.TrimSpace(os.Getenv(NvproxyDriverOverrideEnv)) == "1"
+	return SandboxRuntime{Docker: v, Nvproxy: snapshot.NvproxyPolicy{
+		Override: override, OverrideABI: strings.TrimSpace(os.Getenv(NvproxyDriverVersionEnv)),
+	}}, nil
+}
+
+// CheckHost runs before the worker accepts sandboxed containers: the host driver must pass
+// the nvproxy policy, and the runtime dockerd registered (/etc/docker/daemon.json) must carry
+// exactly the --nvproxy-driver-version the policy chose (none for a natively listed driver).
+func (s SandboxRuntime) CheckHost(hostDriver string, daemonJSON []byte) (snapshot.NvproxyChoice, error) {
+	if !s.Enabled() {
+		return snapshot.NvproxyChoice{}, nil
+	}
+	c, err := s.Nvproxy.Resolve(hostDriver)
+	if err != nil {
+		return snapshot.NvproxyChoice{}, fmt.Errorf("agent: sandbox runtime: %w", err)
+	}
+	var daemon struct {
+		Runtimes map[string]struct {
+			RuntimeArgs []string `json:"runtimeArgs"`
+		} `json:"runtimes"`
+	}
+	if err := json.Unmarshal(daemonJSON, &daemon); err != nil {
+		return snapshot.NvproxyChoice{}, fmt.Errorf("agent: decode docker daemon config: %w", err)
+	}
+	rt, ok := daemon.Runtimes[s.Docker]
+	if !ok {
+		return snapshot.NvproxyChoice{}, fmt.Errorf("agent: docker has no runtime %q registered", s.Docker)
+	}
+	var flags []string
+	for _, a := range rt.RuntimeArgs {
+		if v, ok := strings.CutPrefix(strings.TrimLeft(a, "-"), "nvproxy-driver-version="); ok {
+			flags = append(flags, v)
+		}
+	}
+	want := []string{}
+	if c.Flag != "" {
+		want = []string{c.Flag}
+	}
+	if !slices.Equal(flags, want) {
+		return snapshot.NvproxyChoice{}, fmt.Errorf("agent: runtime %q is registered with nvproxy driver version %v, but host driver %s needs %v", s.Docker, flags, hostDriver, want)
+	}
+	return c, nil
 }
 
 // Enabled reports whether a sandbox runtime is configured.

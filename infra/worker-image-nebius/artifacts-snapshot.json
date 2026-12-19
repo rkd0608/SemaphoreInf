@@ -18,6 +18,6 @@
     "url": "https://storage.googleapis.com/gvisor/releases/release/20261214.0/x86_64/gvisor.tar.zstd",
     "sha256": "",
     "size": 0,
-    "pin_basis": "UNPINNED: gVisor release-20261214.0 (GitHub release published 2026-12-16; read 2026-12-18). Releases ship as one tarball (runsc, containerd-shim-runsc-v1, gvisor-bin/); per-binary URLs return 404 for this release. Google publishes gvisor.tar.zstd.sha512 beside it (and SHA256SUMS/SHA512SUMS on the GitHub release). Pin sha256 and size from one approved download, check them against the published sha512, and record the read date. nvproxy at this release supports R595 only as 595.112.07 (595.112.13 is not listed). Only WORKER_SNAPSHOT_RUNSC=1 installs it."
+    "pin_basis": "UNPINNED: gVisor release-20261214.0 (GitHub release published 2026-12-16; read 2026-12-18). Releases ship as one tarball (runsc, containerd-shim-runsc-v1, gvisor-bin/); per-binary URLs return 404 for this release. Google publishes gvisor.tar.zstd.sha512 beside it (and SHA256SUMS/SHA512SUMS on the GitHub release). Pin sha256 and size from one approved download, check them against the published sha512, and record the read date. nvproxy at this release supports R595 only as 595.112.07 (595.112.13 is not listed), so provision-snapshot.sh registers runsc with --nvproxy-driver-version=595.112.07 on the fleet's 595.112.13 (ADR-148, 'Keep .13'). Only WORKER_SNAPSHOT_RUNSC=1 installs it."
   }
 }

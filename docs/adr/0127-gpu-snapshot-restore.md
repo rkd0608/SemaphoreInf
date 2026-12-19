@@ -16,6 +16,7 @@ go/no-go** after a desk study and one time-boxed GPU spike (paid, fresh approval
 - **Dropped:** restoring into a userns-remapped container (option A).
 - A snapshot records its runtime (runc/CRIU or runsc), the tool versions and, for runsc, the nvproxy driver ABI; a restore on a different runtime, version or driver is a miss that falls back to a normal start with a reason.
 - The go/no-go criteria below are run once per runtime.
+- **runsc on the fleet driver (user, 2026-12-18: "Keep .13").** The host driver stays 595.112.13 (ADR-148; 595.112.07 is affected by CVE-2026-65152, NVIDIA bulletin 5950). runsc runs with `--nvproxy-driver-version=595.112.07`. The manifest records the ABI (`nvproxy_abi`) and that it was forced (`nvproxy_forced`). An operator override for another driver is recorded too (`nvproxy_override`). The runsc go/no-go must pass on 595.112.13 with the forced ABI.
 
 ## Context
 
