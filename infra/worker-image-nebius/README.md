@@ -74,3 +74,15 @@ manifest. `h100-r575` (driver 575.57.08, CUDA 12.9) is the image serving today. 
   `--apply` is passed.
 
 The rollout order, exact commands and costs are in ADR-148. Nothing there has been run.
+
+## GPU snapshot additions (ADR-127, ADR-153 track C1) — reviewed, not run
+
+`provision-snapshot.sh` is an opt-in step after `provision-r7-gpu.sh` for the R595 image only
+(`WORKER_SNAPSHOT=1`). It refuses a kernel older than 5.13, cgroup v1 and a driver older than
+R580, then builds CRIU 4.3.1 with its CUDA plugin from the pinned source, installs the optional
+`cuda-checkpoint` binary, creates the snapshot store under `/var/lib/semafore-snapshot` and a
+runc state root apart from Docker's. Its inputs are in `artifacts-snapshot.json`, which is
+deliberately unpinned: `fetch_artifacts.py` refuses it until one approved download records
+each file's SHA-256 and size. App containers keep starting through Docker with userns-remap;
+only the `sema-snapshot-spike` runner uses the snapshot path. Requirements and open questions
+are in `docs/verification/coldstart-c1-snapshot-desk-study.md`.

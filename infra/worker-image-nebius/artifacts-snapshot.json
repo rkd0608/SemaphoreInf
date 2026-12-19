@@ -1,0 +1,16 @@
+{
+  "criu": {
+    "file": "criu-4.3.1.tar.gz",
+    "url": "https://github.com/checkpoint-restore/criu/archive/refs/tags/v4.3.1.tar.gz",
+    "sha256": "",
+    "size": 0,
+    "pin_basis": "UNPINNED: CRIU v4.3.1 (2026-11-12), the first release line with NVIDIA's AIO, parallel memfd and --image-io-mode direct restore patches and the r580+ driver-API CUDA plugin. Pin sha256 and size from one approved download and record the read date before the snapshot bake; fetch_artifacts.py refuses this entry until then."
+  },
+  "cuda_checkpoint": {
+    "file": "cuda-checkpoint",
+    "url": "https://raw.githubusercontent.com/NVIDIA/cuda-checkpoint/<commit>/bin/x86_64_Linux/cuda-checkpoint",
+    "sha256": "",
+    "size": 0,
+    "pin_basis": "UNPINNED: NVIDIA ships cuda-checkpoint as a binary under the NVIDIA SDK EULA with no tags; replace <commit> with the reviewed commit (latest read: '615 Features', 2026-11-20) and pin sha256 and size. Licence review needed before it is baked into a worker image. Only GPU mode 'manual' needs it; CRIU 4.3's plugin calls the driver API itself on r580+."
+  }
+}
