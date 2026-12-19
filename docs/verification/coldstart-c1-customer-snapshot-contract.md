@@ -32,7 +32,7 @@ The app spec gains a `startup.snapshot` block beside track B's `startup.cache` a
 }
 ```
 
-- The app finishes loading, warms up, releases its KV cache, prints `SEMAPHORE_PHASE snapshot_ready` and then **waits, serving nothing**, until the platform POSTs `resume_path`.
+- The app finishes loading, warms up, releases its KV cache, prints `SEMAPHORE_PHASE snapshot_ready end` (track B's phase line format, `<name> start|end`) and then **waits, serving nothing**, until the platform POSTs `resume_path`.
 - `phase` defaults to `snapshot_ready`. This point needs `startup.phases: "stdout"`.
 
 **Point "hook".** The platform tells the app when to get ready:

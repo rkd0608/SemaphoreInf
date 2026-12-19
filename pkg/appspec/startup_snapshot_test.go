@@ -37,6 +37,7 @@ func TestParseStartupSnapshotRefusals(t *testing.T) {
 		"unknown point":        `{"snapshot":{"contract":"v1","point":"signal","resume_path":"/r"}}`,
 		"phase without stdout": `{"snapshot":{"contract":"v1","point":"phase","resume_path":"/r"}}`,
 		"bad phase name":       `{"phases":"stdout","snapshot":{"contract":"v1","point":"phase","phase":"Ready Now","resume_path":"/r"}}`,
+		"long phase name":      `{"phases":"stdout","snapshot":{"contract":"v1","point":"phase","phase":"a_phase_name_longer_than_32_chars","resume_path":"/r"}}`,
 		"pause on phase":       `{"phases":"stdout","snapshot":{"contract":"v1","point":"phase","pause_path":"/p","resume_path":"/r"}}`,
 		"phase on hook":        `{"snapshot":{"contract":"v1","point":"hook","phase":"x","pause_path":"/p","resume_path":"/r"}}`,
 		"no pause":             `{"snapshot":{"contract":"v1","point":"hook","resume_path":"/r"}}`,

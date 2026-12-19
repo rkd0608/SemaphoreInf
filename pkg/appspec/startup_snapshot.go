@@ -36,15 +36,15 @@ const (
 	DefaultSnapshotHookTimeS = 120
 )
 
-var snapshotPhaseRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+var snapshotPhaseRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 // StartupSnapshot is a revision's opt-in to snapshot restore. The platform takes one snapshot
 // per revision, GPU type, driver and runtime after the first ready start and before any
 // session, and restores it instead of starting the app.
 //
 // The snapshot point says when the app is quiescent:
-//   - "phase": the app reaches the point by itself, prints `SEMAPHORE_PHASE <phase>` on stdout
-//     (startup.phases must be "stdout") and then waits, serving nothing, until the platform
+//   - "phase": the app reaches the point by itself, prints `SEMAPHORE_PHASE <phase> end` on
+//     stdout (startup.phases must be "stdout") and then waits, serving nothing, until the platform
 //     POSTs resume_path;
 //   - "hook": once health passes, the platform POSTs pause_path and the app answers 200 when it
 //     is quiescent.
